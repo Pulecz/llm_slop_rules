@@ -17,7 +17,9 @@ Estimates: <step> ~E min, work W, wait V; ...
 
 `[close]` in `standard.toml` turns lines off or shortens them (open questions "owner" or "count",
 commits "count", estimates "total"), and `make progress` prints those settings on its first line.
-The block is not a plan step. The report above it is the project's own.
+The block is not a plan step, and neither is the report above it, which is the project's own. No
+tool call follows them to tick a step, so a plan that carries the report anyway ticks it before the
+report is written.
 
 ## Why
 A session that ends in a wall of prose leaves the human to find what changed; a fixed block is read

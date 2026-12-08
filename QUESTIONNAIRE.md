@@ -200,4 +200,5 @@ Read what adopt prints and act on it (the `include standard.mk` line for an exis
 5. The first commit, with a `Reasoning:` body; `make docs-check` passes.
 
 Then tell the human what is in place and what comes next: the first `D-nnn`, the risk register,
-the first task.
+the first task. That report is not a plan step: no tool call follows it, so a plan holding it as a
+step ticks the step before the report is written.
