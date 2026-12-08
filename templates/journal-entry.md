@@ -1,7 +1,7 @@
 # NNNN - <short title>
 
 - **Date:** YYYY-MM-DD
-- **Commits:** `<hash>` (one or more; the code this entry describes)
+- **Commits:** `<hash>` (one or more; the code this entry describes; `this commit` for the one it ships in)
 - **Tier:** 2 | 3 (spike Sn)
 - **Decisions:** D-nnn, D-mmm (what this implements or changes)
 - **Done when:** <the line agreed before code was written>

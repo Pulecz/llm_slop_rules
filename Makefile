@@ -72,6 +72,8 @@ help: ## list targets (default; builds nothing)
 	@echo "  adopt needs DEST=<repo root>. Not copied: RESEARCH_tool.md, spike-RUN.md,"
 	@echo "  spike-RESULTS.md (copy per tool / per spike), request.md (file it in the"
 	@echo "  producer repo as <consumer>_request.md), REWRITE.md (copy when a rewrite starts, rule 40)."
+	@echo "  Options: adopt RULES=\"2 4 16\" (those rules only), MERGE=1, PROFILE=research, ONLY=tooling;"
+	@echo "  upgrade FORCE=1; status and handoff PLAYGROUND=<folder of your projects>; handoff DRY=1."
 
 adopt: ## copy templates into DEST, stamp the version; refuses to overwrite (MERGE=1: <name>.standard beside it)
 	@test -n "$(DEST)" || { echo "adopt: DEST=<repo root> is required" >&2; exit 1; }
@@ -201,4 +203,4 @@ check: ## fail on non-ASCII, wide lines, bad shell syntax, shellcheck in shipped
 
 tag: check ## annotated tag vVERSION on a clean tree; same step as the version commit
 	@test -z "$$(git status --porcelain)" || { echo "tag: tree not clean" >&2; exit 1; }
-	@git tag -a "v$(VERSION)" -m "llm_slop_rules v$(VERSION)" && echo "tagged v$(VERSION)"
+	@TZ=UTC git tag -a "v$(VERSION)" -m "llm_slop_rules v$(VERSION)" && echo "tagged v$(VERSION)"

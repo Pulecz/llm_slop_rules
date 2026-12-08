@@ -62,6 +62,8 @@ been tried, which is why feedback is asked for (D-007).
 | D-017 | 2026-12-08 | The fleet tools ship (`make status`, `handoff`, `feedback` over `PLAYGROUND`): rule 23's upgrades need them; `names-check.sh` with them, a pass where no label map is set up | 4 | producer's call, plan approved 2026-12-08 |
 | D-018 | 2026-12-08 | Rule 40 (a rewrite starts at an entry gate) is public and on trial, from the private standard's rewrite layer folded in; the counts of D-013 become 40 rules, 24 to verify plus 40 on trial | 1 | owner 2026-12-08: "process anything from [the rewrite layer] and retire it" |
 | D-019 | 2026-12-08 | The history is cut again as one root commit before the first push: the first root (the 2.26.0 cut) named two private projects, and nothing had been published, so nobody's clone breaks | 1 | owner's plan of 2026-12-08, the first root found by the gate's name rule |
+| D-020 | 2026-12-08 | Rule 41 (a refused call is never sent again; stop means no tool call) is public and on trial, from the owner's ruling on the private standard's research into held calls; rule 26 names the steps the harness can hold; the counts become 41 rules, 40 and 41 on trial | 1 | owner 2026-12-08: "I guess all good", on its PROPOSED 8a to 8e |
+| D-021 | 2026-12-08 | A second stranger's run of 2.27.1 found 19 defects: the doc and kit ones are fixed in 2.28.0; three that need a new feature (adopt warning when a kept rule leans on one left out, adopt noting an existing Makefile whose default is not `help`, a check that journal 0000 exists) wait for the private standard's next plan | 2 | producer's call, plan approved 2026-12-08 |
 
 ## Open questions ledger (LIVING)
 - Q-1: does the kit work for a stranger who starts from the README alone? OPEN until the first

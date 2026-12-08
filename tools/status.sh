@@ -45,6 +45,9 @@
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 PLAYGROUND=${PLAYGROUND:-$HOME/playground}
+# Rule 8 (2.28.0, a stranger's run): a missing folder printed three fd errors and a table of 0 repos, exit 0.
+[ -d "$PLAYGROUND" ] || {
+    echo "status: PLAYGROUND $PLAYGROUND is not a directory; set PLAYGROUND=<the folder of your projects>" >&2; exit 1; }
 CUR=$(cat "$HERE/VERSION")
 only_behind=0; [ "${1:-}" = --behind ] && only_behind=1
 paths_only=0; [ "${1:-}" = --paths ] && paths_only=1

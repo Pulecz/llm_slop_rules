@@ -3,6 +3,27 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.28.0] - 2026-12-08
+### Added
+- Rule 41, on trial: a call the human refused is never sent again as it was, and a stop means no tool
+  call; an edit by script is checked like an editor edit and never routes around an approval prompt
+  (D-020). `QUESTIONNAIRE.md` asks it as modal 11 of 11.
+### Changed
+- Rule 26: a plan names the steps the agent's harness can hold or refuse, with what happens then; a
+  hold never stops the plan.
+### Fixed
+- `make tag` cuts its tag in UTC whatever the shell's clock.
+- From a second stranger's run of 2.27.1 (19 findings, D-021):
+  - Rule 12's page held a phrase `docs-check` fails, so no adopter of rule 12 got it green; the
+    private standard's sync now refuses such a page.
+  - `docs-check` names every template line left (the Project paragraph, the Status line, the
+    self-test questions, the H-1 steps, an unfilled journal entry), each with its file name, and
+    prints its evidence on stderr with its verdict.
+  - `make status` fails on a `PLAYGROUND` that is not a directory; `make help` lists the options.
+  - The questionnaire runs `git init` before adopt and points at every file to fill; the README
+    says what `MERGE=1` leaves to merge, how to upgrade and take a rule back, which rules lean on
+    others, and where auditer stands; rule 17's page lists the checks by number.
+
 ## [2.27.1] - 2026-12-08
 ### Added
 - All 40 rules, each recommended, one page each under `rules/`; the 15 of 2.26.0 marked tested, rule

@@ -30,7 +30,7 @@ five steps can quietly become forty-five.
   history rewrite, a subagent); the human came back to a plan stopped short ("that decision should
   have come in the plan"). Edits to the harness's own extensions went unjudged by its auto mode in
   43% of cases, against 0.1% of other calls.
-- Calibration across 10,681 steps (2026-12-08): a step takes a median 0.14 of its estimate, a step
+- Calibration across 10,716 steps (2026-12-08): a step takes a median 0.14 of its estimate, a step
   dominated by host commands 0.26. `tools/research/plan_timing.py` measures your own transcripts.
 
 ## How it is checked

@@ -30,10 +30,13 @@ allrules() { # allrules <dir>: every check under test, whatever rules the templa
 }
 unfill() { # unfill <dir>: the template placeholders check 8 names, removed from CLAUDE.md and the docs (2.27.0)
     sed -i '/<Project>\|<test command>\|Reason: <\|<the dead direction\|<Project-specific invariant>\|<\.\.\.>/d' "$1/CLAUDE.md"
+    sed -i '/One paragraph: what it is, who it is for\|\*\*Status (YYYY-MM-DD):\*\*\|<question whose answer is/d' "$1/CLAUDE.md"
+    sed -i '/<its time, measured as a whole>/d' "$1/CLAUDE.md"
     for f in DESIGN TASKS TODO_human JOURNAL POSTMORTEM; do
         [ ! -f "$1/$f.md" ] || sed -i -e '/^# <Project> /d' -e '/^| D-001 | YYYY-MM-DD | | | |$/d' \
             -e '/^## 5\. <Domain model> /d' -e '/^## <Area or milestone>$/d' -e '/^| T-001 | open | S | | | |$/d' \
-            -e '/^- \*\*H-[12]\*\* (YYYY-MM-DD, /d' -e '/^| 0000 | YYYY-MM-DD | Spike phase /d' "$1/$f.md"
+            -e '/^- \*\*H-[12]\*\* (YYYY-MM-DD, /d' -e '/^| 0000 | YYYY-MM-DD | Spike phase /d' \
+            -e '/^  1\. <step: /d' -e '/^  2\. <step>$/d' -e '/^  Report back: <say done, /d' "$1/$f.md"
     done
 }
 fresh() { # fresh <dir> [adopt args]: adopted repo with placeholders removed, git initialised
@@ -380,6 +383,13 @@ expect ok "the right address in UTC commits" \
 mkdir -p "$T/std"
 git -C "$HERE" ls-files -z | (cd "$HERE" && xargs -0 cp --parents -t "$T/std")
 expect ok "make check passes on a copy of this tree" -- make -s -C "$T/std" check
+# 2.27.1: make tag cuts its tag in UTC whatever the shell's clock (v2.27.0 and v2.27.1 were cut at +0100).
+git -C "$T/std" init -q && git -C "$T/std" add -A \
+    && git -C "$T/std" -c user.name=t -c user.email=t@t commit -qm copy --no-verify
+expect ok "make tag on a clock outside UTC" \
+    -- env TZ=XST-2 GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t make -s -C "$T/std" tag
+git -C "$T/std" for-each-ref --format='%(taggerdate:iso)' refs/tags | grep -q ' +0000$' \
+    || { echo "FAIL make tag cut its tag outside UTC"; bad=1; }
 printf 'h=a\necho "$h[x]"\n' >> "$T/std/templates/commit-msg.sh"
 expect ok "make check fails on SC1087 in a shipped script" \
     -- sh -c '! make -s -C "$1" check >"$1.out" 2>&1 && grep -q SC1087 "$1.out"' _ "$T/std"
@@ -1202,7 +1212,7 @@ grep -q 'stop.sh:1: kill by process name' "$T/out" || { echo "FAIL rule 25's che
 rm "$A3/standard.toml"
 expect fail "rules: all by default" -- chk "$A3" X=1
 grep -q 'not run' "$T/out" && { echo "FAIL a note of checks not run under all"; bad=1; }
-for v in '[41]' '"some"' '["25"]'; do
+for v in '[42]' '"some"' '["25"]'; do
     printf '[rules]\nadopted = %s\n' "$v" > "$A3/standard.toml"
     expect fail "rules: adopted = $v is refused" -- chk "$A3" X=1
 done
@@ -1305,15 +1315,19 @@ in62 git -C "$p62" config user.name demo && in62 git -C "$p62" config user.email
 expect fail "README flow: docs-check is red on the placeholders" -- in62 make -s -C "$p62" docs-check
 [ "$(grep -c 'still carries template placeholders' "$T/out")" -eq 6 ] || { echo "FAIL README flow: six docs named"; bad=1; }
 sed -i '/<Project>\|<test command>\|Reason: <\|<the dead direction\|<Project-specific invariant>\|<\.\.\.>/d' "$p62/CLAUDE.md"
+sed -i '/One paragraph: what it is, who it is for\|\*\*Status (YYYY-MM-DD):\*\*\|<question whose answer is/d' "$p62/CLAUDE.md"
+sed -i '/<its time, measured as a whole>/d' "$p62/CLAUDE.md"
 sed -i -e 's/^# <Project> - Design$/# demo - Design/' -e '/^| D-001 | YYYY-MM-DD | | | |$/d' -e '/^## 5\. <Domain model> /d' \
     "$p62/DESIGN.md"
 sed -i -e '/^## <Area or milestone>$/d' -e '/^| T-001 | open | S | | | |$/d' "$p62/TASKS.md"
-sed -i -e '/^- \*\*H-[12]\*\* (YYYY-MM-DD, /d' "$p62/TODO_human.md"
+sed -i -e '/^- \*\*H-[12]\*\* (YYYY-MM-DD, /d' -e '/^  1\. <step: /d' -e '/^  2\. <step>$/d' \
+    -e '/^  Report back: <say done, /d' "$p62/TODO_human.md"
 sed -i -e 's/^# <Project> - implementation journal$/# demo - implementation journal/' \
     -e 's/^| 0000 | YYYY-MM-DD | Spike phase recap \/ prototype review | | |$/| 0000 | 2026-12-08 | Adopted | | |/' \
     "$p62/JOURNAL.md"
 sed -i 's/^# <Project> postmortems$/# demo postmortems/' "$p62/POSTMORTEM.md"
-sed 's/^# NNNN - .*/# 0000 - Adopted the standard/' "$p62/docs/journal/TEMPLATE.md" > "$p62/docs/journal/0000-adopted.md"
+sed -e 's/^# NNNN - .*/# 0000 - Adopted the standard/' -e 's/^- \*\*Date:\*\* YYYY-MM-DD$/- **Date:** 2026-12-08/' \
+    "$p62/docs/journal/TEMPLATE.md" > "$p62/docs/journal/0000-adopted.md"
 expect ok "README flow: docs-check passes once filled, with journal 0000" -- in62 make -s -C "$p62" docs-check
 expect ok "README flow: make hook" -- in62 make -s -C "$p62" hook
 printf 'docs: adopt the standard\n\nReasoning:\n- What was wrong: no rules yet.\n- Evidence: docs-check passes.\n' > "$T/msg62"
@@ -1333,6 +1347,27 @@ expect fail "README flow: upgrade refuses edited tooling" -- in62 make -s -C "$H
 grep -q "upgrade: $p62/scripts/check-standard.sh differs\|upgrade: cannot tell whether $p62/scripts/check-standard.sh" \
     "$T/out" && [ "$(tail -n 1 "$p62/scripts/check-standard.sh")" = '# my edit' ] \
     || { echo "FAIL README flow: the refusal names the file and keeps the edit"; bad=1; }
+# 63. 2.28.0, a stranger's run: check 8 names the Project paragraph, the H-1 steps and a journal entry left unfilled,
+# each with its file name; a check's evidence goes to stderr with its verdict; make status fails on a missing
+# PLAYGROUND.
+fresh "$T/s63"
+printf 'One paragraph: what it is, who it is for, what it will never be.\n' >> "$T/s63/CLAUDE.md"
+expect fail "check 8: the Project paragraph left fails" -- chk "$T/s63" X=1
+grep -q '^CLAUDE.md:[0-9]*:One paragraph' "$T/out" || { echo "FAIL check 8: the CLAUDE.md hit lacks its file name"; bad=1; }
+grep 'lacks its stamp line' "$HERE/templates/check-standard.sh" | grep -q 'llm_slop_rules' \
+    && grep 'lacks its stamp line' "$HERE/templates/check-standard.sh" | grep -q 'llm_slop_rules' \
+    && { echo "FAIL the stamp message names both standards; the public cut must say only its own"; bad=1; }
+(cd "$T/s63" && sh scripts/check-standard.sh 2>/dev/null) | grep -q 'One paragraph' \
+    && { echo "FAIL check 8: its evidence went to stdout, its verdict to stderr"; bad=1; }
+sed -i '$d' "$T/s63/CLAUDE.md"; printf '  2. <step>\n' >> "$T/s63/TODO_human.md"
+expect fail "check 8: an H-1 step left in TODO_human.md fails" -- chk "$T/s63" X=1
+sed -i '$d' "$T/s63/TODO_human.md"; mkdir -p "$T/s63/docs/journal"
+printf '# NNNN - <short title>\n\n- **Date:** YYYY-MM-DD\n' > "$T/s63/docs/journal/0001-x.md"
+expect fail "check 8: a journal entry left unfilled fails" -- chk "$T/s63" X=1
+grep -q '^docs/journal/0001-x.md:3:- \*\*Date:\*\* YYYY-MM-DD$' "$T/out" || { echo "FAIL the journal date not named"; bad=1; }
+expect fail "status: a missing PLAYGROUND fails loudly" -- env PLAYGROUND="$T/nowhere" sh "$HERE/tools/status.sh"
+grep -q "PLAYGROUND $T/nowhere is not a directory" "$T/out" || { echo "FAIL status: the missing folder not named"; bad=1; }
+make -s -C "$HERE" help | grep -q '^  Options: adopt RULES=' || { echo "FAIL help names no adopt options"; bad=1; }
 
 echo "selftest: $n cases, $([ "$bad" -eq 0 ] && echo all passed || echo FAILURES)"
 exit "$bad"

@@ -8,26 +8,26 @@ project before the human's go on the exact command (part 4).
 Read `README.md` and this file. Then tell the human, in plain sentences and in a few lines:
 - what the standard is: rules for working with an LLM coding agent, each written after a failure,
   and a small kit (`make adopt`, `docs-check`, two git hooks) that checks the ones a script can;
-- that all 40 rules are recommended (rule 40 on trial), and each has a page in `rules/` with why it exists, what
+- that all 41 rules are recommended (rules 40 and 41 on trial), and each has a page in `rules/` with why it exists, what
   happened, how it is checked, and how often it helped or hurt in the projects that used it;
 - what you found in the project: new or existing (a git repo, a `CLAUDE.md`, a `DESIGN.md` already
   there), code or documents only (`PROFILE=research`), Makefile or justfile.
 
 ## 2. The first question
 One question, these three options, the first marked recommended:
-- **All 40 rules (recommended).** The default; leaving a rule out later is one line in
+- **All 41 rules (recommended).** The default; leaving a rule out later is one line in
   `standard.toml` and deleting its block from `CLAUDE.md`.
-- **Choose rule by rule.** 10 questions of 4 rules, about 10 minutes.
+- **Choose rule by rule.** 11 dialogs, 10 of 4 rules and one of 1, about 11 minutes.
 - **Read the rules first.** Point the human to `rules/` and stop until they come back.
 
 ## 3. Rule by rule
-Ask each group below as one dialog of four questions, in this order, its title "modal N of 10"; a
+Ask each group below as one dialog of its questions (four; one in the last), in this order, its title "modal N of 11"; a
 tool without dialogs asks the same as numbered questions in chat. Each question is one rule:
 its title, then why, what adopting it changes in the repo and the case against, each in one line,
 as written here. Two options: **Adopt (recommended)** and **Leave out**. Never answer for the
 human, never skip a group, never merge two. Keep the answers; the human can go back to a group.
 
-### Modal 1 of 10: the record
+### Modal 1 of 11: the record
 - **1. The design record lives in the repo.** Why: a design kept in a chat or a plan file outside the
   repo is gone when the session ends. Changes: decisions go to `DESIGN.md`, work to the journal.
   Against: more files to keep true.
@@ -40,7 +40,7 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   plan, and its unchecked claims become the design. Changes: `RESEARCH_<tool>.md` holds findings,
   only `DESIGN.md` rules. Against: one more hop before a decision.
 
-### Modal 2 of 10: ids and reviews
+### Modal 2 of 11: ids and reviews
 - **12. Hard rules in CLAUDE.md are prohibitions with the reason attached.** Why: a rule without its
   reason gets argued away by the next session. Changes: each hard rule ends with `Reason:`;
   check 8 fails the template's placeholders. Against: longer rules.
@@ -54,20 +54,22 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   after the session. Changes: a new dependency, network call, credential or outside file needs its
   `D-nnn` first. Against: slows small additions.
 
-### Modal 3 of 10: commits and the journal
+### Modal 3 of 11: commits and the journal
 - **5. The journal entry ships with the code, in the same commit.** Why: an entry written later is
   rebuilt from memory. Changes: `docs/journal/NNNN-*.md` per feature; the commit-msg hook refuses
-  a `Tier: 2` commit without one. Against: one more file per feature commit.
+  a `Tier: 2` commit without one, so it needs rule 15's `Tier:` line. Against: one more file per
+  feature commit.
 - **9. Milestone tags only when the human confirms.** Why: a tag is what others trust as "this
   worked". Changes: the agent proposes a tag, the human says yes. Against: one more question.
 - **10. Commits carry their reasoning.** Why: the reason for a change is what the next session cannot
-  get back from the diff. Changes: a `Reasoning:` body (what was wrong, evidence, ruled out),
-  checked by the commit-msg hook. Against: longer commit messages.
+  get back from the diff. Changes: a `Reasoning:` body (what was wrong, evidence, ruled out); the
+  commit-msg hook checks its three labels when the body has one, and a commit without it passes.
+  Against: longer commit messages.
 - **15. The change-size ladder.** Why: without a size every change gets the same ceremony. Changes:
   `Tier: 1` (trivial) or `Tier: 2` (feature, with its done-when agreed first) in each commit body;
   the hook bounds tier 1. Against: the hurt count is high (23); the bound can feel arbitrary.
 
-### Modal 4 of 10: checks
+### Modal 4 of 11: checks
 - **6. Docs-sync.** Why: a docs pass per feature keeps one section true while the rest drifts.
   Changes: a change updates every doc it makes false, in the same commit. Against: bigger commits.
 - **11. ASCII in code, checked; no invented abbreviations.** Why: typographic marks from model prose
@@ -80,7 +82,7 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   agent's shell is often not the human's. Changes: scripts declare their shell. Against: no check
   enforces it.
 
-### Modal 5 of 10: plans
+### Modal 5 of 11: plans
 - **19. Plans and audits are grounded.** Why: a plan written from memory describes code that may not
   exist. Changes: every file and function a plan names is verified or marked NEW. Against: plans
   take longer to write.
@@ -95,7 +97,7 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   differently each time. Changes: `make progress` counts TASKS rows. Against: only as good as the
   rows.
 
-### Modal 6 of 10: working with the human
+### Modal 6 of 11: working with the human
 - **4. Real-data and real-device work is a conversation, never a copy-paste list.** Why: a list of
   forty commands moves the work onto the human. Changes: the agent runs what it can reach; the
   human gets numbered steps in `TODO_human.md`, printed in chat. Against: the agent runs more on
@@ -109,7 +111,7 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
 - **33. What the human must read comes first and last, in plain sentences.** Why: text between tool
   calls scrolls away. Changes: the answer opens and closes the reply. Against: some repetition.
 
-### Modal 7 of 10: safety and budgets
+### Modal 7 of 11: safety and budgets
 - **25. Never kill a process by name or pattern.** Why: the agent's processes share names with the
   human's terminal, editor and the agent itself. Changes: kill only a recorded pid; check 11 fails
   `pkill`, `killall` and the like in code. Against: scripts must keep pids.
@@ -123,7 +125,7 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   while its destination is exactly the one it was written for. Changes: no `rsync --delete` and
   kin; check 22 fails them. Against: stale files are removed by hand.
 
-### Modal 8 of 10: other repos and other agents
+### Modal 8 of 11: other repos and other agents
 - **13. Ask before launching subagents, and do not propose them either.** Why: a subagent costs
   tokens, works out of sight and comes back as a lossy summary. Changes: the agent asks right
   before each launch. Against: slower on wide searches.
@@ -137,11 +139,12 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   hides the gap from its owner. Changes: a handoff or an upstream issue instead of a local patch.
   Against: the fix waits on the other tool.
 
-### Modal 9 of 10: before building, and after
+### Modal 9 of 11: before building, and after
 - **8. Fail loudly.** Why: a silent fallback turns a broken measurement into numbers that look right.
   Changes: errors stop the run with their cause. Against: more stops early on.
 - **28. A failure that reached a person or did damage is written down.** Why: a failure fixed forward
-  is failed again by the next session. Changes: a `POSTMORTEM.md` entry. Against: writing it.
+  is failed again by the next session. Changes: a `POSTMORTEM.md` entry; its `Failures:` line
+  cites rule 18's close block. Against: writing it.
 - **31. The closest existing tool is searched for and read before the first spike.** Why: an agent
   asked to build something builds it. Changes: a `Searches:` line in DESIGN section 1; check 17
   notes a spike without it. Against: time before the first code.
@@ -149,7 +152,7 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   its author thought of. Changes: `W-n` walkthroughs in DESIGN, rehearsed by the agent first.
   Against: an hour of the human's time per group.
 
-### Modal 10 of 10: the rest
+### Modal 10 of 11: the rest
 - **18. Every session closes with the summary block.** Why: a session ending in prose leaves the human
   to find what changed. Changes: a fixed block at the end of each session. Against: the hurt count
   (7) is above the helped count (3).
@@ -164,25 +167,35 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   Changes: when the human rules a rewrite, `REWRITE.md` and its gate come before any code; a size
   report per milestone. Against: no rewrite under it has finished yet; code projects only.
 
+### Modal 11 of 11: refusals
+- **41. A call the human refused is never sent again as it was, and "stop" means no tool call
+  (trial).** Why: a refusal is the human's only brake on an agent at work. Changes: a line in
+  `CLAUDE.md`; no check, it is the agent's conduct. Against: a refusal made by mistake costs one
+  more exchange, and a stop meant for one action also halts reads that were safe.
+
 ## 4. Adopt
-Show the human the command, with the rules they took, and wait for their go:
+Show the human the commands, with the rules they took, and wait for their go:
 ```sh
 git clone https://git.pulec.foo/llm_slop_rules.git    # beside the project, once
+git init /path/to/project                             # a new project only, before adopt
 cd llm_slop_rules
-make adopt DEST=/path/to/project RULES="1 2 4 ..."    # leave RULES out for all 40
+make adopt DEST=/path/to/project RULES="1 2 4 ..."    # leave RULES out for all 41
 ```
 Add `MERGE=1` for a project that already has any of the files (each template is written beside
 yours as `<name>.standard`, to merge by hand), `PROFILE=research` for a project of documents only.
 Read what adopt prints and act on it (the `include standard.mk` line for an existing Makefile).
 
 ## 5. First steps, with the human
-1. A new project: `git init`, and the git identity the human publishes under.
-2. Fill the `<...>` placeholders of `CLAUDE.md` and `DESIGN.md` sections 1 to 3 by asking the human:
-   what it is, for whom, what it will never be, the constraints. `make docs-check` lists what is
-   left.
+1. The git identity the human publishes under. A public project also sets `[commits] email` in
+   `standard.toml` (rule 17).
+2. Fill the placeholders by asking the human: `CLAUDE.md` and `DESIGN.md` sections 1 to 3 (what it is,
+   for whom, what it will never be, the constraints), then every other file the README's "What adopt
+   writes" table names. Before any code, the test command is the one the project will use, such as
+   `make test`. `make docs-check` lists what is left, by file and line.
 3. `make hook` installs the pre-commit check and the commit-msg hook.
 4. Journal entry 0000: copy `docs/journal/TEMPLATE.md` to `docs/journal/0000-adopt.md`, say what was
-   adopted and why, list it in `JOURNAL.md`.
+   adopted and why, and put its row in `JOURNAL.md` in place of the template's 0000 row. Its
+   `Commits:` line says `this commit`; a field that does not fit an adoption is deleted.
 5. The first commit, with a `Reasoning:` body; `make docs-check` passes.
 
 Then tell the human what is in place and what comes next: the first `D-nnn`, the risk register,

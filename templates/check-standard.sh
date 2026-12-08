@@ -28,7 +28,7 @@ set -u
 # commit hid the failure and the one new note).
 if [ $# -eq 0 ] && [ -n "${GIT_INDEX_FILE:-}" ] && [ "${STANDARD_NOTES:-}" != all ]; then
     out=$(mktemp) || exit 1
-    STANDARD_NOTES=all sh "$0" > "$out"; r=$?
+    STANDARD_NOTES=all sh "$0" > "$out" 2>&1; r=$?  # one stream, in order (2.28.0)
     grep -v -e '^check: note: ' -e '^check: ok$' "$out"
     n=$(grep -c '^check: note: ' "$out")
     rm -f "$out"
@@ -76,7 +76,7 @@ STANDARD_GLOBAL=${XDG_CONFIG_HOME:-${HOME:-}/.config}/llm_slop_rules/config.toml
 STANDARD_GLOBAL_OLD=${XDG_CONFIG_HOME:-${HOME:-}/.config}/llm_vibecoding_standard/config.toml # before llm_slop_rules
 [ -f "$STANDARD_GLOBAL" ] || [ ! -f "$STANDARD_GLOBAL_OLD" ] || STANDARD_GLOBAL=$STANDARD_GLOBAL_OLD
 # The highest rule number of README (the selftest holds them equal); [rules] adopted takes 1 to it.
-RULES_MAX=40
+RULES_MAX=41
 settings() { # settings <sh|list|get> [section.key]
     r=; [ -f standard.toml ] && r=standard.toml
     g=; [ -f "$STANDARD_GLOBAL" ] && g=$STANDARD_GLOBAL
@@ -619,6 +619,10 @@ for f in ./*.md docs/journal/*.md spikes/README.md spikes/*/*.md standard.mk \
     docs="$docs $f"
 done
 
+# From here on a check's evidence and its verdict share one stream, stderr (2.28.0, a stranger's run: an agent's
+# shell captures the two apart and showed "(above)" before the lines it points to).
+exec 1>&2
+
 # 1. Docs: typography notes and prose width. Non-ASCII in docs is allowed (place names,
 # degree signs, the content's own symbols). Em/en dashes, smart quotes, ellipsis and emoji
 # are discouraged: counted per file and printed as a note. [docs] typography = "fail" makes
@@ -673,7 +677,7 @@ fi # check 0
 # 2. CLAUDE.md carries the standard version stamp.
 if [ -f CLAUDE.md ]; then
     grep -q '^Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v[0-9]' CLAUDE.md \
-        || fail "CLAUDE.md lacks 'Standard: llm_vibecoding_standard vX.Y.Z' line (or llm_slop_rules, its public name)"
+        || fail "CLAUDE.md lacks its stamp line, 'Standard: llm_slop_rules vX.Y.Z'" # the public cut: its name
 else skip "CLAUDE.md absent"; fi
 
 # 3. TASKS 'done NNNN' -> docs/journal/NNNN-*.md exists. Four digits standing alone only: a tier 1
@@ -828,9 +832,14 @@ fi # check 7
 
 # 8. CLAUDE.md carries no template placeholders. Exact phrases from templates/CLAUDE.md
 # only; DESIGN's `TO FILL` is legal (owner input pending by design).
+# 2.28.0, a stranger's run: the Project paragraph, the Status line, the self-test questions and the suite's
+# time passed unfilled; hits carry the file name, as the other docs' do.
 if [ -f CLAUDE.md ]; then
-    if grep -nF -e '<Project>' -e '<test command>' -e 'Reason: <' -e '<the dead direction' \
-            -e '<Project-specific invariant>' -e 'v<STANDARD_VERSION>' -e '<...>' CLAUDE.md; then
+    if hits=$(grep -nF -e '<Project>' -e '<test command>' -e 'Reason: <' -e '<the dead direction' \
+            -e '<Project-specific invariant>' -e 'v<STANDARD_VERSION>' -e '<...>' \
+            -e 'One paragraph: what it is, who it is for, what it will never be.' -e '**Status (YYYY-MM-DD):**' \
+            -e '<question whose answer is' -e '<its time, measured as a whole>' CLAUDE.md); then
+        printf '%s\n' "$hits" | sed 's|^|CLAUDE.md:|'
         fail "CLAUDE.md still carries template placeholders (above); fill or delete them"
     fi
 fi
@@ -844,9 +853,19 @@ for doc in DESIGN.md TASKS.md TODO_human.md JOURNAL.md POSTMORTEM.md; do
             -e '## <Area or milestone>' -e '| T-001 | open | S | | | |' \
             -e '- **H-1** (YYYY-MM-DD, unblocks <T-nnn>) <what and why, one line>' \
             -e "- **H-2** (YYYY-MM-DD, answers <Q-n>) <question, options, the LLM's recommendation>" \
+            -e '  1. <step: the command inline, or the physical action, and how to do it>' -e '  2. <step>' \
+            -e '  Report back: <say done, plus anything odd; a number only when the LLM cannot read it>' \
             -e '# <Project> - implementation journal' \
             -e '| 0000 | YYYY-MM-DD | Spike phase recap / prototype review | | |' \
             -e '# <Project> postmortems' "$doc"); then
+        printf '%s\n' "$hits" | sed "s|^|$doc:|"
+        fail "$doc still carries template placeholders (above); fill or delete them"
+    fi
+done
+# A journal entry copied from the template and left with its number or date unfilled (2.28.0, a stranger's run).
+for doc in docs/journal/[0-9]*.md; do
+    [ -f "$doc" ] || continue
+    if hits=$(grep -nxF -e '# NNNN - <short title>' -e '- **Date:** YYYY-MM-DD' "$doc"); then
         printf '%s\n' "$hits" | sed "s|^|$doc:|"
         fail "$doc still carries template placeholders (above); fill or delete them"
     fi

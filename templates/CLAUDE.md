@@ -133,8 +133,8 @@ how it is checked) in that repo's `rules/`. `[rules] adopted` in `standard.toml`
 
 <!-- rule:12 -->
 - **Rule 12: hard rules in CLAUDE.md are prohibitions with the reason attached.**
-  Each hard rule in a project's `CLAUDE.md` says what never happens and why (`Reason: <the failure
-  that taught it>`). Where it can be, the rule is encoded in a type or a structure the code cannot get
+  Each hard rule in a project's `CLAUDE.md` says what never happens and why (a `Reason:` naming the
+  failure that taught it). Where it can be, the rule is encoded in a type or a structure the code cannot get
   around, not in a comment.
 <!-- /rule -->
 
@@ -159,7 +159,8 @@ how it is checked) in that repo's `rules/`. `[rules] adopted` in `standard.toml`
   - Tier 1, trivial (a typo, a rename, a comment, a one-line fix): a commit with its reasoning, no
     journal entry. At most 3 files and 50 changed lines outside `*.md` (`[commits] tier1_files` and
     `tier1_lines` in `standard.toml`); more is tier 2 or two commits. A whitespace-only change, such
-    as a formatter run, is tier 1 at any size.
+    as a formatter run, is tier 1 at any size, and so are the kit's own files (`standard.mk`,
+    `standard.just`, `standard.toml`, `scripts/check-standard.sh`, `scripts/commit-msg.sh`).
   - Tier 2, a feature or a chunk of work: a `done when` line agreed before code, a DESIGN section
     (rule 2), a journal entry (rule 5).
   - Tier 3, risky (a new subsystem, a path through real data, a speed or hardware claim, anything the
@@ -257,7 +258,7 @@ how it is checked) in that repo's `rules/`. `[rules] adopted` in `standard.toml`
 
 <!-- rule:23 -->
 - **Rule 23: upgrades arrive as `standard_handoff.md`.**
-  A project gets a new version of the standard as a handoff (rule 24). In your clone of this repo,
+  A project gets a new version of the standard as a handoff (rule 24). In your clone of llm_slop_rules,
   `make status` lists your projects (the stamped repos under `PLAYGROUND`, by default `~/playground`)
   with the version each carries, and `make handoff` writes an untracked `standard_handoff.md` into
   each one that is behind (`make handoff DRY=1` shows who would get one). The project's own session
@@ -269,7 +270,7 @@ how it is checked) in that repo's `rules/`. `[rules] adopted` in `standard.toml`
 <!-- rule:24 -->
 - **Rule 24: work for another repo travels as `<source>_handoff.md`, nothing else.**
   When work in one repo needs a change in another, the session writes `<this repo>_handoff.md` into
-  the other repo's root, in one shape (`templates/handoff.md`: kind, base commit, why, evidence,
+  the other repo's root, in one shape (llm_slop_rules' `templates/handoff.md`: kind, base commit, why, evidence,
   what to do, report back) and edits nothing else there. The receiving repo's own session applies it
   first thing, files a `T-nnn` per ask or says why it declined one, reports back, and deletes it.
 
@@ -305,7 +306,10 @@ how it is checked) in that repo's `rules/`. `[rules] adopted` in `standard.toml`
   that will yield more steps says how many and how long, and hands the list back for a yes. Mid-plan
   only a serious question is asked, one without which a step cannot reach its outcome. Scope that
   grows, a problem found or a choice left open goes into the end summary for the next plan, never
-  into this one, and nothing is asked at the plan's end.
+  into this one, and nothing is asked at the plan's end. A step the agent's harness can hold for
+  approval or refuse (an edit to the harness's own extensions, hooks or settings; a write outside the
+  repo; a history rewrite; a subagent) is named in the plan with what happens then; a hold never
+  stops the plan: the rest runs, and the held action goes to the end summary with its command.
 <!-- /rule -->
 
 <!-- rule:27 -->
@@ -494,6 +498,18 @@ how it is checked) in that repo's `rules/`. `[rules] adopted` in `standard.toml`
   feature freeze, the human's daily use and one other person's real task.
 <!-- /rule -->
 <!-- /profile -->
+
+<!-- rule:41 -->
+- **Rule 41: a call the human refused is never sent again as it was, and "stop" means no tool call.**
+  Trial. When the human rejects a tool call, or says no to one the agent's harness held for approval,
+  the agent does not send it again unchanged: it says what it will change and waits for a go on that.
+  A message from the human mid-turn that says stop means no tool call at all, reads included, until
+  the human's next message. An edit by script (a heredoc, or a script run by its path) is allowed when
+  it is checked like an editor edit: its old text copied from a fresh read, never typed from memory;
+  the diff read back; the tests run before the commit. A call the harness held is never moved into a
+  script, a patch or any other route to get past the approval prompt: the prompt goes, and the check
+  with it.
+<!-- /rule -->
 
 
 ## Project rules (each with its reason)

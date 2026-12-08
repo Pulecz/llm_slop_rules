@@ -6,7 +6,7 @@ and Claude Fable 5.1 (Fable 5 and Opus 5 for four commits), following this stand
 it line by line. Treat it as potentially wrong, with hallucinated content possible, and check what
 it tells you before you rely on it.
 
-Version: 2.27.1 (cut from the private standard's 2.27.1: all 40 of its rules, DESIGN D-001)
+Version: 2.28.0 (cut from the private standard's 2.28.0: all 41 of its rules, DESIGN D-001)
 
 ## What is different here
 - **Estimates are checked against the clock.** Every plan step carries `(~N min)`; a Claude Code
@@ -33,15 +33,15 @@ The way we recommend: clone this repo beside your projects and hand your agent t
 
 > Read QUESTIONNAIRE.md of llm_slop_rules and follow it for my project at /path/to/project.
 
-It explains the rules, asks whether you take all 40 (recommended) or choose them in 10 questions
-of 4, adopts them with your go, and walks the first steps with you.
+It explains the rules, asks whether you take all 41 (recommended) or choose them in 11 questions
+of up to 4, adopts them with your go, and walks the first steps with you.
 
 ### By hand
 ```sh
 git clone https://git.pulec.foo/llm_slop_rules.git   # beside your projects
 cd llm_slop_rules
 git init /path/to/project                            # a new project; an existing repo skips this
-make adopt DEST=/path/to/project                     # all 40 rules
+make adopt DEST=/path/to/project                     # all 41 rules
 make adopt DEST=/path/to/project RULES="2 4 16"      # only the rules you choose (numbers below)
 make adopt DEST=/path/to/project MERGE=1             # a project that already has some of the files:
                                                      # <name>.standard beside each, to merge by hand
@@ -58,17 +58,22 @@ Then, in the project:
 
 A project with its own Makefile gets `include standard.mk` (adopt prints the line; anywhere in the
 file, its first target stays the default); a justfile project gets `standard.just` and
-`import 'standard.just'`. `make upgrade DEST=...` brings a project to a newer version; it refuses a
-tooling file you edited, and one it cannot verify unless `FORCE=1`.
+`import 'standard.just'`. With `MERGE=1`, move the stamp line and the rule blocks you take from
+`CLAUDE.md.standard` into your own `CLAUDE.md`, merge the other `<name>.standard` files the same way,
+then delete them; nothing checks that they are gone. `CLAUDE.md` says bare `make` prints `help`: if
+your Makefile's first target builds, add a `help` target first or delete that line.
+
+To upgrade, `git pull --tags` in this clone, then `make upgrade DEST=...`: it refuses a tooling file
+you edited, and one it cannot verify unless `FORCE=1`.
 
 ### What adopt writes
 | file | what it is for | what you do |
 |---|---|---|
-| `CLAUDE.md` | the rules your agent reads first, stamped `Standard: llm_slop_rules vX.Y.Z` | fill the `<...>` lines: project, test command, reasons |
+| `CLAUDE.md` | the rules your agent reads first, stamped `Standard: llm_slop_rules vX.Y.Z` | fill the `<...>` lines: project, status, self-test questions, test command (before any code: the one you will use, such as `make test`) |
 | `DESIGN.md` | why the project exists, its constraints, the decisions ledger (`D-nnn`) | sections 1 to 3 with your agent; `TO FILL` may stay |
 | `TASKS.md` | the agent's work, one row per result (`T-nnn`) | the first real row in place of the empty one |
-| `TODO_human.md` | your queue: only what your hands must do (`H-n`) | delete the two example items |
-| `JOURNAL.md`, `docs/journal/TEMPLATE.md` | the journal's index and its entry template | entry 0000 with the first commit |
+| `TODO_human.md` | your queue: only what your hands must do (`H-n`) | delete the two example items, steps and all |
+| `JOURNAL.md`, `docs/journal/TEMPLATE.md` | the journal's index and its entry template | entry 0000 with the first commit, its row in place of the template's |
 | `POSTMORTEM.md` | failures that reached a person or did damage | the title; the entry formats stay |
 | `spikes/README.md` | prototypes that must pass before risky code (not with `PROFILE=research`) | nothing until the first spike |
 | `standard.toml` | the kit's settings, each at its default, commented out | nothing, or uncomment what you change |
@@ -85,7 +90,9 @@ the kit itself (`make check`, `make selftest`): also shellcheck, just and Python
 typography, skipped paths, the files that keep their unicode, the fork base, the close block, the
 space notes, the adopted rules. `~/.config/llm_slop_rules/config.toml` is a global copy for what
 holds across your projects (the audit tool's path among them); the project's file wins over it,
-and it over the default. A wrong key or value stops `make docs-check`; `make settings` prints what
+and it over the default. The audit tool, auditer, is released with this standard but is not
+public yet; until it is, the pre-commit hook says it skipped the fast pass, and nothing else
+depends on it. A wrong key or value stops `make docs-check`; `make settings` prints what
 differs from the defaults and where each value came from.
 
 ### Profiles
@@ -97,29 +104,38 @@ for code only (3, 31, 38) left out.
 `RULES="..."` keeps the chosen rules' text in `CLAUDE.md` and writes them to `[rules] adopted` in
 `standard.toml`; `docs-check` then runs only their checks (the stamp, the placeholders, the
 settings and the width belong to no rule and always run). To take a rule later, add its number
-there and its text from its page below.
+to `[rules] adopted` and copy its page's text above `## Why` into `CLAUDE.md` as a `- **Rule N:
+title.**` bullet between `<!-- rule:N -->` and `<!-- /rule -->`, as the others sit. Some rules lean
+on others: rule 5's check reads the `Tier:` line of rule 15, which rule 10's body carries, and rule
+28 cites the close block of rule 18. Left out alone, their references stay in `CLAUDE.md`, and
+without rule 15 rule 5's check never fires.
 
-### Adopting in a fork
+### Adopting in a FORK
 Set `[code] fork_base` in `standard.toml` to the upstream tag or commit you forked from: the code
 checks then read only what changed since it, so upstream's own files are not yours to fix.
 
 ### Many projects
 `PLAYGROUND` is the folder that holds your projects (default `~/playground`). `make status` lists
 every repo under it with its version, whether its tooling is the released one, and the repos due
-to adopt: a repo with no stamp is due once it has a `DESIGN.md` or 50 of your prompts with code in
-its tree. `make handoff DRY=1` lists what it would write; `make handoff` writes a
-`standard_handoff.md` into each repo behind or due, which that repo's next session applies first
+to adopt (below). It also counts Claude Code's scratch folders (`/tmp/claude-<uid>`) and prints the
+command that clears the idle ones, never a live session's. `make handoff DRY=1` lists what it would
+write; `make handoff` writes a `standard_handoff.md` into each repo behind or due, which that repo's
+next session applies first
 (rule 23). `make feedback` prints every project's `## Standard feedback` journal section.
+
+### Who adopts, and when
+A repo with no stamp is due once it has a `DESIGN.md` or 50 of your prompts with code in its tree;
+`make handoff` writes it an adoption handoff, and a repo behind gets an upgrade handoff.
 
 For Claude Code: `contrib/claude-code/plan-progress/` (the plan band of rule 26) and
 `contrib/claude-code/move-project/` (moves a project folder with its Claude Code history).
 
 ## The rules
-All 40 are recommended; 40 is on trial. Numbered as in the private standard. "Tested" marks the 15 that helped in
+All 41 are recommended; 40 and 41 are on trial. Numbered as in the private standard. "Tested" marks the 15 that helped in
 at least 10 of the 183 projects that wrote a `## Standard feedback` section and helped at least as
 often as they hurt, or that the owner ruled in first (21, 38); the other 24 are in on the owner's
 ruling that all are recommended, with fewer reports so far (D-013); 40 is new and on trial until
-the projects rewriting under it report. Each page gives its counts.
+the projects rewriting under it report, 41 until the next feedback round (D-020). Each page gives its counts.
 
 | rule | in short | tested |
 |---|---|---|
@@ -163,6 +179,7 @@ the projects rewriting under it report. Each page gives its counts.
 | [38](rules/38-walkthroughs.md) | the human walks the features by hand, in groups of about an hour | yes |
 | [39](rules/39-handovers-delete-nothing.md) | a command handed over deletes nothing at its destination | |
 | [40](rules/40-rewrite-entry-gate.md) | a rewrite starts at an entry gate (trial) | |
+| [41](rules/41-refused-call-never-resent.md) | a refused call is never sent again; stop means no tool call (trial) | |
 
 ## Feedback wanted
 This is one person's setup, tested on one person's projects. Tell us where it does not fit yours:
