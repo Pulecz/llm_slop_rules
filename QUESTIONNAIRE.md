@@ -134,7 +134,8 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   file to apply now and then.
 - **24. Work for another repo travels as `<source>_handoff.md`, nothing else.** Why: asks made in chat
   and issues were lost. Changes: one file shape, applied first by the receiving session; check 0
-  notes it. Against: the most hurt counts of any rule (30), mostly stale handoffs.
+  notes it. Against: the most hurt counts of any rule (30), most of them from a check that failed
+  every commit while a handoff waited (a note since 2.16.2); several arriving at once is still work.
 - **34. A gap another tool owns is closed in that tool, never patched around.** Why: a workaround
   hides the gap from its owner. Changes: a handoff or an upstream issue instead of a local patch.
   Against: the fix waits on the other tool.

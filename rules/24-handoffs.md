@@ -30,4 +30,6 @@ the receiver, was the one that scaled.
 `docs-check` check 0 notes each pending handoff with its age on every commit, never a failure.
 
 ## Feedback so far
-Helped in 84 projects, hurt in 30, never applied in 2 (2026-12-08).
+Helped in 84 projects, hurt in 30, never applied in 2 (2026-12-08). Of the 51 hurt reports that name
+the rule, 32 are check 0 failing every commit while a handoff waited, which it did until 2.16.2 (a
+note since), and 20 are several handoffs arriving at once, each to be applied before other work.
