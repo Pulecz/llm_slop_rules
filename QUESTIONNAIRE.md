@@ -169,10 +169,12 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   report per milestone. Against: no rewrite under it has finished yet; code projects only.
 
 ### Modal 11 of 11: refusals and CLAUDE.md's size
-- **41. A call the human refused is never sent again as it was, and "stop" means no tool call
-  (trial).** Why: a refusal is the human's only brake on an agent at work. Changes: a line in
-  `CLAUDE.md`; no check, it is the agent's conduct. Against: a refusal made by mistake costs one
-  more exchange, and a stop meant for one action also halts reads that were safe.
+- **41. A call the human refused is never sent again as it was, "stop" means no tool call, and a
+  shell command carries no heredoc (trial).** Why: a refusal is the human's only brake on an agent
+  at work, and heredocs were the shell commands the harness refused. Changes: a line in `CLAUDE.md`;
+  no check, it is the agent's conduct. Against: a refusal made by mistake costs one more exchange, a
+  stop meant for one action also halts reads that were safe, and a change in many places takes more
+  calls without a heredoc.
 - **42. CLAUDE.md holds what every request needs, in 120 lines or fewer (trial).** Why: CLAUDE.md
   is sent with every request, and a long one costs tokens and is followed less. Changes: `CLAUDE.md`
   names each rule in one line and `docs/rules.md` holds their full text; `docs-check` check 23 fails

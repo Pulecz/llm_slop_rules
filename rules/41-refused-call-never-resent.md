@@ -1,11 +1,13 @@
-# Rule 41: a call the human refused is never sent again as it was, and "stop" means no tool call
+# Rule 41: a refused call is never sent again as it was, "stop" means no tool call, and a shell command carries no heredoc
 
 Trial. When the human rejects a tool call, or says no to one the agent's harness held for approval,
 the agent does not send it again unchanged: it says what it will change and waits for a go on that.
 A message from the human mid-turn that says stop means no tool call at all, reads included, until
-the human's next message. An edit by script (a heredoc, or a script run by its path) is allowed when
-it is checked like an editor edit: its old text copied from a fresh read, never typed from memory;
-the diff read back; the tests run before the commit. A call the harness held is never moved into a
+the human's next message. A shell command never carries a heredoc body: a file changes through the
+agent's edit or write tool; a commit message is written to a scratch file and committed with
+`git commit -F <path>`; a change in many places is a script written to a file and run by its path,
+checked like an editor edit: its old text copied from a fresh read, never typed from memory; the
+diff read back; the tests run before the commit. A call the harness held is never moved into a
 script, a patch or any other route to get past the approval prompt: the prompt goes, and the check
 with it.
 
@@ -21,10 +23,15 @@ stops being one, and the human stops trusting the run.
 - A survey of seven months of the owner's transcripts (2026-12-08): the human was asked on 0.1% of
   tool calls; a refused heredoc was sent again 9 times; the same edit run as a script by path was not
   held, the prompt seeing only the path.
+- 2026-12-08, in a project that adopted the standard: a heredoc that deleted nothing was denied by
+  the harness's own removal check, which could not be sure it read the command as the shell would;
+  the same change made with the edit and write tools went through. Heredocs were a quarter of that
+  session's shell calls and 71% of their characters. The human: "they are the cause of refused
+  commands".
 
 ## How it is checked
 Not by the kit: it is the agent's conduct, and the session transcript shows it. A guard in the
 plan-progress mod that refuses a call sent again waits until this rule has run a month (2027-01-08).
 
 ## Feedback so far
-New in 2.28.0; no reports yet.
+New in 2.28.0; the heredoc clause in 2.30.0, from the report above.

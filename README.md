@@ -181,7 +181,7 @@ counts.
 | [38](rules/38-walkthroughs.md) | the human walks the features by hand, in groups of about an hour | yes |
 | [39](rules/39-handovers-delete-nothing.md) | a command handed over deletes nothing at its destination | |
 | [40](rules/40-rewrite-entry-gate.md) | a rewrite starts at an entry gate (trial) | |
-| [41](rules/41-refused-call-never-resent.md) | a refused call is never sent again; stop means no tool call (trial) | |
+| [41](rules/41-refused-call-never-resent.md) | a refused call is never sent again; stop means no tool call; no heredocs (trial) | |
 | [42](rules/42-claude-md-short.md) | CLAUDE.md holds what every request needs, in 120 lines or fewer (trial) | |
 
 ## Feedback wanted
