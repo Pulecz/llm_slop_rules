@@ -1,6 +1,6 @@
 # Rule 23: upgrades arrive as `standard_handoff.md`
 
-A project gets a new version of the standard as a handoff (rule 24). In your clone of this repo,
+A project gets a new version of the standard as a handoff (rule 24). In your clone of llm_slop_rules,
 `make status` lists your projects (the stamped repos under `PLAYGROUND`, by default `~/playground`)
 with the version each carries, and `make handoff` writes an untracked `standard_handoff.md` into
 each one that is behind (`make handoff DRY=1` shows who would get one). The project's own session

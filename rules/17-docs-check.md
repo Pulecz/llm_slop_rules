@@ -28,7 +28,31 @@ gets skipped.
 
 ## How it is checked
 It is the check. Each of its checks belongs to a rule, and `[rules] adopted` in `standard.toml`
-turns off the checks of the rules a project has not adopted.
+turns off the checks of the rules a project has not adopted. The checks, by the number the other
+pages cite:
+
+| check | what | rule |
+|---|---|---|
+| 0 | a pending `*_handoff.md` is applied first (a note) | 24 |
+| 1 | typography notes and prose width in docs | none |
+| 2 | `CLAUDE.md` carries the stamp | none |
+| 3 | a TASKS row `done NNNN` has its journal entry | 5 |
+| 4 | journal files and the `JOURNAL.md` index agree | 5 |
+| 5, 5b | every `D-nnn` and `B-n` cited has its ledger row | 16 |
+| 6, 7 | spikes in the risk register have their run and a filled verdict | 2 |
+| 8 | no template placeholder left in the adopted docs | none |
+| 9 | code is ASCII | 11 |
+| 10 | an answered one-shot request is deleted | 24 |
+| 11 | no kill by process name or pattern | 25 |
+| 12, 19 | steps for the human are in chat, a typed line stands alone | 4 |
+| 13 | no first-person authorship for the human (a note) | 27 |
+| 14 | a generated `STATUS.md` is not tracked (a note) | 36 |
+| 15 | a task done while its run for the human is still queued (a note) | 21 |
+| 16, 18 | a TASKS row is one result; `waits on` names real ids | 30 |
+| 17 | prior art searched before the first spike (a note) | 31 |
+| 20 | invisible characters in docs | 37 |
+| 21 | every `W-n` cited has its walkthrough | 38 |
+| 22 | no deleting `rsync` in a command handed over | 39 |
 
 ## Feedback so far
 Helped in 15 projects, hurt in 21, never applied in 8 (2026-12-08).

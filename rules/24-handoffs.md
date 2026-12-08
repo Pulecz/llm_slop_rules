@@ -1,7 +1,7 @@
 # Rule 24: work for another repo travels as `<source>_handoff.md`, nothing else
 
 When work in one repo needs a change in another, the session writes `<this repo>_handoff.md` into
-the other repo's root, in one shape (`templates/handoff.md`: kind, base commit, why, evidence,
+the other repo's root, in one shape (llm_slop_rules' `templates/handoff.md`: kind, base commit, why, evidence,
 what to do, report back) and edits nothing else there. The receiving repo's own session applies it
 first thing, files a `T-nnn` per ask or says why it declined one, reports back, and deletes it.
 
