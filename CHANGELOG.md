@@ -3,6 +3,11 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.28.1] - 2026-12-08
+### Fixed
+- A selftest case that the sync's rename turned against itself; 2.28.0's cut failed its own selftest and
+  was never tagged here. 231 cases pass.
+
 ## [2.28.0] - 2026-12-08
 ### Added
 - Rule 41, on trial: a call the human refused is never sent again as it was, and a stop means no tool

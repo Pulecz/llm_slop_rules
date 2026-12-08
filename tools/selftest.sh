@@ -1354,8 +1354,9 @@ fresh "$T/s63"
 printf 'One paragraph: what it is, who it is for, what it will never be.\n' >> "$T/s63/CLAUDE.md"
 expect fail "check 8: the Project paragraph left fails" -- chk "$T/s63" X=1
 grep -q '^CLAUDE.md:[0-9]*:One paragraph' "$T/out" || { echo "FAIL check 8: the CLAUDE.md hit lacks its file name"; bad=1; }
-grep 'lacks its stamp line' "$HERE/templates/check-standard.sh" | grep -q 'llm_slop_rules' \
-    && grep 'lacks its stamp line' "$HERE/templates/check-standard.sh" | grep -q 'llm_slop_rules' \
+# One grep naming both standards, so public-sync leaves it as it is (it renames a line naming only the private one).
+grep 'lacks its stamp line' "$HERE/templates/check-standard.sh" \
+    | grep -q 'llm_slop_rules.*llm_vibecoding_standard\|llm_vibecoding_standard.*llm_slop_rules' \
     && { echo "FAIL the stamp message names both standards; the public cut must say only its own"; bad=1; }
 (cd "$T/s63" && sh scripts/check-standard.sh 2>/dev/null) | grep -q 'One paragraph' \
     && { echo "FAIL check 8: its evidence went to stdout, its verdict to stderr"; bad=1; }
