@@ -175,11 +175,12 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   no check, it is the agent's conduct. Against: a refusal made by mistake costs one more exchange, a
   stop meant for one action also halts reads that were safe, and a change in many places takes more
   calls without a heredoc.
-- **42. CLAUDE.md holds what every request needs, in 120 lines or fewer (trial).** Why: CLAUDE.md
-  is sent with every request, and a long one costs tokens and is followed less. Changes: `CLAUDE.md`
-  names each rule in one line and `docs/rules.md` holds their full text; `docs-check` check 23 fails
-  a `CLAUDE.md` over 120 lines. Against: the agent reads a rule's full text only when it looks it up,
-  and a project with many hard rules of its own moves some of them to DESIGN.
+- **42. CLAUDE.md holds what every request needs, and stays small (trial).** Why: CLAUDE.md is sent
+  with every request, and a long one costs tokens and is followed less. Changes: `CLAUDE.md` names
+  each rule in one line and `docs/rules.md` holds their full text; `docs-check` check 23 notes a
+  `CLAUDE.md` over 12000 bytes and fails one over twice that. Against: the agent reads a rule's full
+  text only when it looks it up, and a project with many hard rules of its own moves some of them
+  to DESIGN.
 
 ## 4. Adopt
 Show the human the commands, with the rules they took, and wait for their go:

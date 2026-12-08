@@ -69,7 +69,7 @@ you edited, and one it cannot verify unless `FORCE=1`.
 ### What adopt writes
 | file | what it is for | what you do |
 |---|---|---|
-| `CLAUDE.md` | what your agent reads with every request, under 120 lines: one line per rule (rule 42), stamped `Standard: llm_slop_rules vX.Y.Z` | fill the `<...>` lines: project, status, self-test questions, test command (before any code: the one you will use, such as `make test`) |
+| `CLAUDE.md` | what your agent reads with every request, kept small in bytes: one line per rule (rule 42), stamped `Standard: llm_slop_rules vX.Y.Z` | fill the `<...>` lines: project, status, self-test questions, test command (before any code: the one you will use, such as `make test`) |
 | `docs/rules.md` | the full text of each rule you adopted, read before the work it names, never imported into `CLAUDE.md` | nothing; `make upgrade` rewrites it and refuses an edited copy (a sum on its last line) |
 | `DESIGN.md` | why the project exists, its constraints, the decisions ledger (`D-nnn`) | sections 1 to 3 with your agent; `TO FILL` may stay |
 | `TASKS.md` | the agent's work, one row per result (`T-nnn`) | the first real row in place of the empty one |
@@ -182,7 +182,7 @@ counts.
 | [39](rules/39-handovers-delete-nothing.md) | a command handed over deletes nothing at its destination | |
 | [40](rules/40-rewrite-entry-gate.md) | a rewrite starts at an entry gate (trial) | |
 | [41](rules/41-refused-call-never-resent.md) | a refused call is never sent again; stop means no tool call; no heredocs (trial) | |
-| [42](rules/42-claude-md-short.md) | CLAUDE.md holds what every request needs, in 120 lines or fewer (trial) | |
+| [42](rules/42-claude-md-short.md) | CLAUDE.md holds what every request needs, and stays small (trial) | |
 
 ## Feedback wanted
 This is one person's setup, tested on one person's projects. Tell us where it does not fit yours:
