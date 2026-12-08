@@ -3,6 +3,19 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.30.0] - 2026-12-08
+### Changed
+- Rule 42 measures bytes, not lines (D-023): check 23 notes a CLAUDE.md over `[docs] claude_bytes` (default
+  12000) and fails one over twice that; CLAUDE.md is exempt from the prose width, its lines may run long. An
+  adopter's 120-line limit failed at 121 lines its owner had accepted, after six rounds of rewrapping.
+- Rule 41 adds that a shell command carries no heredoc: a file changes through the edit or write tool, a commit
+  message goes in a file for `git commit -F`, a script is run by its path (D-023). An adopter's heredoc that
+  deleted nothing was denied by Claude Code's removal check, while the same change by Write and Edit went through.
+- `tools/research/plan_timing.py` caches each transcript's result; a rerun reads only new and changed ones.
+- The plan-progress mod reads this repo's stamp, `llm_slop_rules vX.Y.Z`, too.
+### Asked of adopters
+- Nothing to undo: a CLAUDE.md cut to 120 lines for 2.29.0 passes; `[docs] claude_bytes` sets another budget.
+
 ## [2.29.0] - 2026-12-08
 ### Added
 - Rule 42, on trial: CLAUDE.md holds what every request needs, in 120 lines or fewer; `docs-check` check

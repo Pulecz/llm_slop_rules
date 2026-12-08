@@ -209,6 +209,7 @@ settings() { # settings <sh|list|get> [section.key]
         WANT["rules"] = "\"all\" or a one-line list of rule numbers, [2, 4, 16]"
         # key type default (~ empty) scope (both, repo, global) allowed (~ any) old variable (~ none)
         nk = split("docs.width int 128 both ~ STANDARD_WIDTH|docs.typography enum note both note,fail STANDARD_TYPOGRAPHY|" \
+            "docs.claude_bytes int 12000 both ~ ~|" \
             "code.unicode_files list ~ repo ~ STANDARD_CODE_UNICODE|code.fork_base str ~ repo ~ STANDARD_FORK_BASE|" \
             "checks.skip list ~ repo ~ STANDARD_SKIP|commits.email str ~ both ~ STANDARD_COMMIT_EMAIL|" \
             "commits.tier1_files int 3 both ~ STANDARD_TIER1_FILES|commits.tier1_lines int 50 both ~ STANDARD_TIER1_LINES|" \
@@ -292,6 +293,7 @@ want() {
     return 1
 }
 WIDTH=$S_docs_width
+CLAUDE_BYTES=$S_docs_claude_bytes
 TYPO=$S_docs_typography
 
 # --progress (rule 36, 2.20.0): how far the project is, from TASKS.md, DESIGN.md's open questions
@@ -652,7 +654,9 @@ for f in $docs; do
     [ "$WIDTH" -eq 0 ] && continue
     # The standard's own helpers are wrapped at 128 upstream; a narrower house width is the
     # project's rule, not theirs (2.6.0, an adopter's handoff: width 92 failed on them, unfixable).
-    case "$f" in standard.mk|standard.just|scripts/check-standard.sh) continue ;; esac
+    # CLAUDE.md is measured in bytes by check 23, never by its wrapping (2.30.0, an adopter's handoff: the 120-line
+    # limit and the width fought, six rewrap rounds for 8 lines, two code spans broken across lines).
+    case "$f" in standard.mk|standard.just|scripts/check-standard.sh|./CLAUDE.md) continue ;; esac
     awk -v w="$WIDTH" -v f="$f" '
         length <= w { next }
         /^[ \t]*\|/ { next }
@@ -1342,14 +1346,21 @@ done < "$matched.rsync"
 rm -f "$matched.rsync"
 fi # check 22
 
-# 23. CLAUDE.md holds what every request needs, in 120 lines or fewer (rule 42; 2.29.0, the owner's walk: a fresh
-# adopt wrote 458 lines, 400 of them the rules' text, and Claude Code sends the file with every request). The rest
-# lives in the doc that owns it (docs/rules.md for the standard's rule texts) and CLAUDE.md points there.
+# 23. CLAUDE.md holds what every request needs and stays small (rule 42; 2.29.0, the owner's walk: a fresh adopt
+# wrote 458 lines and 32.8 KB, 400 lines of them the rules' text, and Claude Code sends the file with every
+# request). Measured in bytes, what the tokens follow, never in lines, so wrapping changes nothing (2.30.0, an
+# adopter's handoff: a 120-line fail at 121 lines the owner had accepted, and six rewrap rounds). Over
+# [docs] claude_bytes a note; over twice it a failure, far from any figure worth contorting text for.
 if want 23 42; then
 if [ -f CLAUDE.md ]; then
-    lines=$(wc -l < CLAUDE.md)
-    [ "$lines" -le 120 ] || fail "CLAUDE.md is $lines lines, over 120: move what not every request needs to the doc\
- that owns it (DESIGN, README, a docs/ file) and leave a one-line pointer (rule 42)"
+    bytes=$(wc -c < CLAUDE.md | tr -d ' ')
+    if [ "$bytes" -gt $((CLAUDE_BYTES * 2)) ]; then
+        fail "CLAUDE.md is $bytes bytes, over twice [docs] claude_bytes ($CLAUDE_BYTES): move what not every\
+ request needs to the doc that owns it (DESIGN, README, a docs/ file) and leave a one-line pointer (rule 42)"
+    elif [ "$bytes" -gt "$CLAUDE_BYTES" ]; then
+        printf 'check: note: CLAUDE.md is %s bytes, over [docs] claude_bytes (%s): what not every request needs\
+ belongs in the doc that owns it (rule 42)\n' "$bytes" "$CLAUDE_BYTES"
+    fi
 fi
 fi # check 23
 

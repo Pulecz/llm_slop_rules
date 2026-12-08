@@ -184,7 +184,7 @@ test('before the first tick the line sets the estimates against the fleet median
   const p = { path: '/p.md', done: 0, total: 4, now: '1. a', estimate: 20, openEstimate: 80, openEstimated: 4 }
   const t = composeText(p, 0.08)
   expect(t.includes('Estimates total 80 min over 4 of 4 steps')).toBe(true)
-  expect(t.includes('the fleet median (0.08 of an estimate) puts the work at about 6 min')).toBe(true)
+  expect(t.includes('the measured fleet median (0.08 of an estimate) puts the work at about 6 min')).toBe(true)
   expect(composeText(p, null).includes('the fleet calibration line could not be read')).toBe(true)
   expect(composeText({ ...p, done: 1 }, 0.08).includes('Estimates total')).toBe(false)
 })

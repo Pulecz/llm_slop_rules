@@ -485,24 +485,27 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
 <!-- /profile -->
 
 <!-- rule:41 -->
-- **Rule 41: a call the human refused is never sent again as it was, and "stop" means no tool call.**
+- **Rule 41: a refused call is never sent again as it was, "stop" means no tool call, and a shell command carries no heredoc.**
   Trial. When the human rejects a tool call, or says no to one the agent's harness held for approval,
   the agent does not send it again unchanged: it says what it will change and waits for a go on that.
   A message from the human mid-turn that says stop means no tool call at all, reads included, until
-  the human's next message. An edit by script (a heredoc, or a script run by its path) is allowed when
-  it is checked like an editor edit: its old text copied from a fresh read, never typed from memory;
-  the diff read back; the tests run before the commit. A call the harness held is never moved into a
+  the human's next message. A shell command never carries a heredoc body: a file changes through the
+  agent's edit or write tool; a commit message is written to a scratch file and committed with
+  `git commit -F <path>`; a change in many places is a script written to a file and run by its path,
+  checked like an editor edit: its old text copied from a fresh read, never typed from memory; the
+  diff read back; the tests run before the commit. A call the harness held is never moved into a
   script, a patch or any other route to get past the approval prompt: the prompt goes, and the check
   with it.
 <!-- /rule -->
 
 <!-- rule:42 -->
-- **Rule 42: CLAUDE.md holds what every request needs, in 120 lines or fewer.**
+- **Rule 42: CLAUDE.md holds what every request needs, and stays small.**
   Trial. Claude Code sends CLAUDE.md with every request, so it carries only what each one needs: the
   read order, the self-test, the project's hard rules one line each with the reason as an id, one line
   per rule of this standard, the test command, the layout. Everything else lives in the doc that owns
   it (DESIGN for decisions, README for usage, a `docs/` file for procedures, `docs/rules.md` for this
   standard's rule texts), and CLAUDE.md points there in a line. Such a doc is never imported into
   CLAUDE.md with `@` and never put under `.claude/rules/` without a `paths` field: either loads it into
-  every request.
+  every request. Size is bytes, what the tokens follow, never lines: CLAUDE.md's lines may run long, and
+  the prose width does not apply to it.
 <!-- /rule -->

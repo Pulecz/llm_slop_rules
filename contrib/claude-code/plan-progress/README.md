@@ -43,8 +43,9 @@ checkbox line, and three plans of 2026-10-20 got "no estimate on it"). The plan-
 notice restarts the current step's clock, so the drafting before it and the dialog are not
 step 1's work (0.6.0 charged them: an adopter measured 3.5 min against 0.8 by its own
 stamps). Until the first tick, the system-prompt line adds the plan's estimates against the
-fleet median the standard's `templates/CLAUDE.md` carries ("Estimates total 80 min over 4 of
-4 steps; the fleet median (0.08 of an estimate) puts the work at about 6 min"). At session
+fleet median the standard's `templates/CLAUDE.md` carries, measured over the owner's plans by
+`tools/research/plan_timing.py` and rerun at each release ("Estimates total 80 min over 4 of 4
+steps; the measured fleet median (0.14 of an estimate) puts the work at about 11 min"). At session
 start the mod reads the root `CLAUDE.md` stamp and the standard's `VERSION`; a repo stamped
 older gets its own system-prompt line, plan or not, saying the current README rules apply
 (a session in a repo stamped 1.0.0 had planned under the old rules). The standard's checkout

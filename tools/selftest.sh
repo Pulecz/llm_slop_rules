@@ -1410,13 +1410,24 @@ expect ok "adopt: DEST=~/x adopts into the home folder" -- env HOME="$T/h64" mak
 [ -f "$T/h64/x/CLAUDE.md" ] || { echo "FAIL adopt: DEST=~/x wrote no CLAUDE.md under the home folder"; bad=1; }
 expect ok "status: PLAYGROUND=~/pg reads the home folder" \
     -- env HOME="$T/h64" PLAYGROUND='~/pg' sh "$HERE/tools/status.sh" --paths
-# 65. 2.29.0, rule 42: check 23 fails a CLAUDE.md over 120 lines and names its length; a fresh adopt's passes; a repo
-# that has not adopted rule 42 does not run it.
+# 65. Rule 42, check 23 (2.29.0; bytes since 2.30.0, an adopter's handoff): a fresh adopt's CLAUDE.md passes with no
+# note; over [docs] claude_bytes a note; over twice it a failure naming the size; a 300-column line is no width
+# failure in CLAUDE.md; the setting moves both; a repo that has not adopted rule 42 does not run it.
 fresh "$T/s65"
 expect ok "check 23: a fresh adopt's CLAUDE.md passes" -- chk "$T/s65" X=1
-yes 'a line' | head -n "$((121 - $(wc -l < "$T/s65/CLAUDE.md")))" >> "$T/s65/CLAUDE.md"
-expect fail "check 23: a CLAUDE.md of 121 lines fails" -- chk "$T/s65" X=1
-grep -q 'CLAUDE.md is 121 lines, over 120' "$T/out" || { echo "FAIL check 23 does not name the length"; bad=1; }
+grep -q 'CLAUDE.md is [0-9]* bytes' "$T/out" && { echo "FAIL check 23 notes a fresh adopt's CLAUDE.md"; bad=1; }
+yes 'a long line of short words' | head -n 12 | tr '\n' ' ' >> "$T/s65/CLAUDE.md" && echo >> "$T/s65/CLAUDE.md"
+expect ok "check 23: a 300-column line in CLAUDE.md is no width failure" -- chk "$T/s65" X=1
+yes 'a line of filler text for the byte budget' | head -c 7000 >> "$T/s65/CLAUDE.md"
+expect ok "check 23: a CLAUDE.md over the budget passes with a note" -- chk "$T/s65" X=1
+grep -q 'check: note: CLAUDE.md is [0-9]* bytes, over \[docs\] claude_bytes (12000)' "$T/out" \
+    || { echo "FAIL check 23 gives no note over the budget"; bad=1; }
+yes 'a line of filler text for the byte budget' | head -c 13000 >> "$T/s65/CLAUDE.md"
+expect fail "check 23: a CLAUDE.md over twice the budget fails" -- chk "$T/s65" X=1
+grep -q 'CLAUDE.md is [0-9]* bytes, over twice \[docs\] claude_bytes (12000)' "$T/out" \
+    || { echo "FAIL check 23 does not name the size"; bad=1; }
+printf '[docs]\nclaude_bytes = 30000\n' > "$T/s65/standard.toml"
+expect ok "check 23: [docs] claude_bytes moves the limit" -- chk "$T/s65" X=1
 printf '[rules]\nadopted = [1]\n' > "$T/s65/standard.toml"
 expect ok "check 23: a repo without rule 42 does not run it" -- chk "$T/s65" X=1
 # 66. 2.29.0, a stranger's run: adopt notes a kept rule that leans on one left out, and an existing Makefile whose
@@ -1436,6 +1447,38 @@ grep -q 'bare make here runs' "$T/out66" && { echo "FAIL adopt: a note on a help
 fresh "$T/s66e"; mv "$T/s66e/docs/journal/0000-adopt.md" "$T/s66e/entry.aside"; sed -i '/^| 0000 /d' "$T/s66e/JOURNAL.md"
 expect fail "check 4: a repo with no journal entry fails" -- chk "$T/s66e" X=1
 grep -q 'docs/journal holds no entry' "$T/out" || { echo "FAIL check 4: the missing entry not named"; bad=1; }
+# 67. 2.30.0: plan_timing.py caches each transcript's result; a warm run gives the cold run's output, a changed file
+# is parsed again, and a resumed session's copy of a transcript is counted once either way.
+mkdir -p "$T/pt/p"
+rec() { # rec <type> <minute> <model field or ''> <content block>: one transcript record
+    printf '{"type":"%s","timestamp":"2026-12-01T10:%s:00Z","message":{%s"content":[%s]}}\n' "$1" "$2" "$3" "$4"
+}
+{
+    rec assistant 00 '"model":"m",' '{"type":"tool_use","id":"e1","name":"ExitPlanMode","input":{}}'
+    rec user 01 '' '{"type":"tool_result","tool_use_id":"e1","content":"User has approved your plan. saved to:'\
+' /x/p.md\n## Approved Plan:\n- [ ] 1. a step (~10 min)\n- [ ] 2. b step (~5 min)"}'
+    rec assistant 03 '"model":"m",' '{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"/x/p.md",'\
+'"old_string":"- [ ] 1. a step (~10 min)","new_string":"- [x] 1. a step (~10 min)"}}'
+    rec user 04 '' '{"type":"tool_result","tool_use_id":"t1","content":"ok"}'
+} > "$T/pt/p/a.jsonl"
+pt() { python -I -B "$HERE/tools/research/plan_timing.py" --root "$T/pt" --cache "$T/pt.cache" "$@" 2> "$T/pt.err"; }
+pt --no-cache > "$T/pt.cold"; pt > "$T/pt.fill"; grep -q 'cache: 0 files read from it, 1 parsed' "$T/pt.err" \
+    || { echo "FAIL plan_timing: the first run did not parse the file"; bad=1; }
+pt > "$T/pt.warm"; grep -q 'cache: 1 files read from it, 0 parsed' "$T/pt.err" \
+    || { echo "FAIL plan_timing: the warm run parsed an unchanged file"; bad=1; }
+grep -q 'units 1 ' "$T/pt.cold" && cmp -s "$T/pt.cold" "$T/pt.fill" && cmp -s "$T/pt.cold" "$T/pt.warm" \
+    || { echo "FAIL plan_timing: the cached output differs from the cold one"; bad=1; }
+touch -d '2026-12-02 00:00' "$T/pt/p/a.jsonl"; pt > /dev/null
+grep -q 'cache: 0 files read from it, 1 parsed' "$T/pt.err" \
+    || { echo "FAIL plan_timing: a changed file was not parsed"; bad=1; }
+# A copy with a cache entry of its own (both files cached, whatever the directory order): the ids already seen from
+# the first file send the second to the parser, which counts the plan once.
+cp -p "$T/pt/p/a.jsonl" "$T/pt/p/b.jsonl"
+python -I -B -c 'import json, sys; d = json.load(open(sys.argv[1])); f = d["files"]; f[sys.argv[3]] = f[sys.argv[2]]
+json.dump(d, open(sys.argv[1], "w"))' "$T/pt.cache" "$T/pt/p/a.jsonl" "$T/pt/p/b.jsonl"
+pt --no-cache > "$T/pt.cold"; pt > "$T/pt.warm"
+grep -q 'cache: 1 files read from it, 1 parsed' "$T/pt.err" && grep -q 'units 1 ' "$T/pt.cold" \
+    && cmp -s "$T/pt.cold" "$T/pt.warm" || { echo "FAIL plan_timing: a copied transcript counted twice"; bad=1; }
 
 echo "selftest: $n cases, $([ "$bad" -eq 0 ] && echo all passed || echo FAILURES)"
 exit "$bad"

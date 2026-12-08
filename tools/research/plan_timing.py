@@ -15,10 +15,13 @@ name or session id (the data is the owner's). Usage:
     python -I tools/research/plan_timing.py [--since 2026-10-12] [--root ~/.claude/projects]
     python -I tools/research/plan_timing.py --from-mod   (the plan-progress mod's own records,
         measured as the steps ran: work, owner wait and host time per tick, 0.6.0 on)
+Each file's result is cached in ~/.cache/llm_slop_rules/plan_timing.json (--cache) while the
+file is unchanged; --no-cache is a cold run. The output is the same either way.
 """
 import argparse
 import datetime as dt
 import glob
+import hashlib
 import json
 import os
 import re
@@ -124,6 +127,7 @@ def analyse(path, units):
             if name == 'ExitPlanMode' and 'User has approved your plan' in body and '## Approved Plan:' in body:
                 # A resumed or compacted session copies its history into a new transcript
                 # file: one approval is counted once, by its tool-call id.
+                checked.append(b.get('tool_use_id'))
                 if b.get('tool_use_id') in seen:
                     continue
                 seen.add(b.get('tool_use_id'))
@@ -156,6 +160,8 @@ def analyse(path, units):
                     if s and not s.get('ticked'):
                         s['ticked'] = True
                         done.append(s)
+                if done:
+                    checked.append(b.get('id'))
                 if done and b.get('id') not in seen:
                     seen.add(b.get('id'))
                     ticks.append((i, done))
@@ -232,7 +238,38 @@ def table(title, groups):
 
 
 seen = set()
+checked = []        # the approval and tick ids one analyse() call looked up in `seen`
 units_meta = {'steps': 0, 'with_est': 0, 'ticked': 0, 'plans': 0, 'sessions': 0, 'projects': set()}
+COUNTS = ('steps', 'with_est', 'ticked', 'plans', 'sessions')
+
+
+def cached_analyse(path, units, cache, stats):
+    """analyse() through a per-file cache (2.30.0: a release reran the whole 22 GB of transcripts, 50 s and
+    2.2 GB, to move 10716 steps to 10751). An entry holds a file's units, its counts and the ids it looked up;
+    it stands for the file only while its size and mtime match and none of those ids is already in `seen`
+    from an earlier file (a resumed session's copy), so the cross-file dedup gives what a cold run gives."""
+    st = os.stat(path)
+    e = cache.get(path)
+    if e and e['size'] == st.st_size and e['mtime_ns'] == st.st_mtime_ns and not seen.intersection(e['checked']):
+        units.extend(e['units'])
+        for k in COUNTS:
+            units_meta[k] += e['meta'][k]
+        if e['project']:
+            units_meta['projects'].add(e['project'])
+        seen.update(e['checked'])
+        stats['hit'] += 1
+        return
+    before = {k: units_meta[k] for k in COUNTS}
+    n, seen_before = len(units), set(seen)
+    del checked[:]
+    analyse(path, units)
+    stats['parsed'] += 1
+    if seen_before.intersection(checked):
+        cache.pop(path, None)       # a copy of an earlier file: its result depends on the order, never cached
+        return
+    cache[path] = {'size': st.st_size, 'mtime_ns': st.st_mtime_ns, 'units': units[n:], 'checked': list(checked),
+                   'meta': {k: units_meta[k] - before[k] for k in COUNTS},
+                   'project': os.path.dirname(path) if units_meta['plans'] > before['plans'] else None}
 
 
 def from_mod(store_dir):
@@ -267,14 +304,36 @@ def main():
     ap.add_argument('--root', default=os.path.expanduser('~/.claude/projects'))
     ap.add_argument('--from-mod', action='store_true')
     ap.add_argument('--store', default=os.path.expanduser('~/.claude/plugins/store'))
+    ap.add_argument('--cache', default=os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'),
+                                                    'llm_slop_rules', 'plan_timing.json'))
+    ap.add_argument('--no-cache', action='store_true', help='a cold run: the cache is neither read nor written')
     args = ap.parse_args()
     if args.from_mod:
         return from_mod(args.store)
     cut = dt.datetime.fromisoformat(args.since).timestamp()
+    # The cache is keyed by this script's own text: a changed analysis never reads an old result.
+    key = hashlib.sha256(open(__file__, 'rb').read()).hexdigest()
+    cache = {}
+    if not args.no_cache:
+        try:
+            data = json.load(open(args.cache))
+            cache = data['files'] if data.get('key') == key else {}
+        except (OSError, ValueError, KeyError, TypeError):
+            cache = {}
+    stats = {'hit': 0, 'parsed': 0}
     units = []
-    for path in glob.glob(os.path.join(args.root, '*', '*.jsonl')):
-        if os.path.getmtime(path) >= cut:
-            analyse(path, units)
+    paths = [p for p in glob.glob(os.path.join(args.root, '*', '*.jsonl')) if os.path.getmtime(p) >= cut]
+    for path in paths:
+        cached_analyse(path, units, cache, stats)
+    print(f'cache: {stats["hit"]} files read from it, {stats["parsed"]} parsed'
+          + (' (--no-cache)' if args.no_cache else ''), file=sys.stderr)
+    if not args.no_cache:
+        live = set(paths)
+        os.makedirs(os.path.dirname(args.cache), exist_ok=True)
+        tmp = args.cache + '.tmp'
+        with open(tmp, 'w') as f:
+            json.dump({'key': key, 'files': {p: e for p, e in cache.items() if p in live}}, f)
+        os.replace(tmp, args.cache)
     m = units_meta
     print(f'transcripts with an approved checklist plan: {m["sessions"]} sessions in '
           f'{len(m["projects"])} project dirs; plans {m["plans"]}; open steps {m["steps"]}, '

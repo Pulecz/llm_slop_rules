@@ -6,6 +6,7 @@ is in the private standard; this journal starts with the public cut.
 ## Index (newest first)
 | #    | date       | title | commits | decisions |
 |------|------------|-------|---------|-----------|
+| 0004 | 2026-12-08 | The fifth cut, 2.30.0: rule 42 in bytes, rule 41 without heredocs | this, 5636736, c4fe055 | D-023 |
 | 0003 | 2026-12-08 | The fourth cut, 2.29.0, and the owner's walk | this, 7fa0b66, a6ddfc2 | D-022 |
 | 0002 | 2026-12-08 | The third cut, 2.28.0 | this, 88aa0ca, a7f7647 | D-020, D-021 |
 | 0001 | 2026-12-08 | The second cut, 2.27.1 | root | D-012..D-019 |

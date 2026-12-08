@@ -74,7 +74,7 @@ export const planTimeText = (p: Progress, med: number | null): string => {
   const open = p.total - p.done
   const head = ` Estimates total ${p.openEstimate} min over ${p.openEstimated} of ${open} steps`
   if (med === null) return `${head}; the fleet calibration line could not be read.`
-  return `${head}; the fleet median (${med} of an estimate) puts the work at about ` +
+  return `${head}; the measured fleet median (${med} of an estimate) puts the work at about ` +
     `${Math.max(1, Math.round(p.openEstimate * med))} min: re-estimate before the plan is approved.`
 }
 
@@ -88,7 +88,7 @@ export const composeText = (p: Progress, med: number | null = null): string =>
 
 // The version a CLAUDE.md is stamped with (`Standard: llm_slop_rules vX.Y.Z`), or null.
 export const stampOf = (text: string): string | null => {
-  const m = /^Standard: llm_slop_rules v(\d+\.\d+\.\d+)/m.exec(text)
+  const m = /^Standard: (?:llm_vibecoding_standard|llm_slop_rules) v(\d+\.\d+\.\d+)/m.exec(text)
   return m ? m[1] : null
 }
 

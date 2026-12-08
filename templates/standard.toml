@@ -12,6 +12,9 @@
 ## "note": dashes, smart quotes, ellipsis and emoji in docs are counted in a note; "fail": each
 ## such line fails. Fenced code blocks are exempt either way.
 # typography = "note"
+## CLAUDE.md's budget in bytes (rule 42, check 23): over it a note, over twice it a failure. CLAUDE.md is exempt from
+## the width; its lines may run long.
+# claude_bytes = 12000
 
 [code]
 ## Repo file only. Code files that keep their non-ASCII (localized UI text, a real-data test

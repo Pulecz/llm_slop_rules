@@ -64,6 +64,11 @@ ADOPT := $(foreach p,$(ADOPT_ALL),$(if $(wildcard $(firstword $(subst :, ,$(p)))
 # The fleet targets (status, handoff, feedback) read the repos under PLAYGROUND (~/playground, the folder of your
 # projects); the public repo carries them since 2.27.0.
 -include fleet.mk
+# The standard's own targets (docs-check, progress, settings, hook, fast-pass) where the repo adopted itself: this
+# repo since 2.30.0, through a symlink to templates/standard.mk (DESIGN D-015, D-016).
+-include standard.mk
+# This repo's release steps (bump, release, release-tag; 2.30.0, DESIGN D-019), a file the public cut never carries.
+-include release-steps.mk
 # public_release_standard's release-check: the public repo carries its release.mk, read only where that standard
 # is checked out (a stranger's clone lists no target it cannot run, 2.27.0); this repo is never released.
 ifneq ($(wildcard $(or $(PUBLIC_RELEASE_STANDARD),../public_release_standard)/scripts/release-check),)
@@ -206,6 +211,10 @@ check: ## fail on non-ASCII, wide lines, bad shell syntax, shellcheck in shipped
 		|| { echo "check: a tracked file names a relabelled project (lines above)" >&2; rc=1; }; fi; \
 	if [ -f DESIGN.md ]; then sh templates/check-standard.sh \
 		|| { echo "check: docs-check on this repo itself failed (above)" >&2; rc=1; }; fi; \
+	if [ -f docs/rules.md ]; then r=$$(mktemp); sh tools/rules-doc.sh "$$r" code standard.toml; \
+		cmp -s "$$r" docs/rules.md || { echo "check: docs/rules.md is not what templates/rules.md makes;" \
+			"sh tools/rules-doc.sh docs/rules.md code standard.toml rewrites it (D-016)" >&2; rc=1; }; \
+		rm -f "$$r"; fi; \
 	if command -v shellcheck >/dev/null; then \
 		shellcheck -s sh -S warning $(wildcard templates/*.sh) \
 			|| { echo "check: shellcheck findings above in a script adopters get" >&2; rc=1; }; \
