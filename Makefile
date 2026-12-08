@@ -34,6 +34,9 @@ RULES ?=
 # FORCE=1: upgrade overwrites a tooling file it cannot verify (no tag and no sum for the stamped version in
 # this checkout, as in a clone without tags); without it upgrade refuses (2.27.0, a stranger's dry run).
 FORCE ?=
+# A leading ~/ in DEST is the home folder (2.29.0, the owner's walk: zsh hands make `DEST=~/x` with the ~
+# unexpanded, and adopt said "~/x is not a directory").
+override DEST := $(patsubst ~/%,$(HOME)/%,$(DEST))
 ADOPT_SEL = $(if $(filter tooling,$(ONLY)),$(filter templates/standard.mk:% templates/check-standard.sh:% \
 	templates/commit-msg.sh:% templates/standard.toml:%,$(ADOPT)),$(if $(filter spikes,$(ONLY)),templates/spikes-README.md:spikes/README.md,$(ADOPT)))
 
@@ -48,6 +51,7 @@ ADOPT_ALL := \
 	templates/POSTMORTEM.md:POSTMORTEM.md \
 	templates/JOURNAL.md:JOURNAL.md \
 	templates/CLAUDE.md:CLAUDE.md \
+	templates/rules.md:docs/rules.md \
 	$(if $(filter research,$(PROFILE)),,templates/spikes-README.md:spikes/README.md) \
 	templates/journal-entry.md:docs/journal/TEMPLATE.md \
 	templates/standard.mk:standard.mk \
@@ -119,6 +123,11 @@ else
 		echo "    stays the default):"; \
 		echo "    include standard.mk"; \
 		echo "    Its help lists the standard's targets when it reads \$$(MAKEFILE_LIST), not the Makefile alone."; \
+		g=$$(sed -n 's/^\.DEFAULT_GOAL *:*= *\([^ ]*\).*/\1/p' "$(DEST)/Makefile" | tail -n 1); \
+		[ -n "$$g" ] || g=$$(awk '/^[A-Za-z0-9_][A-Za-z0-9_.\/-]*[ \t]*:/ && !/:=/ { sub(/[ \t]*:.*/, ""); print; exit }' \
+			"$(DEST)/Makefile"); \
+		[ -z "$$g" ] || [ "$$g" = help ] || echo "adopt: note: bare make here runs '$$g', not help; the standard's" \
+			"CLAUDE.md asks that bare make builds nothing: make help the first target, or set .DEFAULT_GOAL := help"; \
 	elif [ -e "$(DEST)/justfile" ] || [ -e "$(DEST)/Justfile" ]; then :; \
 	else \
 		cp templates/Makefile "$(DEST)/Makefile" && echo "templates/Makefile -> $(DEST)/Makefile"; \
@@ -126,7 +135,9 @@ else
 	@t="$(DEST)/standard.toml"; { [ "$(MERGE)" = 1 ] && [ -e "$$t.standard" ]; } && t="$$t.standard"; \
 	test "$(PROFILE)" != research || sed -i 's/^# width = 128$$/width = 0/' "$$t"; \
 	c="$(DEST)/CLAUDE.md"; { [ "$(MERGE)" = 1 ] && [ -e "$$c.standard" ]; } && c="$$c.standard"; \
-	sh tools/adopt-rules.sh "$(if $(filter tooling,$(ONLY)),,$$c)" "$$t" $(RULES)
+	sh tools/adopt-rules.sh "$(if $(filter tooling,$(ONLY)),,$$c)" "$$t" $(RULES); \
+	r="$(DEST)/docs/rules.md"; { [ "$(MERGE)" = 1 ] && [ -e "$$r.standard" ]; } && r="$$r.standard"; \
+	test "$(ONLY)" = tooling || sh tools/rules-doc.sh "$$r" "$(PROFILE)" "$$t"
 endif
 
 upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo edited the tooling
@@ -146,6 +157,11 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 		[ $$k -eq 0 ] || { echo "upgrade: $$dst differs from the v$$v template; merge by hand against $$tpl:" >&2; \
 			git show "v$$v:$$tpl" 2>/dev/null | diff - "$$dst" >&2; rc=1; }; \
 	done; \
+	rd="$(DEST)/docs/rules.md"; rk=0; [ ! -f "$$rd" ] || sh tools/rules-doc.sh --verify "$$rd" || rk=$$?; \
+	[ $$rk -ne 2 ] || [ "$(FORCE)" = 1 ] || { echo "upgrade: $$rd is not the standard's (no sum line);" \
+		"move it aside, or FORCE=1 overwrites it" >&2; rc=1; }; \
+	[ $$rk -ne 1 ] || [ "$(FORCE)" = 1 ] || { echo "upgrade: $$rd was edited (its sum does not match); a project's" \
+		"rules go in CLAUDE.md or DESIGN; FORCE=1 overwrites it" >&2; rc=1; }; \
 	[ $$rc -eq 0 ] || exit 1; \
 	hk=unchanged; for b in standard.mk standard.just; do \
 		[ -f "$(DEST)/$$b" ] || continue; \
@@ -155,6 +171,10 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 	cp templates/check-standard.sh "$(DEST)/scripts/check-standard.sh" && cp templates/commit-msg.sh "$(DEST)/scripts/commit-msg.sh"; \
 	mig=$$(sh tools/migrate-settings.sh "$(DEST)" templates/standard.toml) || exit 1; \
 	printf '%s\n' "$$mig"; \
+	new=; [ -f "$$rd" ] || new=1; p=code; grep -q '^Standard: .*(profile: research)' "$(DEST)/CLAUDE.md" && p=research; \
+	sh tools/rules-doc.sh "$$rd" "$$p" "$(DEST)/standard.toml" || exit 1; \
+	test -z "$$new" || echo "upgrade: wrote $$rd, the adopted rules' full text; CLAUDE.md's rule blocks become one" \
+		"line each, as in the template (rule 42); standard_handoff.md says how"; \
 	if [ -f "$(DEST)/standard.mk" ] || { [ ! -e "$(DEST)/justfile" ] && [ ! -e "$(DEST)/Justfile" ]; }; then \
 		cp templates/standard.mk "$(DEST)/standard.mk"; fi; \
 	if [ -f "$(DEST)/standard.just" ] || [ -e "$(DEST)/justfile" ] || [ -e "$(DEST)/Justfile" ]; then cp templates/standard.just "$(DEST)/standard.just"; fi; \

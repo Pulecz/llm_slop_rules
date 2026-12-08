@@ -76,7 +76,7 @@ STANDARD_GLOBAL=${XDG_CONFIG_HOME:-${HOME:-}/.config}/llm_slop_rules/config.toml
 STANDARD_GLOBAL_OLD=${XDG_CONFIG_HOME:-${HOME:-}/.config}/llm_vibecoding_standard/config.toml # before llm_slop_rules
 [ -f "$STANDARD_GLOBAL" ] || [ ! -f "$STANDARD_GLOBAL_OLD" ] || STANDARD_GLOBAL=$STANDARD_GLOBAL_OLD
 # The highest rule number of README (the selftest holds them equal); [rules] adopted takes 1 to it.
-RULES_MAX=41
+RULES_MAX=42
 settings() { # settings <sh|list|get> [section.key]
     r=; [ -f standard.toml ] && r=standard.toml
     g=; [ -f "$STANDARD_GLOBAL" ] && g=$STANDARD_GLOBAL
@@ -717,9 +717,13 @@ if [ -f TASKS.md ] && [ -f TODO_human.md ]; then
 fi
 fi # check 15
 
-# 4. Journal files and JOURNAL.md index agree (rows with a real date only).
+# 4. Journal files and JOURNAL.md index agree (rows with a real date only). A repo with JOURNAL.md and no entry at
+# all fails: the adoption is entry 0000, in the first commit (2.29.0, a stranger's run adopted and committed without
+# one, and nothing said so).
 if want 4 5; then
 if [ -f JOURNAL.md ]; then
+    ls docs/journal/[0-9][0-9][0-9][0-9]-*.md >/dev/null 2>&1 || fail "docs/journal holds no entry: the adoption is\
+ entry 0000, docs/journal/0000-<slug>.md from docs/journal/TEMPLATE.md, with its JOURNAL.md row (rule 5)"
     for f in docs/journal/[0-9]*.md; do
         [ -f "$f" ] || continue
         n=$(basename "$f" | cut -c1-4)
@@ -844,11 +848,12 @@ if [ -f CLAUDE.md ]; then
     fi
 fi
 # The other adopted docs (2.27.0, a stranger's dry run: a fresh adopt passed with every doc unfilled): the
-# template's own title, empty first rows and example items, each a whole line as adopt wrote it. Instruction
+# template's own title, empty first rows and example items, each a whole line as adopt wrote it (the risk
+# register's row, 2.29.0: an adopter's walk left it and passed). Instruction
 # lines in <angle brackets> and POSTMORTEM's entry formats stay; they guide the next entry.
 for doc in DESIGN.md TASKS.md TODO_human.md JOURNAL.md POSTMORTEM.md; do
     [ -f "$doc" ] || continue
-    if hits=$(grep -nxF -e '# <Project> - Design' -e '| D-001 | YYYY-MM-DD | | | |' \
+    if hits=$(grep -nxF -e '# <Project> - Design' -e '| D-001 | YYYY-MM-DD | | | |' -e '| | S1 | owner / LLM | v0.1 |' \
             -e "## 5. <Domain model> (trust model, data model, whatever the project's core contract is)" \
             -e '## <Area or milestone>' -e '| T-001 | open | S | | | |' \
             -e '- **H-1** (YYYY-MM-DD, unblocks <T-nnn>) <what and why, one line>' \
@@ -1336,6 +1341,17 @@ while IFS='	' read -r f ln; do
 done < "$matched.rsync"
 rm -f "$matched.rsync"
 fi # check 22
+
+# 23. CLAUDE.md holds what every request needs, in 120 lines or fewer (rule 42; 2.29.0, the owner's walk: a fresh
+# adopt wrote 458 lines, 400 of them the rules' text, and Claude Code sends the file with every request). The rest
+# lives in the doc that owns it (docs/rules.md for the standard's rule texts) and CLAUDE.md points there.
+if want 23 42; then
+if [ -f CLAUDE.md ]; then
+    lines=$(wc -l < CLAUDE.md)
+    [ "$lines" -le 120 ] || fail "CLAUDE.md is $lines lines, over 120: move what not every request needs to the doc\
+ that owns it (DESIGN, README, a docs/ file) and leave a one-line pointer (rule 42)"
+fi
+fi # check 23
 
 # checks.skip validation: every entry matched at least one doc or code file above.
 for s in $SKIP; do

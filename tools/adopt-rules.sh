@@ -3,7 +3,7 @@
 # adopt-rules.sh: the RULES= part of `make adopt` (2.27.0).
 #   sh tools/adopt-rules.sh --check [N ...]                 exit 1 on a wrong rule number, writes nothing
 #   sh tools/adopt-rules.sh <CLAUDE.md> <standard.toml> [N ...]
-# With rule numbers, CLAUDE.md keeps only those rules' `<!-- rule:N -->` blocks and standard.toml's
+# With rule numbers, CLAUDE.md keeps only those rules' lines (and any `<!-- rule:N -->` block) and standard.toml's
 # [rules] adopted lists them. Without (or `all`), every rule stays. The markers go either way. An empty
 # CLAUDE.md path (ONLY=tooling) leaves CLAUDE.md alone.
 set -eu
@@ -32,11 +32,29 @@ check "$@"
 rules=
 [ $# -eq 0 ] || rules=$(printf '%s\n' "$@" | grep -v '^all$' | sort -n -u | tr '\n' ' ')
 
+# A kept rule that leans on one left out (2.29.0, a stranger's run kept 5 without 15 and 28 without 18): a note,
+# never a refusal. Each line: the rule, the one it leans on, what it takes from it.
+if [ -n "$rules" ]; then
+    while read -r a b why; do
+        case " $rules" in *" $a "*) case " $rules" in *" $b "*) ;; *)
+            echo "adopt: note: rule $a leans on rule $b, which RULES leaves out: $why; add $b, or keep $a knowing it" ;;
+        esac ;; esac
+    done <<'EOF'
+5 15 its journal entry is for tier 2 and 3 changes, and the tiers are rule 15's
+28 18 a failure written down is named on the close block's Failures line, rule 18's
+EOF
+fi
+
 if [ -n "$claude" ]; then
     awk -v rules=" $rules" '
         /^<!-- rule:[0-9]+ -->$/ { n = substr($0, 11) + 0; drop = rules != " " && index(rules, " " n " ") == 0; next }
         /^<!-- \/rule -->$/ { drop = 0; next }
         drop { next }
+        # 2.29.0: CLAUDE.md names a rule in one line, `- **N.** <title>.`, continued by indented lines.
+        /^- \*\*[0-9]+\.\*\* / { n = substr($0, 5) + 0; one = rules != " " && index(rules, " " n " ") == 0 }
+        one && /^- \*\*[0-9]+\.\*\* / { next }
+        one && /^  / { next }
+        { one = 0 }
         $0 == "" && blank { next }
         { blank = $0 == ""; print }' "$claude" > "$claude.tmp"
     mv "$claude.tmp" "$claude"
@@ -46,5 +64,5 @@ if [ -n "$rules" ]; then
     list=$(printf '%s' "$rules" | sed 's/ $//; s/ /, /g')
     grep -q '^# adopted = "all"$' "$toml" || { echo "adopt: $toml has no '# adopted = \"all\"' line to set" >&2; exit 1; }
     sed -i "s/^# adopted = \"all\"\$/adopted = [$list]/" "$toml"
-    echo "adopt: rules $list adopted: CLAUDE.md keeps their text, $toml lists them"
+    echo "adopt: rules $list adopted: CLAUDE.md keeps their lines, docs/rules.md their text, $toml lists them"
 fi

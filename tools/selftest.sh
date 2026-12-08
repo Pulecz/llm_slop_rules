@@ -34,16 +34,23 @@ unfill() { # unfill <dir>: the template placeholders check 8 names, removed from
     sed -i '/<its time, measured as a whole>/d' "$1/CLAUDE.md"
     for f in DESIGN TASKS TODO_human JOURNAL POSTMORTEM; do
         [ ! -f "$1/$f.md" ] || sed -i -e '/^# <Project> /d' -e '/^| D-001 | YYYY-MM-DD | | | |$/d' \
+            -e 's/^| | S1 | owner \/ LLM | v0.1 |$/| demo risk | S1 | owner \/ LLM | v0.1 |/' \
             -e '/^## 5\. <Domain model> /d' -e '/^## <Area or milestone>$/d' -e '/^| T-001 | open | S | | | |$/d' \
             -e '/^- \*\*H-[12]\*\* (YYYY-MM-DD, /d' -e '/^| 0000 | YYYY-MM-DD | Spike phase /d' \
             -e '/^  1\. <step: /d' -e '/^  2\. <step>$/d' -e '/^  Report back: <say done, /d' "$1/$f.md"
     done
+}
+entry0() { # entry0 <dir>: the adoption's journal entry 0000 and its row (check 4 fails a repo with none, 2.29.0)
+    [ ! -f "$1/JOURNAL.md" ] || { mkdir -p "$1/docs/journal" \
+        && printf '# 0000 - Adopt\n\n- **Date:** 2026-01-01\n' > "$1/docs/journal/0000-adopt.md" \
+        && printf '| 0000 | 2026-01-01 | Adopt | this commit | |\n' >> "$1/JOURNAL.md"; }
 }
 fresh() { # fresh <dir> [adopt args]: adopted repo with placeholders removed, git initialised
     d=$1; shift; mkdir -p "$d"
     make -s -C "$HERE" adopt DEST="$d" "$@" >/dev/null
     unfill "$d"
     allrules "$d"
+    entry0 "$d"
     git -C "$d" init -q && git -C "$d" config user.email t@t && git -C "$d" config user.name t
 }
 chk() { (cd "$1" && shift && env "$@" sh scripts/check-standard.sh); }
@@ -92,7 +99,7 @@ mkdir -p "$T/f/src" && git -C "$T/f" init -q && git -C "$T/f" config user.email 
 printf 'class A {}\n// \303\251\n' > "$T/f/src/a.cs"
 git -C "$T/f" add -A && git -C "$T/f" commit -qm up && git -C "$T/f" tag base
 make -s -C "$HERE" adopt DEST="$T/f" >/dev/null && allrules "$T/f"
-unfill "$T/f"
+unfill "$T/f"; entry0 "$T/f"
 git -C "$T/f" add -A
 expect fail "fork without base fails on upstream unicode" -- chk "$T/f" X=1
 expect ok "STANDARD_FORK_BASE ignores upstream unicode" -- chk "$T/f" STANDARD_FORK_BASE=base
@@ -203,7 +210,7 @@ printf 'const a = "\303\251"\n' > "$T/a/fixture.ts" && git -C "$T/a" add fixture
 expect fail "text .ts with non-ASCII still fails" -- chk "$T/a" X=1
 git -C "$T/a" rm -q --cached fixture.ts && rm "$T/a/fixture.ts"
 sed -i 's/^## Risk register -> spike targets$/## 12. Risk register -> prototype targets/' "$T/a/DESIGN.md"
-sed -i 's/^| | S1 | owner \/ LLM | v0.1 |$/&\n| r | S9 | owner | - |/' "$T/a/DESIGN.md"
+sed -i 's/^| demo risk | S1 | owner \/ LLM | v0.1 |$/&\n| r | S9 | owner | - |/' "$T/a/DESIGN.md"
 expect fail "a numbered risk-register heading is still read (S9 absent from spikes)" -- chk "$T/a" X=1
 grep -q 'S9' "$T/out" || { echo "FAIL S9 not reported"; bad=1; }
 git -C "$T/a" checkout -q DESIGN.md
@@ -233,7 +240,7 @@ rm "$T/a/x_request.md"
 # the standard's helper files count for no tier bound (oss)
 mkdir -p "$T/n/sub" && git -C "$T/n" init -q && git -C "$T/n" config user.email t@t && git -C "$T/n" config user.name t
 make -s -C "$HERE" adopt DEST="$T/n/sub" >/dev/null && allrules "$T/n/sub"
-unfill "$T/n/sub"
+unfill "$T/n/sub"; entry0 "$T/n/sub"
 (cd "$T/n/sub" && make -s hook >/dev/null) || { echo "FAIL nested hook install"; bad=1; }
 git -C "$T/n" add -A
 expect ok "nested adopter: Tier 1 adoption commit passes (helpers exempt, hooks run from the root)" \
@@ -498,7 +505,7 @@ printf '| S3b | running | v0.2 | |\n' >> "$T/sp/spikes/README.md"
 expect fail "a started S3b without a RUN.md fails" -- chk "$T/sp"
 grep -q 'S3b started' "$T/out" || { echo "FAIL the started S3b is not named"; bad=1; }
 sed -i '/^| S3b |/d' "$T/sp/spikes/README.md"
-sed -i 's/^| | S1 | owner \/ LLM | v0.1 |$/&\n| r | S3c | owner | - |/' "$T/sp/DESIGN.md"
+sed -i 's/^| demo risk | S1 | owner \/ LLM | v0.1 |$/&\n| r | S3c | owner | - |/' "$T/sp/DESIGN.md"
 expect fail "a risk-register S3c missing from spikes/README.md fails" -- chk "$T/sp"
 grep -q 'names S3c' "$T/out" || { echo "FAIL the risk-register S3c is not named"; bad=1; }
 
@@ -1212,7 +1219,7 @@ grep -q 'stop.sh:1: kill by process name' "$T/out" || { echo "FAIL rule 25's che
 rm "$A3/standard.toml"
 expect fail "rules: all by default" -- chk "$A3" X=1
 grep -q 'not run' "$T/out" && { echo "FAIL a note of checks not run under all"; bad=1; }
-for v in '[42]' '"some"' '["25"]'; do
+for v in '[43]' '"some"' '["25"]'; do
     printf '[rules]\nadopted = %s\n' "$v" > "$A3/standard.toml"
     expect fail "rules: adopted = $v is refused" -- chk "$A3" X=1
 done
@@ -1236,21 +1243,43 @@ grep -q 'rule 15' "$T/out" || { echo "FAIL the tier 1 bound did not say its rule
 A55="$T/a55"; fresh "$A55"; printf 'x: ## a "## quoted" note\n\t@true\n' >> "$A55/Makefile"
 make -s -C "$A55" help > "$T/help55"
 grep -qx '  x          a "## quoted" note' "$T/help55" || { echo "FAIL a help line quoting ## "; bad=1; }
-# 56. 2.27.0, make adopt RULES="16 4 2": CLAUDE.md keeps those rules' blocks and no marker, standard.toml adopts
-# [2, 4, 16]; a rule past the last is refused before anything is written; no RULES keeps every rule.
-first() { awk -v m="<!-- rule:$1 -->" 'f { print; exit } $0 == m { f = 1 }' "$HERE/templates/CLAUDE.md"; }
+# 56. 2.27.0, make adopt RULES="16 4 2": CLAUDE.md keeps those rules' lines and no marker, docs/rules.md those
+# rules' blocks (2.29.0) under a sum that verifies, standard.toml adopts [2, 4, 16]; a rule past the last is refused
+# before anything is written; no RULES keeps every rule.
+first() { awk -v m="<!-- rule:$1 -->" 'f { print; exit } $0 == m { f = 1 }' "$HERE/templates/rules.md"; }
 mkdir "$T/r56" "$T/r56b" "$T/r56c"
 expect ok "adopt RULES=\"16 4 2\"" -- make -s -C "$HERE" adopt DEST="$T/r56" RULES="16 4 2"
-c="$T/r56/CLAUDE.md"
-grep -qxF -e "$(first 4)" "$c" && grep -qxF -e "$(first 16)" "$c" && ! grep -qxF -e "$(first 25)" "$c" \
-    && ! grep -qxF -e "$(first 5)" "$c" && ! grep -q '^<!-- ' "$c" || { echo "FAIL adopt RULES: CLAUDE.md"; bad=1; }
+c="$T/r56/CLAUDE.md"; r="$T/r56/docs/rules.md"
+[ "$(grep -o '^- \*\*[0-9]*\.\*\*' "$c" | tr -d '*. -' | tr '\n' ' ')" = "2 4 16 " ] && ! grep -q '^<!-- ' "$c" \
+    || { echo "FAIL adopt RULES: CLAUDE.md"; bad=1; }
+grep -qxF -e "$(first 4)" "$r" && grep -qxF -e "$(first 16)" "$r" && ! grep -qxF -e "$(first 25)" "$r" \
+    && ! grep -qxF -e "$(first 5)" "$r" && [ "$(grep -o '^<!-- rule:[0-9]*' "$r" | sort -u | wc -l)" -eq 3 ] \
+    && sh "$HERE/tools/rules-doc.sh" --verify "$r" || { echo "FAIL adopt RULES: docs/rules.md"; bad=1; }
 grep -qx 'adopted = \[2, 4, 16\]' "$T/r56/standard.toml" || { echo "FAIL adopt RULES: standard.toml"; bad=1; }
 expect fail "adopt RULES with a rule past the last is refused" -- make -s -C "$HERE" adopt DEST="$T/r56b" RULES="2 99"
 [ -z "$(ls -A "$T/r56b")" ] || { echo "FAIL adopt RULES refused but wrote files"; bad=1; }
 expect ok "adopt with no RULES" -- make -s -C "$HERE" adopt DEST="$T/r56c"
-grep -qxF -e "$(first 25)" "$T/r56c/CLAUDE.md" && grep -qxF -e "$(first 5)" "$T/r56c/CLAUDE.md" \
+grep -q '^- \*\*25\.\*\* ' "$T/r56c/CLAUDE.md" && grep -q '^- \*\*5\.\*\* ' "$T/r56c/CLAUDE.md" \
+    && grep -qxF -e "$(first 25)" "$T/r56c/docs/rules.md" && grep -qxF -e "$(first 5)" "$T/r56c/docs/rules.md" \
     && ! grep -q '^<!-- ' "$T/r56c/CLAUDE.md" && grep -qx '# adopted = "all"' "$T/r56c/standard.toml" \
     || { echo "FAIL adopt with no RULES"; bad=1; }
+# 2.29.0: docs/rules.md is the standard's. An upgrade rewrites it; an edited one, or one the standard never wrote,
+# is refused before anything is written, and FORCE=1 overwrites it. A repo from before 2.29.0 gets one.
+# Each repo holds only a CLAUDE.md stamped v1.0.1 (no tooling to compare) and the rules doc under test.
+u56() { mkdir -p "$1/docs" && printf '# x\nStandard: llm_slop_rules v1.0.1\n' > "$1/CLAUDE.md"; }
+u56 "$T/u56a"; cp "$T/r56c/docs/rules.md" "$T/u56a/docs/rules.md"; printf 'my rule\n' >> "$T/u56a/docs/rules.md"
+expect fail "upgrade: an edited docs/rules.md is refused" -- make -s -C "$HERE" upgrade DEST="$T/u56a"
+grep -q 'docs/rules.md was edited' "$T/out" && grep -q '^my rule$' "$T/u56a/docs/rules.md" \
+    && grep -q 'v1.0.1$' "$T/u56a/CLAUDE.md" || { echo "FAIL upgrade wrote over an edited rules doc"; bad=1; }
+u56 "$T/u56b"; printf 'our own rules\n' > "$T/u56b/docs/rules.md"
+expect fail "upgrade: a docs/rules.md the standard never wrote is refused" -- make -s -C "$HERE" upgrade DEST="$T/u56b"
+grep -q "docs/rules.md is not the standard's" "$T/out" || { echo "FAIL upgrade: a foreign rules doc not named"; bad=1; }
+expect ok "upgrade FORCE=1 rewrites docs/rules.md" -- make -s -C "$HERE" upgrade DEST="$T/u56b" FORCE=1
+sh "$HERE/tools/rules-doc.sh" --verify "$T/u56b/docs/rules.md" || { echo "FAIL upgrade FORCE=1: rules doc"; bad=1; }
+u56 "$T/u56c"
+expect ok "upgrade: a repo from before 2.29.0 gets docs/rules.md" -- make -s -C "$HERE" upgrade DEST="$T/u56c"
+grep -q 'wrote .*docs/rules.md' "$T/out" && sh "$HERE/tools/rules-doc.sh" --verify "$T/u56c/docs/rules.md" \
+    || { echo "FAIL upgrade: no docs/rules.md for an older repo"; bad=1; }
 # 57. 2.27.0, the public name: a CLAUDE.md stamped llm_slop_rules passes, another name fails; the global settings
 # file is read from llm_slop_rules/config.toml, else from llm_vibecoding_standard/config.toml. The names sit on one
 # line together: public-sync renames a line that names the old one only.
@@ -1318,7 +1347,7 @@ sed -i '/<Project>\|<test command>\|Reason: <\|<the dead direction\|<Project-spe
 sed -i '/One paragraph: what it is, who it is for\|\*\*Status (YYYY-MM-DD):\*\*\|<question whose answer is/d' "$p62/CLAUDE.md"
 sed -i '/<its time, measured as a whole>/d' "$p62/CLAUDE.md"
 sed -i -e 's/^# <Project> - Design$/# demo - Design/' -e '/^| D-001 | YYYY-MM-DD | | | |$/d' -e '/^## 5\. <Domain model> /d' \
-    "$p62/DESIGN.md"
+    -e 's/^| | S1 | owner \/ LLM | v0.1 |$/| demo risk | S1 | owner \/ LLM | v0.1 |/' "$p62/DESIGN.md"
 sed -i -e '/^## <Area or milestone>$/d' -e '/^| T-001 | open | S | | | |$/d' "$p62/TASKS.md"
 sed -i -e '/^- \*\*H-[12]\*\* (YYYY-MM-DD, /d' -e '/^  1\. <step: /d' -e '/^  2\. <step>$/d' \
     -e '/^  Report back: <say done, /d' "$p62/TODO_human.md"
@@ -1347,7 +1376,8 @@ expect fail "README flow: upgrade refuses edited tooling" -- in62 make -s -C "$H
 grep -q "upgrade: $p62/scripts/check-standard.sh differs\|upgrade: cannot tell whether $p62/scripts/check-standard.sh" \
     "$T/out" && [ "$(tail -n 1 "$p62/scripts/check-standard.sh")" = '# my edit' ] \
     || { echo "FAIL README flow: the refusal names the file and keeps the edit"; bad=1; }
-# 63. 2.28.0, a stranger's run: check 8 names the Project paragraph, the H-1 steps and a journal entry left unfilled,
+# 63. 2.28.0, a stranger's run: check 8 names the Project paragraph, the H-1 steps and a journal entry left unfilled
+# (2.29.0, the owner's walk: and the risk register's example row),
 # each with its file name; a check's evidence goes to stderr with its verdict; make status fails on a missing
 # PLAYGROUND.
 fresh "$T/s63"
@@ -1366,9 +1396,46 @@ sed -i '$d' "$T/s63/TODO_human.md"; mkdir -p "$T/s63/docs/journal"
 printf '# NNNN - <short title>\n\n- **Date:** YYYY-MM-DD\n' > "$T/s63/docs/journal/0001-x.md"
 expect fail "check 8: a journal entry left unfilled fails" -- chk "$T/s63" X=1
 grep -q '^docs/journal/0001-x.md:3:- \*\*Date:\*\* YYYY-MM-DD$' "$T/out" || { echo "FAIL the journal date not named"; bad=1; }
+rm "$T/s63/docs/journal/0001-x.md"; sed -i 's/^| demo risk | S1 |/| | S1 |/' "$T/s63/DESIGN.md"
+expect fail "check 8: the risk register's example row left fails" -- chk "$T/s63" X=1
+grep -q '^DESIGN.md:[0-9]*:| | S1 | owner / LLM | v0.1 |$' "$T/out" || { echo "FAIL the risk register row not named"; bad=1; }
+sed -i 's/^| | S1 |/| demo risk | S1 |/' "$T/s63/DESIGN.md"
 expect fail "status: a missing PLAYGROUND fails loudly" -- env PLAYGROUND="$T/nowhere" sh "$HERE/tools/status.sh"
 grep -q "PLAYGROUND $T/nowhere is not a directory" "$T/out" || { echo "FAIL status: the missing folder not named"; bad=1; }
 make -s -C "$HERE" help | grep -q '^  Options: adopt RULES=' || { echo "FAIL help names no adopt options"; bad=1; }
+# 64. 2.29.0, the owner's walk: zsh hands make `DEST=~/x` with the ~ unexpanded; adopt and status read a leading ~/ as
+# the home folder.
+mkdir -p "$T/h64/x" "$T/h64/pg"
+expect ok "adopt: DEST=~/x adopts into the home folder" -- env HOME="$T/h64" make -s -C "$HERE" adopt 'DEST=~/x'
+[ -f "$T/h64/x/CLAUDE.md" ] || { echo "FAIL adopt: DEST=~/x wrote no CLAUDE.md under the home folder"; bad=1; }
+expect ok "status: PLAYGROUND=~/pg reads the home folder" \
+    -- env HOME="$T/h64" PLAYGROUND='~/pg' sh "$HERE/tools/status.sh" --paths
+# 65. 2.29.0, rule 42: check 23 fails a CLAUDE.md over 120 lines and names its length; a fresh adopt's passes; a repo
+# that has not adopted rule 42 does not run it.
+fresh "$T/s65"
+expect ok "check 23: a fresh adopt's CLAUDE.md passes" -- chk "$T/s65" X=1
+yes 'a line' | head -n "$((121 - $(wc -l < "$T/s65/CLAUDE.md")))" >> "$T/s65/CLAUDE.md"
+expect fail "check 23: a CLAUDE.md of 121 lines fails" -- chk "$T/s65" X=1
+grep -q 'CLAUDE.md is 121 lines, over 120' "$T/out" || { echo "FAIL check 23 does not name the length"; bad=1; }
+printf '[rules]\nadopted = [1]\n' > "$T/s65/standard.toml"
+expect ok "check 23: a repo without rule 42 does not run it" -- chk "$T/s65" X=1
+# 66. 2.29.0, a stranger's run: adopt notes a kept rule that leans on one left out, and an existing Makefile whose
+# default target is not help; docs-check fails a repo with no journal entry.
+mkdir "$T/s66a" "$T/s66b" "$T/s66c" "$T/s66d"
+make -s -C "$HERE" adopt DEST="$T/s66a" RULES="5 28" > "$T/out66" 2>&1
+grep -q 'rule 5 leans on rule 15' "$T/out66" && grep -q 'rule 28 leans on rule 18' "$T/out66" \
+    || { echo "FAIL adopt: no note on a rule leaning on one left out"; bad=1; }
+make -s -C "$HERE" adopt DEST="$T/s66b" RULES="5 15" > "$T/out66" 2>&1
+grep -q 'leans on' "$T/out66" && { echo "FAIL adopt: a leaning note with both rules kept"; bad=1; }
+printf 'build:\n\techo built\n' > "$T/s66c/Makefile"
+make -s -C "$HERE" adopt DEST="$T/s66c" > "$T/out66" 2>&1
+grep -q "bare make here runs 'build', not help" "$T/out66" || { echo "FAIL adopt: no note on a build default"; bad=1; }
+printf 'x := 1\nhelp:\n\t@echo h\nbuild:\n\techo built\n' > "$T/s66d/Makefile"
+make -s -C "$HERE" adopt DEST="$T/s66d" > "$T/out66" 2>&1
+grep -q 'bare make here runs' "$T/out66" && { echo "FAIL adopt: a note on a help default"; bad=1; }
+fresh "$T/s66e"; mv "$T/s66e/docs/journal/0000-adopt.md" "$T/s66e/entry.aside"; sed -i '/^| 0000 /d' "$T/s66e/JOURNAL.md"
+expect fail "check 4: a repo with no journal entry fails" -- chk "$T/s66e" X=1
+grep -q 'docs/journal holds no entry' "$T/out" || { echo "FAIL check 4: the missing entry not named"; bad=1; }
 
 echo "selftest: $n cases, $([ "$bad" -eq 0 ] && echo all passed || echo FAILURES)"
 exit "$bad"

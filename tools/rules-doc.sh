@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# rules-doc.sh: an adopter's docs/rules.md, the full text of the rules it adopted (2.29.0: CLAUDE.md keeps one line
+# per rule, rule 42, and the text moved here, read when a rule's work comes up instead of with every request).
+#   sh tools/rules-doc.sh --verify <file>                    exit 0 unedited, 1 edited, 2 no sum line (not ours)
+#   sh tools/rules-doc.sh <file> <code|research> <standard.toml>   write <file> from templates/rules.md
+# The written file has the version stamped in, the code-profile blocks dropped for research, the rules that
+# standard.toml's `adopted = [..]` does not list dropped (none listed: every rule), and a last line
+# `<!-- sum: <sha256 of the lines above> -->` that `make upgrade` checks before it rewrites the file.
+set -eu
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+sumof() { sha256sum | cut -d' ' -f1; }
+
+if [ "${1:-}" = --verify ]; then
+    grep -q '^<!-- sum: [0-9a-f]* -->$' "$2" || exit 2
+    last=$(tail -n 1 "$2")
+    case $last in '<!-- sum: '*' -->') ;; *) exit 1 ;; esac # lines added after the sum: edited
+    want=${last#'<!-- sum: '}
+    want=${want%' -->'}
+    [ "$(sed '$d' "$2" | sumof)" = "$want" ] || exit 1
+    exit 0
+fi
+
+out=$1
+profile=$2
+toml=$3
+case $profile in code | research) ;; *) echo "rules-doc: profile is code or research, not $profile" >&2; exit 2 ;; esac
+rules=
+[ ! -f "$toml" ] || rules=$(sed -n 's/^adopted *= *\[\(.*\)\].*/\1/p' "$toml" | tr ',' ' ' | tr -s ' ')
+keep=1
+[ "$profile" = code ] || keep=0
+mkdir -p "$(dirname "$out")"
+awk -v keep="$keep" -v rules=" $rules " -v version="$(cat "$HERE/VERSION")" '
+    { gsub(/<STANDARD_VERSION>/, version) }
+    /^<!-- profile:code -->$/ { skip = !keep; next }
+    /^<!-- \/profile -->$/ { skip = 0; next }
+    skip { next }
+    /^<!-- rule:[0-9]+ -->$/ { n = substr($0, 11) + 0; drop = rules !~ /[0-9]/ ? 0 : index(rules, " " n " ") == 0 }
+    drop { if ($0 == "<!-- /rule -->") drop = 0; next }
+    $0 == "" && blank { next }
+    { blank = $0 == ""; print }' "$HERE/templates/rules.md" > "$out.tmp"
+printf '<!-- sum: %s -->\n' "$(sumof < "$out.tmp")" >> "$out.tmp"
+mv "$out.tmp" "$out"

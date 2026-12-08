@@ -45,6 +45,8 @@
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 PLAYGROUND=${PLAYGROUND:-$HOME/playground}
+# A leading ~/ is the home folder: zsh leaves `PLAYGROUND=~/x` unexpanded as a make argument (2.29.0, the owner's walk).
+case $PLAYGROUND in "~/"*) PLAYGROUND=$HOME/${PLAYGROUND#"~/"} ;; esac
 # Rule 8 (2.28.0, a stranger's run): a missing folder printed three fd errors and a table of 0 repos, exit 0.
 [ -d "$PLAYGROUND" ] || {
     echo "status: PLAYGROUND $PLAYGROUND is not a directory; set PLAYGROUND=<the folder of your projects>" >&2; exit 1; }

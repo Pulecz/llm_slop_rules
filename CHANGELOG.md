@@ -3,6 +3,22 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.29.0] - 2026-12-08
+### Added
+- Rule 42, on trial: CLAUDE.md holds what every request needs, in 120 lines or fewer; `docs-check` check
+  23 fails a longer one (D-022). `QUESTIONNAIRE.md` asks it in modal 11 of 11, beside rule 41.
+- `docs/rules.md`: the full text of each adopted rule, written by `make adopt` and rewritten by `make
+  upgrade`, which refuses an edited copy (a sum on its last line). The kit's CLAUDE.md template names each
+  rule in one line: a fresh adopt's CLAUDE.md is about 95 lines and 5.6 KB, from 458 and 32.8 KB.
+- `make adopt` notes a kept rule that leans on one left out (5 on 15, 28 on 18) and an existing Makefile
+  whose default target is not `help`; check 4 fails a repo with no journal entry (D-021's three).
+### Changed
+- Rule 18: the closing report is not a plan step either. Check 8 fails DESIGN's risk register example row.
+- `DEST=~/...` and `PLAYGROUND=~/...` work under zsh, which hands make the `~` unexpanded.
+### Fixed
+- From the owner's walk of 2.28.1 (journal 0003): rule 26's page says where a step's estimate goes; rule
+  24's case against names its real cost.
+
 ## [2.28.1] - 2026-12-08
 ### Fixed
 - A selftest case that the sync's rename turned against itself; 2.28.0's cut failed its own selftest and
