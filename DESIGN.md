@@ -1,0 +1,68 @@
+# llm_slop_rules (public) - Design
+
+Living design record and decision ledger of the public cut. The rules themselves are in `rules/`;
+this file says why the repo is the way it is. `README.md` never claims more than this file backs.
+
+Status legend: DECIDED (D-nnn, date), UNDECIDED (open question named), REJECTED (reason).
+
+## 1. Why this exists, honestly
+An LLM coding agent forgets between sessions, guesses where it should look, and reports progress
+it has not measured. Most rule sets for agents are written ahead of use. This one was earned: each
+rule here was written after a failure in one of the owner's projects; 15 are kept because the
+projects' own journals said they helped, the other 24 on the owner's ruling while reports are
+still few (D-002, D-013). The closest tools, by their own goals:
+
+| tool | its goal | what this standard does instead | evidence |
+|---|---|---|---|
+| GitHub Spec Kit | a spec, plan and task list generated per feature | rules earned by failures, checked by a script; decisions as ids in one file | https://github.com/github/spec-kit, D-011 |
+| Kiro | requirements in EARS notation, design, tasks with traceability | a `done when` line per task, sized in session time | https://kiro.dev/docs/specs/, D-011 |
+| OpenSpec | specs as merged truth, change folders with delta specs | one DESIGN.md per repo; the delta is its git diff | https://github.com/Fission-AI/OpenSpec, D-011 |
+| GSD | a fresh context per phase | one session with a plan file whose steps carry estimates checked against measured time | https://dev.to/stevengonsalvez/gsd-zero-to-productive-in-claude-code-without-the-faff-1pm1, D-011 |
+| BeyondVibeCoding | ADRs, a planner and challenger debate, automated gates | decision ids (rule 16) and grounded plans (rule 19); the owner is the challenger | https://cxyda.github.io/BeyondVibeCoding, D-011 |
+
+Searches: the web and GitHub for spec-driven development and workflow frameworks for coding agents
+(2026-09-10, the private standard's survey; its sources are the links in the table).
+
+## 2. Place in the ecosystem, non-goals
+For one person working with a coding agent across many repos, on their own machine. It is not a
+framework, a hosted service, a prompt library or a team process; it does not generate specs. The
+complexity budget goes to checks that run in under a second on every commit.
+
+## 3. Owner constraints
+One owner, one workstation (Arch Linux), Claude Code as the agent. The rules were tested across
+the owner's projects only (183 of them with journal feedback on 2026-12-08); no other setup has
+been tried, which is why feedback is asked for (D-007).
+
+## 4. Design principles
+1. A rule exists because something went wrong; its page says what. Reason: invented rules were
+   the ones the projects reported as hurting.
+2. A rule that can be checked is checked by `docs-check`; one that cannot says so on its page.
+   Reason: a rule only trusted was the one that drifted.
+3. Nothing here is edited twice: the kit comes from the private standard (D-004).
+
+## Decisions ledger (LIVING, append only)
+| id | date | decision (one line) | section | from |
+|----|------|---------------------|---------|------|
+| D-001 | 2026-12-08 | This repo is a fresh cut of the private standard: its history starts here, and the private repo with its history stays private | 1 | owner 2026-12-08: "full new repo ... where we put only the tested rules, and we are careful about all the commits there" |
+| D-002 | 2026-12-08 | A rule is in when it helped in at least 10 projects' `## Standard feedback` and helped at least as often as it hurt; rules 21 (H-n) and 38 (W-n) are in by the owner's ruling; the other 24 wait for the owner. Superseded by D-013 | 1 | owner 2026-12-08: "H- and W- are well tested already" |
+| D-003 | 2026-12-08 | Rule numbers are the private standard's, gaps kept: a rule validated later keeps its number, and adopters' citations hold | 1 | producer's call, plan approved 2026-12-08 |
+| D-004 | 2026-12-08 | The kit (Makefile, VERSION, templates/, tools/, contrib/) is copied by the private standard's `tools/public-sync.py` from a committed revision and never edited here; this repo's version is the one it was cut from | 4 | producer's call, plan approved 2026-12-08 |
+| D-005 | 2026-12-08 | Every commit passes local hooks: `make check`, then public_release_standard's release-check, private-data and identity classes, on the commit about to be made | 1 | owner 2026-12-08: "yes makes sense" |
+| D-006 | 2026-12-08 | Named projects: only public ones or ones released with this repo (auditer, public_release_standard; to be released: bench_kit, reeve, a repo of lessons learned, caveman_fork); the projects behind the counts are never named | 1 | owner 2026-12-08: "we could only name the project that will be released" |
+| D-007 | 2026-12-08 | Feedback comes through the issue form of the repo's zabagit page; each report is read and folded into the rule it names | 3 | owner 2026-12-08: "hungry to learn and accept any feedback from the new users" |
+| D-008 | 2026-12-08 | GPL-3.0-or-later; SECURITY.md is public_release_standard's public variant: the kit reads only its user's own files and touches no network | 1 | public_release_standard D-016, D-022 |
+| D-009 | 2026-12-08 | Supported: Arch Linux; the kit needs POSIX sh, make, git and awk, Python for the plan timing tool, systemd for the memory caps of rule 35 | 2 | public_release_standard D-005 |
+| D-010 | 2026-12-08 | The README links caveman upstream, never the owner's fork, and recommends its terse replies for narration only, with the private standard's measurements | 1 | owner 2026-12-08: "link ... the upstream, not the fork ... using some features of caveman not 100% of it" |
+| D-011 | 2026-12-08 | The comparison in section 1 and the README's "Why not" come from the private standard's survey of 2026-09-10 and name each tool by its own goals | 1 | public_release_standard D-050 |
+| D-012 | 2026-12-08 | This repo runs `docs-check` on itself with its own `standard.toml`, which skips `tools/selftest.sh` and `templates/check-standard.sh`: the selftest plants every form the checks must catch (a `pkill` line among them) and the check spells out the forms it looks for | 4 | producer's call: `make check` failed on both under check 11 |
+| D-013 | 2026-12-08 | All 39 rules are public, each recommended; the 15 of D-002's bar are marked tested, the other 24 are listed for the owner to verify | 1 | owner 2026-12-08: "All 39 are recommended, but you should still give me list of rules you didn't put in in the first place as verified" |
+| D-014 | 2026-12-08 | Published as llm_slop_rules; the stamp adopters get and the settings folder say it; the kit accepts the private standard's stamp and settings path too | 1 | owner 2026-12-08: "llm_slop_rules is only name for the new repo" |
+| D-015 | 2026-12-08 | `QUESTIONNAIRE.md` adopts: the agent explains the rules first, offers all 39 first, else questions of four rules, and runs `make adopt RULES=` on the human's go | 4 | owner 2026-12-08: "the repo should post questions and explanations ... even if it's 40 rules and it's 10 modals" |
+| D-016 | 2026-12-08 | The CLAUDE.md template is built from the rule pages, each rule between `<!-- rule:N -->` markers that `make adopt RULES=` reads; a private rule changed since its page stops the sync | 4 | owner 2026-12-08 |
+| D-017 | 2026-12-08 | The fleet tools ship (`make status`, `handoff`, `feedback` over `PLAYGROUND`): rule 23's upgrades need them; `names-check.sh` with them, a pass where no label map is set up | 4 | producer's call, plan approved 2026-12-08 |
+| D-018 | 2026-12-08 | Rule 40 (a rewrite starts at an entry gate) is public and on trial, from the private standard's rewrite layer folded in; the counts of D-013 become 40 rules, 24 to verify plus 40 on trial | 1 | owner 2026-12-08: "process anything from [the rewrite layer] and retire it" |
+| D-019 | 2026-12-08 | The history is cut again as one root commit before the first push: the first root (the 2.26.0 cut) named two private projects, and nothing had been published, so nobody's clone breaks | 1 | owner's plan of 2026-12-08, the first root found by the gate's name rule |
+
+## Open questions ledger (LIVING)
+- Q-1: does the kit work for a stranger who starts from the README alone? OPEN until the first
+  feedback round (D-007).

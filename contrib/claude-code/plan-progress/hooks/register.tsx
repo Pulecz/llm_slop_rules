@@ -1,0 +1,596 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// plan-progress: a band above the prompt showing how far the session's plan is.
+// Convention (llm_slop_rules rule 18): a plan with more than a few commits carries
+// its steps as `- [ ] step` lines in the plan file; the session ticks `- [x]` as steps are done.
+// The plan file is learned from the plan-mode exit notice and remembered per project root in
+// the plugin store, bound to the session id, so a resumed or compacted session finds it again
+// and a new session in the same directory does not inherit the previous one (0.4.0; 0.3.x
+// keyed by root alone and showed the old plan after /clear). No guessing from the newest file
+// in ~/.claude/plans (0.3.0). After a `git commit` whose plan count has not moved since the
+// previous commit, one context line reminds the model to tick (0.4.0; archive_tool ran a
+// plan to 2 commits and 43 tool calls at 0/5). Each tick closes a step: its work and the
+// owner's wait (the time between a turn's end and the next prompt, and inside question and
+// plan-approval dialogs) come from the mod's own clock; one line tells the model its ratio,
+// one record goes to the plugin store (0.6.0, rule 26; llm_slop_rules
+// RESEARCH_plan_timing.md 6a). 0.7.0: an estimate is read from the whole item (wrapped lines,
+// sub-bullets) with a note allowed after the minutes; the plan-approval notice restarts the
+// step's clock; until the first tick the system-prompt line adds the plan's estimates against
+// the fleet median; a repo whose CLAUDE.md stamp is older than the standard's VERSION gets a
+// line saying the current rules apply. ASCII source: glyphs are escapes.
+import { atom, read, update } from 'claude-code'
+import type { Engine, Register } from 'claude-code'
+
+import type { Progress } from '../types'
+
+const planPath = atom({ plugin: 'plan-progress', key: 'planPath' } as const, null)
+const progress = atom({ plugin: 'plan-progress', key: 'progress' } as const, null)
+const isHidden = atom({ plugin: 'plan-progress', key: 'isHidden' } as const, false)
+const checkpointAt = atom({ plugin: 'plan-progress', key: 'checkpointAt' } as const, null)
+const planSession = atom({ plugin: 'plan-progress', key: 'planSession' } as const, null)
+const doneAtLastCommit = atom({ plugin: 'plan-progress', key: 'doneAtLastCommit' } as const, null)
+const nowSince = atom({ plugin: 'plan-progress', key: 'nowSince' } as const, null)
+const waitMs = atom({ plugin: 'plan-progress', key: 'waitMs' } as const, 0)
+const hostMs = atom({ plugin: 'plan-progress', key: 'hostMs' } as const, 0)
+const idleFrom = atom({ plugin: 'plan-progress', key: 'idleFrom' } as const, null)
+const openSteps = atom({ plugin: 'plan-progress', key: 'openSteps' } as const, null)
+const planEst = atom({ plugin: 'plan-progress', key: 'planEst' } as const, 0)
+const planWork = atom({ plugin: 'plan-progress', key: 'planWork' } as const, 0)
+const behind = atom({ plugin: 'plan-progress', key: 'behind' } as const, null)
+const median = atom({ plugin: 'plan-progress', key: 'median' } as const, null)
+
+const OWNER_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode'])
+const RECORDS_KEY = 'steps'
+const RECORDS_CAP = 2000
+
+const FULL = String.fromCharCode(0x25b0)
+const EMPTY = String.fromCharCode(0x25b1)
+const CELLS = 20
+
+// Store key for the plan file a project root last exited plan mode with; the value is
+// `{ path, session }` (0.4.0). A bare string is a 0.3.x entry and is ignored.
+export const planKey = (root: string): string => `plan:${root}`
+export type PlanEntry = { path: string; session: string }
+export const asEntry = (v: unknown): PlanEntry | null => {
+  if (typeof v !== 'object' || v === null) return null
+  const o = v as { path?: unknown; session?: unknown }
+  return typeof o.path === 'string' && o.path.length > 0 && typeof o.session === 'string'
+    ? { path: o.path, session: o.session }
+    : null
+}
+
+// A Bash command that commits: the moment a step is done.
+export const isGitCommit = (command: string): boolean => /\bgit\b[^|;&]*\bcommit\b/.test(command)
+
+// The reminder appended as tool-result context after a commit that moved no checkbox.
+export const nudgeText = (p: Progress): string =>
+  `plan-progress: plan ${p.done}/${p.total} in ${p.path} has not moved since the previous commit;` +
+  ' tick `- [x]` with the Edit tool for each step that is done, or rewrite the steps if the plan changed.'
+
+// Until the first tick: the plan's estimates against the fleet's measured median, so the
+// estimates meet the calibration while they can still change (0.7.0; an adopter's session
+// read the calibration sentence and still estimated about 5x high).
+export const planTimeText = (p: Progress, med: number | null): string => {
+  if (p.done > 0 || p.openEstimated === 0) return ''
+  const open = p.total - p.done
+  const head = ` Estimates total ${p.openEstimate} min over ${p.openEstimated} of ${open} steps`
+  if (med === null) return `${head}; the fleet calibration line could not be read.`
+  return `${head}; the fleet median (${med} of an estimate) puts the work at about ` +
+    `${Math.max(1, Math.round(p.openEstimate * med))} min: re-estimate before the plan is approved.`
+}
+
+// The system-prompt line that tells the model the mod is loaded and which file it reads.
+export const composeText = (p: Progress, med: number | null = null): string =>
+  `plan-progress mod is loaded and reads ${p.path}: done ${p.done} of ${p.total}` +
+  (p.now ? `, now: ${p.now}` : '') +
+  (p.now && p.estimate === null ? ' (no estimate on this step; rule 26 wants `(~N min)` on each)' : '') +
+  '. Tick `- [x]` there with the Edit tool as steps are done (a shell edit shows after the next tool call);' +
+  ' /plan-checkpoint [compact] writes a Checkpoint block there.' + planTimeText(p, med)
+
+// The version a CLAUDE.md is stamped with (`Standard: llm_slop_rules vX.Y.Z`), or null.
+export const stampOf = (text: string): string | null => {
+  const m = /^Standard: llm_slop_rules v(\d+\.\d+\.\d+)/m.exec(text)
+  return m ? m[1] : null
+}
+
+export const semverLt = (a: string, b: string): boolean => {
+  const x = a.split('.').map(Number)
+  const y = b.split('.').map(Number)
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i]
+  return false
+}
+
+// The fleet median the CLAUDE.md template carries ("a step takes a median 0.08 of its
+// estimate"), refreshed at each release from tools/research/plan_timing.py; null if absent.
+export const medianOf = (template: string): number | null => {
+  const m = /a median (\d+(?:\.\d+)?) of\s+its estimate/.exec(template)
+  return m ? Number(m[1]) : null
+}
+
+// The line for a repo behind the standard: its session follows the current rules (0.7.0; a
+// session in a repo stamped 1.0.0 planned without estimates while `make status` said behind).
+export const behindText = (stamp: string, current: string, dir: string): string =>
+  `llm_slop_rules: this repo's CLAUDE.md is stamped v${stamp} and the standard is at v${current}. ` +
+  `This session follows the current rules in ${dir}/README.md where they differ from the older ones in ` +
+  'CLAUDE.md; a pending standard_handoff.md in the root is applied first.'
+
+// The estimate a step carries, the first `(~N min` in it (rule 26), or null. A note may follow
+// the minutes inside the parentheses: `(~5 min, grown scope)` and `(~10 min, took 12; build
+// wall 7.5 min)` read as 5 and 10 (0.7.0; 0.6.0 wanted `min)` and two adopters' ticks read as
+// "no estimate on it").
+export const estimateOf = (step: string): number | null => {
+  const m = /\(~\s*(\d+)\s*min\b/.exec(step)
+  return m ? Number(m[1]) : null
+}
+
+export type Item = { done: boolean; head: string; text: string }
+
+// The checklist items of a plan: each `- [ ]` / `- [x]` line with the lines indented under it
+// (wrapped text, sub-bullets), up to a blank line, another checkbox or a line indented no
+// deeper. `head` is the checkbox line, `text` the whole item (0.7.0: plans wrapped at 100
+// columns put `(~N min)` on a step's second line, which 0.6.0 never read).
+export const itemsOf = (text: string): Item[] => {
+  const out: Array<Item & { indent: number }> = []
+  let cur: (Item & { indent: number }) | null = null
+  for (const line of text.split('\n')) {
+    const m = /^(\s*)- \[([ xX])\]\s+(.+?)\s*$/.exec(line)
+    if (m) {
+      cur = { done: m[2] !== ' ', head: m[3], text: m[3], indent: m[1].length }
+      out.push(cur)
+    } else if (cur !== null && line.trim() !== '' && line.length - line.trimStart().length > cur.indent) {
+      cur.text += ' ' + line.trim()
+    } else {
+      cur = null
+    }
+  }
+  return out.map(({ done, head, text: t }) => ({ done, head, text: t }))
+}
+
+export const parse = (text: string): Omit<Progress, 'path'> => {
+  const items = itemsOf(text)
+  const open = items.filter(i => !i.done)
+  const ests = open.map(i => estimateOf(i.text)).filter((e): e is number => e !== null)
+  return {
+    done: items.length - open.length,
+    total: items.length,
+    now: open.length > 0 ? open[0].head.slice(0, 60) : null,
+    estimate: open.length > 0 ? estimateOf(open[0].text) : null,
+    openEstimate: ests.reduce((a, e) => a + e, 0),
+    openEstimated: ests.length,
+  }
+}
+
+export type OpenStep = { key: string; est: number | null }
+
+// The open steps of a plan, in order: a key to recognise each later, and its estimate.
+export const openStepsOf = (text: string): OpenStep[] =>
+  itemsOf(text).filter(i => !i.done).map(i => ({ key: i.head.slice(0, 60), est: estimateOf(i.text) }))
+
+const min1 = (ms: number): number => Math.round(ms / 6000) / 10
+
+// The line the model reads after a tick: what the step took against its estimate, the owner's
+// wait apart, and the plan's ratio so far (Garikaparthi 2026: feeding errors back cut an
+// overestimate from 13.2x to 2.3x).
+export const tickNote = (workMin: number, waitMin: number, est: number | null, planRatio: number | null): string => {
+  const ratio = est !== null && est > 0 ? ` against ~${est} (${(workMin / est).toFixed(2)}x)` : ' (no estimate on it)'
+  const plan = planRatio !== null ? `; this plan so far ${planRatio.toFixed(2)}x of its estimates` : ''
+  return `plan-progress: that step took ${workMin.toFixed(1)} min of work${ratio} and ${waitMin.toFixed(1)} min ` +
+    `waiting on the owner${plan}. Rule 26: a miss beyond 2x either way is one clause of your next progress ` +
+    'line; re-estimate the rest.'
+}
+
+export type StepRecord = { at: string; model: string; n: number; est: number | null; work: number; wait: number; host: number }
+
+// `(~20 min, 7 in)`: the current step's estimate and how long it has been current.
+export const timing = (estimate: number | null, sinceMs: number | null, nowMs: number): string => {
+  const parts: string[] = []
+  if (estimate !== null) parts.push(`~${estimate} min`)
+  if (sinceMs !== null) parts.push(`${Math.max(0, Math.round((nowMs - sinceMs) / 60000))} in`)
+  return parts.length > 0 ? ` (${parts.join(', ')})` : ''
+}
+
+export type CheckpointMeta = { date: string; commit: string | null; dirty: number | null }
+
+// The block /plan-checkpoint writes under the plan's title: what a session needs after a
+// compaction, so it re-reads the plan file instead of DESIGN and the journal.
+export const checkpointBlock = (text: string, meta: CheckpointMeta): string => {
+  const p = parse(text)
+  const done: string[] = []
+  for (const line of text.split('\n')) {
+    const m = /^\s*- \[[xX]\]\s+(.+?)\s*$/.exec(line)
+    if (m) done.push(m[1].slice(0, 60))
+  }
+  const git =
+    meta.commit === null
+      ? 'not a git work tree'
+      : `last commit ${meta.commit}; uncommitted files: ${meta.dirty ?? 0}`
+  return [
+    `## Checkpoint (${meta.date})`,
+    `- done ${p.done} of ${p.total}; now: ${p.now ?? 'all steps done'}`,
+    `- ${git}`,
+    `- done steps: ${done.length > 0 ? done.join('; ') : 'none'}`,
+    '',
+  ].join('\n')
+}
+
+// Replace an existing Checkpoint block, or insert one right after the title line.
+export const applyCheckpoint = (text: string, block: string): string => {
+  const lines = text.split('\n')
+  const start = lines.findIndex(l => l.startsWith('## Checkpoint ('))
+  if (start >= 0) {
+    let end = lines.findIndex((l, i) => i > start && l.startsWith('## '))
+    if (end < 0) end = lines.length
+    return [...lines.slice(0, start), ...block.split('\n'), ...lines.slice(end)].join('\n')
+  }
+  const title = lines.findIndex(l => l.startsWith('# '))
+  const at = title >= 0 ? title + 1 : 0
+  return [...lines.slice(0, at), '', ...block.split('\n'), ...lines.slice(at)].join('\n')
+}
+
+const COMPACT_INSTRUCTIONS =
+  'Keep: the plan file path and its Checkpoint block verbatim, the current step, the open ' +
+  'questions, the decision ids and files the plan touched. Drop: tool outputs, file ' +
+  'contents, exploration and dead ends. The next turn re-reads the plan file first.'
+
+export const bar = (done: number, total: number, cells = CELLS): string => {
+  const filled = total > 0 ? Math.round((done / total) * cells) : 0
+  return FULL.repeat(filled) + EMPTY.repeat(cells - filled)
+}
+
+// A clock failure must never hide the band: null means "no timing".
+const nowMs = async ($: Engine): Promise<number | null> => {
+  try {
+    return await $.clock.now()
+  } catch {
+    return null
+  }
+}
+
+const sessionId = async ($: Engine): Promise<string | null> => {
+  try {
+    return await $.session.id()
+  } catch {
+    return null
+  }
+}
+
+// Session state first, then the store entry for this project root; both count only for the
+// session that exited plan mode (a /clear or a new session in the same directory starts blank).
+const planFile = async ($: Engine): Promise<string | null> => {
+  const id = await sessionId($)
+  const inState = await read($, planPath)
+  if (inState) {
+    const owner = await read($, planSession)
+    if (id === null || owner === id) return inState
+    await update($, planPath, () => null)
+    await update($, planSession, () => null)
+  }
+  if (id === null) return null
+  try {
+    const entry = asEntry(await $.store.get(planKey(await $.session.root())))
+    if (entry && entry.session === id) {
+      await update($, planPath, () => entry.path)
+      await update($, planSession, () => id)
+      return entry.path
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+// A tick closes the steps that left the open list: work = the time since the step became
+// current minus the owner's wait; one record to the store, one note for the model.
+const closeUnit = async ($: Engine, closed: OpenStep[]): Promise<string | null> => {
+  const t = await nowMs($)
+  const start = await read($, nowSince)
+  if (t === null || start === null) return null
+  const wait = await read($, waitMs)
+  const host = await read($, hostMs)
+  const work = Math.max(0, t - start - wait)
+  const est = closed.every(c => c.est !== null) ? closed.reduce((a, c) => a + (c.est ?? 0), 0) : null
+  if (est !== null && est > 0) {
+    await update($, planEst, v => v + est)
+    await update($, planWork, v => v + work / 60000)
+  }
+  const pe = await read($, planEst)
+  const pw = await read($, planWork)
+  await update($, waitMs, () => 0)
+  await update($, hostMs, () => 0)
+  let model = '?'
+  try {
+    model = await $.session.model()
+  } catch {
+    model = '?'
+  }
+  const rec: StepRecord = { at: new Date(t).toISOString().slice(0, 16), model, n: closed.length, est,
+    work: min1(work), wait: min1(wait), host: min1(host) }
+  try {
+    const old = await $.store.get(RECORDS_KEY)
+    const list = Array.isArray(old) ? old : []
+    await $.store.set(RECORDS_KEY, [...list, rec].slice(-RECORDS_CAP))
+  } catch {
+    // the note still reaches the model
+  }
+  return tickNote(min1(work), min1(wait), est, pe > 0 ? pw / pe : null)
+}
+
+const refresh = async ($: Engine): Promise<string | null> => {
+  const path = await planFile($)
+  if (!path) {
+    await update($, progress, () => null)
+    $.ui.status(undefined)
+    return null
+  }
+  try {
+    const text = await $.fs.read(path)
+    const p = parse(text)
+    const value: Progress | null = p.total > 0 ? { path, ...p } : null
+    const before = await read($, progress)
+    const wasOpen = await read($, openSteps)
+    const nowOpen = openStepsOf(text)
+    let note: string | null = null
+    if (wasOpen && before && value && before.path === value.path && value.done > before.done) {
+      const closed = wasOpen.filter(s => !nowOpen.some(n => n.key === s.key))
+      if (closed.length > 0) note = await closeUnit($, closed)
+    }
+    await update($, openSteps, () => nowOpen)
+    if (value === null) await update($, nowSince, () => null)
+    else if (before === null || before.path !== value.path || before.now !== value.now) {
+      const t = await nowMs($)
+      await update($, nowSince, () => t)
+    }
+    await update($, progress, () => value)
+    $.ui.status(value ? `plan ${value.done}/${value.total}` : undefined)
+    return note
+  } catch {
+    await update($, progress, () => null)
+    $.ui.status(undefined)
+    return null
+  }
+}
+
+const onWrite = async ($: Engine, filePath: string | undefined): Promise<string | null> => {
+  const target = await planFile($)
+  if (filePath && target && (filePath === target || filePath.endsWith(`/${target.split('/').pop()}`))) {
+    return refresh($)
+  }
+  return null
+}
+
+const writeCheckpoint = async ($: Engine, compact: boolean): Promise<string> => {
+  const path = await planFile($)
+  if (!path) return 'plan-checkpoint: no plan file known (no plan-mode exit seen in this project yet)'
+  let text: string
+  try {
+    text = await $.fs.read(path)
+  } catch {
+    return `plan-checkpoint: cannot read ${path}`
+  }
+  const date = new Date(await $.clock.now()).toISOString().slice(0, 16).replace('T', ' ')
+  let commit: string | null = null
+  let dirty: number | null = null
+  try {
+    const log = await $.process.run(['git', 'log', '-1', '--format=%h'])
+    if (log.exitCode === 0) {
+      commit = log.stdout.trim()
+      const st = await $.process.run(['git', 'status', '--porcelain'])
+      dirty = st.exitCode === 0 ? st.stdout.split('\n').filter(l => l.length > 0).length : null
+    }
+  } catch {
+    commit = null
+  }
+  const block = checkpointBlock(text, { date, commit, dirty })
+  await $.fs.write(path, applyCheckpoint(text, block))
+  await update($, checkpointAt, () => date)
+  await refresh($)
+  let tail = ''
+  if (compact) {
+    try {
+      await $.session.compact({ instructions: COMPACT_INSTRUCTIONS })
+      tail = '\ncompacted with the checkpoint instructions; re-read the plan file first'
+    } catch {
+      tail = '\ncompaction was refused here; run /compact by hand'
+    }
+  }
+  return `${block}written to ${path}${tail}`
+}
+
+// Where the standard's checkout is: the option, or llm_slop_rules beside the root.
+export const standardDirOf = (root: string, option: unknown): string =>
+  typeof option === 'string' && option.length > 0
+    ? option.replace(/\/+$/, '')
+    : `${root.replace(/\/+$/, '').replace(/\/[^/]*$/, '')}/llm_slop_rules`
+
+// Read once per session start: the repo's stamp against the standard's VERSION, and the fleet
+// median from the template. Any read that fails leaves the line out (median: says so).
+const loadStandard = async ($: Engine, option: unknown): Promise<void> => {
+  let root: string
+  try {
+    root = await $.session.root()
+  } catch {
+    return
+  }
+  const dir = standardDirOf(root, option)
+  try {
+    await update($, median, () => null)
+    const tpl = await $.fs.read(`${dir}/templates/CLAUDE.md`)
+    const med = medianOf(tpl)
+    await update($, median, () => med)
+  } catch {
+    // no template: the plan-time line says the calibration could not be read
+  }
+  try {
+    await update($, behind, () => null)
+    if (root.replace(/\/+$/, '') === dir) return
+    const stamp = stampOf(await $.fs.read(`${root}/CLAUDE.md`))
+    if (stamp === null) return
+    const cur = (await $.fs.read(`${dir}/VERSION`)).trim()
+    if (/^\d+\.\d+\.\d+$/.test(cur) && semverLt(stamp, cur)) {
+      const text = behindText(stamp, cur, dir)
+      await update($, behind, () => text)
+    }
+  } catch {
+    // not an adopter, or no checkout of the standard: no line
+  }
+}
+
+export const register: Register = (on, options) => {
+  on('session.start', async ($, e, next) => {
+    await loadStandard($, options.standardDir)
+    await $.command.register({
+      name: 'plan-progress',
+      description: 'Show or hide the plan progress band; prints the current line',
+    })
+    await $.command.register({
+      name: 'plan-checkpoint',
+      description: 'Write a Checkpoint block into the plan file; "compact" also compacts with it',
+      argumentHint: '[compact]',
+    })
+    await refresh($)
+    return next(e)
+  })
+
+  on('command.run', { command: 'plan-progress' }, async $ => {
+    const hidden = await read($, isHidden)
+    await update($, isHidden, () => !hidden)
+    await refresh($)
+    const p = await read($, progress)
+    const line = p ? `plan ${p.done}/${p.total}${p.now ? `, now: ${p.now}` : ''} (${p.path})` : 'no checklist in a plan file'
+    return { text: `${hidden ? 'shown' : 'hidden'}; ${line}` }
+  })
+
+  on('command.run', { command: 'plan-checkpoint' }, async ($, e) => {
+    const text = await writeCheckpoint($, e.args.trim() === 'compact')
+    return { text }
+  })
+
+  on('prompt.attachment', async ($, e, next) => {
+    if (
+      (e.type === 'plan_mode_exit' || e.type === 'plan_mode_reentry' || e.type === 'plan_mode') &&
+      e.detail !== undefined &&
+      typeof e.detail.planFilePath === 'string' &&
+      e.detail.planFilePath.length > 0
+    ) {
+      const path = e.detail.planFilePath
+      const id = await sessionId($)
+      await update($, planPath, () => path)
+      await update($, planSession, () => id)
+      await update($, doneAtLastCommit, () => null)
+      await update($, openSteps, () => null)
+      await update($, planEst, () => 0)
+      await update($, planWork, () => 0)
+      await update($, waitMs, () => 0)
+      await update($, hostMs, () => 0)
+      // The step under way starts at the notice: the drafting before the approval and the
+      // dialog are not its work (0.7.0; 0.6.0 zeroed the wait here and kept the old start, so
+      // an adopter's step 1 read 3.5 min against 0.8 by its own stamps).
+      const t = await nowMs($)
+      await update($, nowSince, () => t)
+      try {
+        if (id !== null) await $.store.set(planKey(await $.session.root()), { path, session: id })
+      } catch {
+        // the band still works for this session
+      }
+      await refresh($)
+    }
+    return next(e)
+  })
+
+  // Never in the way of an edit: a failure in the bookkeeping passes the call through.
+  on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
+    const ran = await next(e)
+    const note = await onWrite($, e.file_path)
+    if (note === null || 'deny' in ran || ran.isError) return ran
+    return { ...ran, context: [...(ran.context ?? []), note] }
+  }).catch(($, e, next) => next(e))
+  on('tool.call', { tool: 'Write' }, async ($, e, next) => {
+    const ran = await next(e)
+    const note = await onWrite($, e.file_path)
+    if (note === null || 'deny' in ran || ran.isError) return ran
+    return { ...ran, context: [...(ran.context ?? []), note] }
+  }).catch(($, e, next) => next(e))
+  // A tick made from Bash (`sed -i` on the plan file) is seen only here: five repos reported a
+  // band stuck at its start count for a whole turn (2026-10-07). One read of a small file.
+  // Bash time counts as host time for the step under way.
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const t0 = await nowMs($)
+    const ran = await next(e)
+    const t1 = await nowMs($)
+    if (t0 !== null && t1 !== null) await update($, hostMs, v => v + (t1 - t0))
+    const note = await refresh($)
+    if ('deny' in ran || ran.isError) return ran
+    const ctx: string[] = note === null ? [] : [note]
+    const p = await read($, progress)
+    if (isGitCommit(e.command) && p !== null && p.total > 0) {
+      const mark = await read($, doneAtLastCommit)
+      await update($, doneAtLastCommit, () => p.done)
+      if (p.done < p.total && mark !== null && mark === p.done) ctx.push(nudgeText(p))
+    }
+    return ctx.length === 0 ? ran : { ...ran, context: [...(ran.context ?? []), ...ctx] }
+  }).catch(($, e, next) => next(e))
+  // A question or plan-approval dialog waits on the owner: its time is owner wait.
+  for (const tool of OWNER_TOOLS) {
+    on('tool.call', { tool }, async ($, e, next) => {
+      const t0 = await nowMs($)
+      const ran = await next(e)
+      const t1 = await nowMs($)
+      if (t0 !== null && t1 !== null) await update($, waitMs, v => v + (t1 - t0))
+      return ran
+    }).catch(($, e, next) => next(e))
+  }
+
+  on('turn.complete', async ($, e, next) => {
+    await refresh($)
+    const t = await nowMs($)
+    await update($, idleFrom, () => t)
+    return next(e)
+  })
+
+  // The time between a turn's end and the owner's next prompt is the owner's.
+  on('prompt.submit', async ($, e, next) => {
+    const from = await read($, idleFrom)
+    const t = await nowMs($)
+    if (from !== null && t !== null) await update($, waitMs, v => v + (t - from))
+    await update($, idleFrom, () => null)
+    return next(e)
+  })
+
+  // One session-scoped line in the system prompt, only while a plan file with a checklist is
+  // known: sessions in other repos believed the mod was "not installed here" (2026-10-07).
+  // A repo behind the standard gets its own line, plan or not (0.7.0).
+  on('prompt.compose', async ($, e, next) => {
+    const r = await next(e)
+    const sections = [...r.sections]
+    const b = await read($, behind)
+    if (b !== null) sections.push({ id: 'plan-progress:behind', text: b, scope: 'session' })
+    const p = await read($, progress)
+    if (p !== null && p.total > 0) {
+      sections.push({ id: 'plan-progress:plan', text: composeText(p, await read($, median)), scope: 'session' })
+    }
+    return sections.length === r.sections.length ? r : { sections }
+  })
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const p = await read($, progress)
+    if (e.props.hasSurvey || p === null || p.total === 0 || (await read($, isHidden))) {
+      return next(e)
+    }
+    const { Box, Button, Text } = $.ui.resolve(e)
+    const width = e.props.bodyColumns ?? e.viewport?.columns ?? 80
+    const head = `plan ${p.done}/${p.total} ${bar(p.done, p.total)} `
+    const ckpt = await read($, checkpointAt)
+    const file = p.path.split('/').pop() ?? p.path
+    const since = await read($, nowSince)
+    const at = await nowMs($)
+    const timed = p.now ? timing(p.estimate, at === null ? null : since, at ?? 0) : ''
+    const tail = (p.now ? `now: ${p.now}` : 'all steps done') + timed + (ckpt ? ` (ckpt ${ckpt.slice(11)})` : '') + ` [${file}]`
+    const room = Math.max(8, width - head.length - 10)
+    return (
+      <Box>
+        <Text dimColor={!e.props.isWorking}>{head}</Text>
+        <Text>{tail.slice(0, room)} </Text>
+        <Button key="hide" label="Hide" onPress={() => update($, isHidden, () => true)} />
+      </Box>
+    )
+  })
+}

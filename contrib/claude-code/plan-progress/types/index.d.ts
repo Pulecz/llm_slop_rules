@@ -1,0 +1,32 @@
+export type Progress = {
+  path: string
+  done: number
+  total: number
+  now: string | null
+  estimate: number | null
+  // The open steps' estimates summed, and how many open steps carry one (0.7.0).
+  openEstimate: number
+  openEstimated: number
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    'plan-progress': {
+      planPath: string | null
+      progress: Progress | null
+      isHidden: boolean
+      checkpointAt: string | null
+      planSession: string | null
+      doneAtLastCommit: number | null
+      nowSince: number | null
+      waitMs: number
+      hostMs: number
+      idleFrom: number | null
+      openSteps: Array<{ key: string; est: number | null }> | null
+      planEst: number
+      planWork: number
+      behind: string | null
+      median: number | null
+    }
+  }
+}

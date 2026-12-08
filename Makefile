@@ -1,0 +1,204 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# LLM vibecoding standard - helper targets. Bare `make` prints this help.
+.DEFAULT_GOAL := help
+SHELL := /bin/sh
+
+# The same Makefile runs in the public standard's repo (README "Publishing", 2.26.0), which carries a
+# subset of the tools and templates: every list here is a wildcard, and adopt copies
+# the templates that exist. Inbound handoffs and requests are other repos' text, never checked here.
+DOCS := $(filter-out %_handoff.md %_request.md,$(wildcard *.md)) $(wildcard docs/journal/*.md rules/*.md) \
+	$(wildcard templates/*.md) $(wildcard tools/*.sh tools/*.py tools/research/*.sh tools/research/*.py) \
+	$(wildcard contrib/claude-code/*/hooks/*.tsx) $(wildcard contrib/claude-code/*/hooks/*.ts) \
+	$(wildcard contrib/claude-code/*/types/*.d.ts) $(wildcard contrib/claude-code/*/README.md) \
+	$(wildcard contrib/claude-code/*/*.py) \
+	templates/standard.mk templates/standard.just templates/standard.toml templates/check-standard.sh templates/commit-msg.sh
+WIDTH := 128
+VERSION := $(shell cat VERSION)
+# The hook recipe of a build file: its `hook:` line and the indented lines below it (2.18.0).
+HOOK_AWK := '/^hook:/ { on = 1; print; next } on && /^[^ \t]/ { exit } on'
+# PROFILE=code (default) | research: no spikes/, spike and test blocks stripped from
+# CLAUDE.md, width = 0 in standard.toml. README section "Profiles".
+PROFILE ?= code
+# ONLY=tooling: adopt copies standard.mk, check-standard.sh, commit-msg.sh, standard.toml (and
+# standard.just for a justfile repo) and touches no doc - for pre-1.0 repos that already have the docs.
+# ONLY=spikes: adopt creates spikes/README.md and touches nothing else - for a research
+# profile repo turning to code (2.10.0, README "Profiles").
+ONLY ?=
+# MERGE=1: a file DEST already has gets the template beside it as <name>.standard, stamped as the
+# original would be, for a hand merge; without it adopt refuses (2.24.0, an adopter's handoff: an
+# existing CLAUDE.md or TASKS.md had no way in but a scratch directory and a copy by hand).
+MERGE ?=
+# RULES="2 4 16": CLAUDE.md keeps only those rules' text and standard.toml adopts them; unset, every rule
+# (2.27.0, tools/adopt-rules.sh).
+RULES ?=
+# FORCE=1: upgrade overwrites a tooling file it cannot verify (no tag and no sum for the stamped version in
+# this checkout, as in a clone without tags); without it upgrade refuses (2.27.0, a stranger's dry run).
+FORCE ?=
+ADOPT_SEL = $(if $(filter tooling,$(ONLY)),$(filter templates/standard.mk:% templates/check-standard.sh:% \
+	templates/commit-msg.sh:% templates/standard.toml:%,$(ADOPT)),$(if $(filter spikes,$(ONLY)),templates/spikes-README.md:spikes/README.md,$(ADOPT)))
+
+# template -> destination (relative to DEST). Per-tool and per-spike templates
+# (RESEARCH_tool.md, spike-RUN.md, spike-RESULTS.md) and REWRITE.md are copied by hand when needed;
+# request.md is filed by hand in ANOTHER repo (the producer's), never adopted.
+# templates/Makefile is special: written only when DEST has no Makefile.
+ADOPT_ALL := \
+	templates/DESIGN.md:DESIGN.md \
+	templates/TASKS.md:TASKS.md \
+	templates/TODO_human.md:TODO_human.md \
+	templates/POSTMORTEM.md:POSTMORTEM.md \
+	templates/JOURNAL.md:JOURNAL.md \
+	templates/CLAUDE.md:CLAUDE.md \
+	$(if $(filter research,$(PROFILE)),,templates/spikes-README.md:spikes/README.md) \
+	templates/journal-entry.md:docs/journal/TEMPLATE.md \
+	templates/standard.mk:standard.mk \
+	templates/standard.toml:standard.toml \
+	templates/check-standard.sh:scripts/check-standard.sh \
+	templates/commit-msg.sh:scripts/commit-msg.sh
+ADOPT := $(foreach p,$(ADOPT_ALL),$(if $(wildcard $(firstword $(subst :, ,$(p)))),$(p)))
+
+.PHONY: help adopt upgrade check selftest tag
+# The fleet targets (status, handoff, feedback) read the repos under PLAYGROUND (~/playground, the folder of your
+# projects); the public repo carries them since 2.27.0.
+-include fleet.mk
+# public_release_standard's release-check: the public repo carries its release.mk, read only where that standard
+# is checked out (a stranger's clone lists no target it cannot run, 2.27.0); this repo is never released.
+ifneq ($(wildcard $(or $(PUBLIC_RELEASE_STANDARD),../public_release_standard)/scripts/release-check),)
+-include release.mk
+endif
+
+help: ## list targets (default; builds nothing)
+	@grep -h -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | \
+		awk '{ printf "  %-10s %s\n", substr($$0, 1, index($$0, ":") - 1), substr($$0, index($$0, " ## ") + 4) }'
+	@echo "  adopt needs DEST=<repo root>. Not copied: RESEARCH_tool.md, spike-RUN.md,"
+	@echo "  spike-RESULTS.md (copy per tool / per spike), request.md (file it in the"
+	@echo "  producer repo as <consumer>_request.md), REWRITE.md (copy when a rewrite starts, rule 40)."
+
+adopt: ## copy templates into DEST, stamp the version; refuses to overwrite (MERGE=1: <name>.standard beside it)
+	@test -n "$(DEST)" || { echo "adopt: DEST=<repo root> is required" >&2; exit 1; }
+	@test -d "$(DEST)" || { echo "adopt: $(DEST) is not a directory" >&2; exit 1; }
+	@test "$(PROFILE)" = code || test "$(PROFILE)" = research \
+		|| { echo "adopt: PROFILE must be code or research, not $(PROFILE)" >&2; exit 1; }
+	@test -z "$(ONLY)" || test "$(ONLY)" = tooling || test "$(ONLY)" = spikes \
+		|| { echo "adopt: ONLY must be tooling or spikes, not $(ONLY)" >&2; exit 1; }
+	@test -z "$(MERGE)" || test "$(MERGE)" = 1 || { echo "adopt: MERGE must be 1 or unset, not $(MERGE)" >&2; exit 1; }
+	@test -z "$(RULES)" || test "$(ONLY)" != spikes || { echo "adopt: RULES does not go with ONLY=spikes" >&2; exit 1; }
+	@sh tools/adopt-rules.sh --check $(RULES)
+	@for pair in $(ADOPT_SEL); do \
+		dst="$(DEST)/$${pair#*:}"; \
+		if [ "$(MERGE)" = 1 ]; then \
+			test ! -e "$$dst.standard" || { echo "adopt: refusing to overwrite $$dst.standard (merge it first)" >&2; exit 1; }; \
+		else test ! -e "$$dst" \
+			|| { echo "adopt: refusing to overwrite $$dst (MERGE=1 writes $$dst.standard beside it)" >&2; exit 1; }; fi; \
+	done
+	@for pair in $(ADOPT_SEL); do \
+		src="$${pair%%:*}"; dst="$(DEST)/$${pair#*:}"; \
+		if [ -e "$$dst" ]; then dst="$$dst.standard"; m=" (merge it by hand into $${dst%.standard}, then delete it)"; else m=; fi; \
+		mkdir -p "$$(dirname "$$dst")" && cp "$$src" "$$dst" && echo "$$src -> $$dst$$m"; \
+	done
+ifeq ($(ONLY),spikes)
+	@echo "adopt: spikes/ created; move the planned spikes from DESIGN's risk register into"
+	@echo "    spikes/README.md and drop '(profile: research)' from the stamp in the same commit"
+else
+	@c="$(DEST)/CLAUDE.md"; { [ "$(MERGE)" = 1 ] && [ -e "$$c.standard" ]; } && c="$$c.standard"; \
+	if [ "$(ONLY)" != tooling ]; then \
+		sed -i 's/<STANDARD_VERSION>/$(VERSION)$(if $(filter research,$(PROFILE)), (profile: research))/' "$$c" \
+		&& awk -v keep=$(if $(filter research,$(PROFILE)),0,1) \
+		'/^<!-- profile:code -->$$/ { skip = !keep; next } /^<!-- \/profile -->$$/ { skip = 0; next } !skip' \
+		"$$c" > "$$c.tmp" && mv "$$c.tmp" "$$c"; fi
+	@if [ -e "$(DEST)/justfile" ] || [ -e "$(DEST)/Justfile" ]; then \
+		j="$(DEST)/standard.just"; { [ "$(MERGE)" = 1 ] && [ -e "$$j" ]; } && j="$$j.standard"; \
+		test ! -e "$$j" || { echo "adopt: refusing to overwrite $$j" >&2; exit 1; }; \
+		cp templates/standard.just "$$j" && echo "templates/standard.just -> $$j"; \
+		echo "adopt: justfile exists, left untouched. Add this line to it:"; \
+		echo "    import 'standard.just'"; \
+	fi
+	@if [ -e "$(DEST)/Makefile" ]; then \
+		echo "adopt: $(DEST)/Makefile exists, left untouched. Add this line to it, anywhere (its first target"; \
+		echo "    stays the default):"; \
+		echo "    include standard.mk"; \
+		echo "    Its help lists the standard's targets when it reads \$$(MAKEFILE_LIST), not the Makefile alone."; \
+	elif [ -e "$(DEST)/justfile" ] || [ -e "$(DEST)/Justfile" ]; then :; \
+	else \
+		cp templates/Makefile "$(DEST)/Makefile" && echo "templates/Makefile -> $(DEST)/Makefile"; \
+	fi
+	@t="$(DEST)/standard.toml"; { [ "$(MERGE)" = 1 ] && [ -e "$$t.standard" ]; } && t="$$t.standard"; \
+	test "$(PROFILE)" != research || sed -i 's/^# width = 128$$/width = 0/' "$$t"; \
+	c="$(DEST)/CLAUDE.md"; { [ "$(MERGE)" = 1 ] && [ -e "$$c.standard" ]; } && c="$$c.standard"; \
+	sh tools/adopt-rules.sh "$(if $(filter tooling,$(ONLY)),,$$c)" "$$t" $(RULES)
+endif
+
+upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo edited the tooling
+	@test -n "$(DEST)" || { echo "upgrade: DEST=<repo root> is required" >&2; exit 1; }
+	@test -f "$(DEST)/CLAUDE.md" || { echo "upgrade: $(DEST)/CLAUDE.md missing" >&2; exit 1; }
+	@v=$$(grep -o '^Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v[0-9.]*' "$(DEST)/CLAUDE.md" | grep -o '[0-9][0-9.]*$$'); \
+	test -n "$$v" || { echo "upgrade: no stamp in $(DEST)/CLAUDE.md; pre-1.0 repos use: make adopt ONLY=tooling DEST=..." >&2; exit 1; }; \
+	test "$$v" != "$(VERSION)" || { echo "upgrade: $(DEST) already at $(VERSION)"; exit 0; }; \
+	rc=0; \
+	for pair in standard.mk:standard.mk scripts/check-standard.sh:check-standard.sh scripts/commit-msg.sh:commit-msg.sh standard.just:standard.just; do \
+		dst="$(DEST)/$${pair%%:*}"; tpl="templates/$${pair#*:}"; \
+		[ -f "$$dst" ] || continue; \
+		k=0; sh tools/known-tooling.sh "$$v" "$${pair#*:}" "$$dst" || k=$$?; \
+		[ $$k -ne 2 ] || [ "$(FORCE)" = 1 ] || { echo "upgrade: cannot tell whether $$dst was edited:" \
+			"v$$v has no tag or sum for $${pair#*:} in this checkout; FORCE=1 overwrites it" >&2; rc=1; continue; }; \
+		[ $$k -ne 2 ] || continue; \
+		[ $$k -eq 0 ] || { echo "upgrade: $$dst differs from the v$$v template; merge by hand against $$tpl:" >&2; \
+			git show "v$$v:$$tpl" 2>/dev/null | diff - "$$dst" >&2; rc=1; }; \
+	done; \
+	[ $$rc -eq 0 ] || exit 1; \
+	hk=unchanged; for b in standard.mk standard.just; do \
+		[ -f "$(DEST)/$$b" ] || continue; \
+		[ "$$(awk $(HOOK_AWK) "$(DEST)/$$b")" = "$$(awk $(HOOK_AWK) templates/$$b)" ] || hk=changed; \
+	done; \
+	mkdir -p "$(DEST)/scripts"; \
+	cp templates/check-standard.sh "$(DEST)/scripts/check-standard.sh" && cp templates/commit-msg.sh "$(DEST)/scripts/commit-msg.sh"; \
+	mig=$$(sh tools/migrate-settings.sh "$(DEST)" templates/standard.toml) || exit 1; \
+	printf '%s\n' "$$mig"; \
+	if [ -f "$(DEST)/standard.mk" ] || { [ ! -e "$(DEST)/justfile" ] && [ ! -e "$(DEST)/Justfile" ]; }; then \
+		cp templates/standard.mk "$(DEST)/standard.mk"; fi; \
+	if [ -f "$(DEST)/standard.just" ] || [ -e "$(DEST)/justfile" ] || [ -e "$(DEST)/Justfile" ]; then cp templates/standard.just "$(DEST)/standard.just"; fi; \
+	sed -i 's/^\(Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v\)[0-9.]*/\1$(VERSION)/' "$(DEST)/CLAUDE.md"; \
+	if [ -f "$(DEST)/standard_handoff.md" ]; then \
+		printf '\nStep 1 ran on %s (UTC) (`make upgrade`): tooling refreshed, stamp v%s -> v%s, hook recipe %s.\n%s\n%s\n' \
+			"$$(date -u +%F)" "$$v" '$(VERSION)' "$$hk" "$$mig" \
+			'Steps 2 onward still to do; the stamp no longer shows how far the docs are.' >> "$(DEST)/standard_handoff.md"; \
+		echo "upgrade: noted step 1 in $(DEST)/standard_handoff.md"; \
+	fi; \
+	if [ -f "$(DEST)/standard_handoff.md" ]; then \
+		if [ $$hk = changed ]; then echo "upgrade: hook recipe changed since v$$v: handoff step 9 reinstalls the hooks"; \
+		else echo "upgrade: hook recipe unchanged since v$$v: handoff step 9 has nothing to do"; fi; \
+	elif [ $$hk = changed ]; then echo "upgrade: hook recipe changed since v$$v: move .git/hooks/pre-commit and" \
+		".git/hooks/commit-msg aside, then run the hook target again"; \
+	else echo "upgrade: hook recipe unchanged since v$$v: the installed hooks stay as they are"; fi; \
+	grep -qsE 'standard\.(mk|just)' "$(DEST)/Makefile" "$(DEST)/makefile" "$(DEST)/GNUmakefile" "$(DEST)/justfile" \
+		"$(DEST)/Justfile" || echo "upgrade: note: no build file here includes standard.mk or imports standard.just;" \
+		"nothing runs the tooling until one does" >&2; \
+	echo "upgrade: $(DEST) $$v -> $(VERSION) (tooling refreshed, stamp bumped; template text in docs is yours to merge)"
+
+selftest: ## run every check against planted fixtures in a temp dir (needs git, make)
+	@sh tools/selftest.sh
+
+check: ## fail on non-ASCII, wide lines, bad shell syntax, shellcheck in shipped scripts, version mismatch, a relabelled name
+	@rc=0; \
+	sh -n templates/check-standard.sh templates/commit-msg.sh $(wildcard tools/*.sh tools/research/*.sh) || rc=1; \
+	if [ -f tools/names-check.sh ]; then sh tools/names-check.sh \
+		|| { echo "check: a tracked file names a relabelled project (lines above)" >&2; rc=1; }; fi; \
+	if [ -f DESIGN.md ]; then sh templates/check-standard.sh \
+		|| { echo "check: docs-check on this repo itself failed (above)" >&2; rc=1; }; fi; \
+	if command -v shellcheck >/dev/null; then \
+		shellcheck -s sh -S warning $(wildcard templates/*.sh) \
+			|| { echo "check: shellcheck findings above in a script adopters get" >&2; rc=1; }; \
+	else echo "check: shellcheck is not installed (pacman -S shellcheck)" >&2; rc=1; fi; \
+	just -f templates/standard.just --list >/dev/null || { echo "check: templates/standard.just does not parse" >&2; rc=1; }; \
+	grep -q '^Version: $(VERSION) ' README.md \
+		|| { echo "check: README header is not 'Version: $(VERSION)'" >&2; rc=1; }; \
+	grep -q '^## \[$(VERSION)\] - [0-9]' CHANGELOG.md \
+		|| { echo "check: CHANGELOG.md top entry is not [$(VERSION)]" >&2; rc=1; }; \
+	if LC_ALL=C awk '/[\200-\377]/ { printf "%s:%d: non-ASCII\n", FILENAME, FNR; bad=1 } \
+		END { exit bad }' $(DOCS); then :; else echo "check: non-ASCII above" >&2; rc=1; fi; \
+	if awk -v w=$(WIDTH) 'length > w && $$0 !~ /^[ \t]*\|/ { print FILENAME ":" FNR ": " length " cols"; bad=1 } \
+		END { exit bad }' $(DOCS); then :; else echo "check: lines over $(WIDTH) above" >&2; rc=1; fi; \
+	exit $$rc
+
+tag: check ## annotated tag vVERSION on a clean tree; same step as the version commit
+	@test -z "$$(git status --porcelain)" || { echo "tag: tree not clean" >&2; exit 1; }
+	@git tag -a "v$(VERSION)" -m "llm_slop_rules v$(VERSION)" && echo "tagged v$(VERSION)"

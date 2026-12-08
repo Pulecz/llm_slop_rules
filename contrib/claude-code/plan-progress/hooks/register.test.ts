@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { expect, mock, test } from 'claude-code/testing'
+
+import {
+  applyCheckpoint, asEntry, bar, behindText, checkpointBlock, composeText, estimateOf, isGitCommit, medianOf, nudgeText,
+  openStepsOf, parse, planKey, semverLt, stampOf, standardDirOf, tickNote, timing,
+} from './register'
+
+test('parse counts ticked and open steps and names the next one', async () => {
+  const text = [
+    '# plan',
+    '- [x] skeleton',
+    '- [X] types',
+    '- [ ] hot reload   ',
+    '- [ ] copy to repo',
+    'not a step',
+    '  - [x] indented done',
+  ].join('\n')
+  const p = parse(text)
+  expect(p.total).toBe(5)
+  expect(p.done).toBe(3)
+  expect(p.now).toBe('hot reload')
+  expect(p.estimate).toBe(null)
+})
+
+test('parse without a checklist is empty', async () => {
+  const p = parse('# plan\n\nprose only\n')
+  expect(p.total).toBe(0)
+  expect(p.done).toBe(0)
+  expect(p.now).toBe(null)
+})
+
+test('bar fills proportionally', async () => {
+  const f = String.fromCharCode(0x25b0)
+  const o = String.fromCharCode(0x25b1)
+  expect(bar(0, 4, 4)).toBe(o.repeat(4))
+  expect(bar(2, 4, 4)).toBe(f.repeat(2) + o.repeat(2))
+  expect(bar(4, 4, 4)).toBe(f.repeat(4))
+})
+
+test('checkpoint block names progress, the next step and the done steps', async () => {
+  const plan = ['# Plan: x', '', '## Context', 'prose', '- [x] one', '- [x] two', '- [ ] three'].join('\n')
+  const block = checkpointBlock(plan, { date: '2026-10-06 14:32', commit: 'abc1234', dirty: 2 })
+  expect(block.includes('## Checkpoint (2026-10-06 14:32)')).toBe(true)
+  expect(block.includes('done 2 of 3; now: three')).toBe(true)
+  expect(block.includes('last commit abc1234; uncommitted files: 2')).toBe(true)
+  expect(block.includes('done steps: one; two')).toBe(true)
+})
+
+test('applyCheckpoint inserts under the title, then replaces in place', async () => {
+  const plan = ['# Plan: x', '', '## Context', 'prose', '- [ ] one'].join('\n')
+  const first = applyCheckpoint(plan, checkpointBlock(plan, { date: 'A', commit: null, dirty: null }))
+  expect(first.split('\n')[2]).toBe('## Checkpoint (A)')
+  expect(first.includes('## Context')).toBe(true)
+  const second = applyCheckpoint(first, checkpointBlock(first, { date: 'B', commit: null, dirty: null }))
+  expect(second.includes('## Checkpoint (A)')).toBe(false)
+  expect(second.includes('## Checkpoint (B)')).toBe(true)
+  expect(second.split('## Checkpoint').length).toBe(2)
+  expect(second.includes('not a git work tree')).toBe(true)
+})
+
+test('planKey is one entry per project root', async () => {
+  expect(planKey('/work/u/playground/claude/x')).toBe('plan:/work/u/playground/claude/x')
+  expect(planKey('/a') === planKey('/b')).toBe(false)
+})
+
+test('composeText names the file, the count and the next step', async () => {
+  const t = composeText({ path: '/work/u/.claude/plans/p.md', done: 2, total: 5, now: 'write tests', estimate: 10,
+    openEstimate: 30, openEstimated: 3 })
+  expect(t.includes('reads /work/u/.claude/plans/p.md')).toBe(true)
+  expect(t.includes('done 2 of 5, now: write tests')).toBe(true)
+  expect(t.includes('/plan-checkpoint')).toBe(true)
+  const done = composeText({ path: '/p.md', done: 3, total: 3, now: null, estimate: null, openEstimate: 0,
+    openEstimated: 0 })
+  expect(t.includes('Estimates total')).toBe(false)
+  expect(done.includes('done 3 of 3.')).toBe(true)
+})
+
+test('asEntry accepts the 0.4.0 shape and ignores a 0.3.x string', async () => {
+  expect(asEntry({ path: '/p.md', session: 'S1' })).toEqual({ path: '/p.md', session: 'S1' })
+  expect(asEntry('/p.md')).toBe(null)
+  expect(asEntry({ path: '', session: 'S1' })).toBe(null)
+})
+
+test('isGitCommit sees commits and not other git commands', async () => {
+  expect(isGitCommit('git add a && git commit -q -F - <<EOF')).toBe(true)
+  expect(isGitCommit('git -C ../x commit -m y')).toBe(true)
+  expect(isGitCommit('git log --oneline -3; git status')).toBe(false)
+  expect(isGitCommit('echo "commit" | cat')).toBe(false)
+})
+
+test('nudgeText names the count and the file', async () => {
+  const t = nudgeText({ path: '/p.md', done: 0, total: 5, now: 'x', estimate: null })
+  expect(t.startsWith('plan-progress: plan 0/5 in /p.md')).toBe(true)
+})
+
+const BASH_OK = { result: { stdout: '', stderr: '', interrupted: false } }
+
+test('a Bash call that ticks the plan file refreshes the band within the turn', async ($, on) => {
+  let text = '# plan\n- [ ] one\n- [ ] two\n'
+  const statuses: Array<string | undefined> = []
+  mock.store(on, { 'plan:/proj': { path: '/plans/p.md', session: 'S1' } })
+  on('session.root', async () => ({ value: '/proj' }))
+  on('session.id', async () => ({ value: 'S1' }))
+  on('fs.read', async () => ({ value: text }))
+  on('ui.status', async ($, e) => {
+    statuses.push((e as { text?: string }).text)
+    return { value: undefined }
+  })
+  on('tool.call', { tool: 'Bash' }, async () => {
+    text = '# plan\n- [x] one\n- [ ] two\n'
+    return BASH_OK
+  })
+  await $.tool.call({ tool: 'Bash', command: "sed -i 's/- \\[ \\] one/- [x] one/' /plans/p.md" })
+  expect(statuses[statuses.length - 1]).toBe('plan 1/2')
+})
+
+test('a plan stored by another session is not shown', async ($, on) => {
+  const statuses: Array<string | undefined> = []
+  mock.store(on, { 'plan:/proj': { path: '/plans/p.md', session: 'S1' } })
+  on('session.root', async () => ({ value: '/proj' }))
+  on('session.id', async () => ({ value: 'S2' }))
+  on('fs.read', async () => ({ value: '# plan\n- [x] one\n- [ ] two\n' }))
+  on('ui.status', async ($, e) => {
+    statuses.push((e as { text?: string }).text)
+    return { value: undefined }
+  })
+  on('tool.call', { tool: 'Bash' }, async () => BASH_OK)
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(statuses.length > 0).toBe(true)
+  expect(statuses[statuses.length - 1]).toBe(undefined)
+})
+
+test('a second commit with no tick appends a context reminder; the first does not', async ($, on) => {
+  mock.store(on, { 'plan:/proj': { path: '/plans/p.md', session: 'S1' } })
+  on('session.root', async () => ({ value: '/proj' }))
+  on('session.id', async () => ({ value: 'S1' }))
+  on('fs.read', async () => ({ value: '# plan\n- [ ] one\n- [ ] two\n' }))
+  on('ui.status', async () => ({ value: undefined }))
+  on('tool.call', { tool: 'Bash' }, async () => BASH_OK)
+  const first = await $.tool.call({ tool: 'Bash', command: 'git commit -qm one' })
+  expect('context' in first && first.context !== undefined).toBe(false)
+  const second = await $.tool.call({ tool: 'Bash', command: 'git add x && git commit -qm two' })
+  const ctx = 'context' in second ? second.context : undefined
+  expect(ctx !== undefined && ctx.some(c => c.startsWith('plan-progress: plan 0/2 in /plans/p.md'))).toBe(true)
+})
+
+test('estimateOf reads (~N min) and parse carries the current step estimate', async () => {
+  expect(estimateOf('3. write the check (~25 min)')).toBe(25)
+  expect(estimateOf('3. write the check')).toBe(null)
+  const p = parse('# plan\n- [x] 1. a (~5 min)\n- [ ] 2. b (~ 15 min)\n- [ ] 3. c\n')
+  expect(p.estimate).toBe(15)
+  expect(p.now).toBe('2. b (~ 15 min)')
+})
+
+test('estimateOf takes the first (~N min, with a note after it', async () => {
+  expect(estimateOf('7. KB lessons (~5 min, grown scope)')).toBe(5)
+  expect(estimateOf('2. build (~10 min, took 12; build wall 7.5 min)')).toBe(10)
+  expect(estimateOf('2. build (~1 minute)')).toBe(null)
+})
+
+test('an estimate on a wrapped line or a sub-bullet of the step counts; after a blank line it does not', async () => {
+  const text = [
+    '# p',
+    '- [ ] 1. oomph file: replace the name;',
+    '  grep it again (~1 min).',
+    '- [ ] 2. two',
+    '  - a sub-bullet (~3 min)',
+    '- [ ] 3. three',
+    '',
+    '  (~9 min) under a blank line',
+    'not indented (~4 min)',
+  ].join('\n')
+  expect(openStepsOf(text).map(s => s.est)).toEqual([1, 3, null])
+  const p = parse(text)
+  expect(p.now).toBe('1. oomph file: replace the name;')
+  expect(p.estimate).toBe(1)
+  expect(p.total).toBe(3)
+  expect(p.openEstimate).toBe(4)
+  expect(p.openEstimated).toBe(2)
+})
+
+test('before the first tick the line sets the estimates against the fleet median', async () => {
+  const p = { path: '/p.md', done: 0, total: 4, now: '1. a', estimate: 20, openEstimate: 80, openEstimated: 4 }
+  const t = composeText(p, 0.08)
+  expect(t.includes('Estimates total 80 min over 4 of 4 steps')).toBe(true)
+  expect(t.includes('the fleet median (0.08 of an estimate) puts the work at about 6 min')).toBe(true)
+  expect(composeText(p, null).includes('the fleet calibration line could not be read')).toBe(true)
+  expect(composeText({ ...p, done: 1 }, 0.08).includes('Estimates total')).toBe(false)
+})
+
+test('stamp, version order, median and the standard dir', async () => {
+  expect(stampOf('# CLAUDE.md - x\n\nStandard: llm_slop_rules v1.0.0\n')).toBe('1.0.0')
+  expect(stampOf('# no stamp\n')).toBe(null)
+  expect(semverLt('1.0.0', '2.14.0')).toBe(true)
+  expect(semverLt('2.9.0', '2.14.0')).toBe(true)
+  expect(semverLt('2.14.0', '2.14.0')).toBe(false)
+  expect(semverLt('2.14.1', '2.14.0')).toBe(false)
+  expect(medianOf('  steps): a step takes a median 0.08 of its estimate, a step')).toBe(0.08)
+  expect(medianOf('nothing here')).toBe(null)
+  expect(standardDirOf('/work/u/playground/claude/x', '')).toBe('/work/u/playground/claude/llm_slop_rules')
+  expect(standardDirOf('/work/u/playground/claude/x/', undefined)).toBe('/work/u/playground/claude/llm_slop_rules')
+  expect(standardDirOf('/r', '/opt/std/')).toBe('/opt/std')
+  expect(behindText('1.0.0', '2.14.0', '/s').includes('stamped v1.0.0 and the standard is at v2.14.0')).toBe(true)
+})
+
+test('a repo stamped behind the standard gets a system-prompt line at session start', async ($, on) => {
+  on('session.root', async () => ({ value: '/pg/repo' }))
+  on('session.id', async () => ({ value: 'S1' }))
+  on('fs.read', async ($, e) => {
+    const path = (e as { path: string }).path
+    if (path === '/pg/repo/CLAUDE.md') return { value: '# CLAUDE.md - r\n\nStandard: llm_slop_rules v1.0.0\n' }
+    if (path === '/pg/llm_slop_rules/VERSION') return { value: '2.14.0\n' }
+    if (path === '/pg/llm_slop_rules/templates/CLAUDE.md') {
+      return { value: 'a step takes a median 0.08 of its estimate' }
+    }
+    throw new Error('no such file')
+  })
+  on('ui.status', async () => ({ value: undefined }))
+  on('command.register', async () => ({ value: undefined }))
+  on('session.start', async () => ({ cwd: '/pg/repo' }))
+  on('prompt.compose', async () => ({ sections: [] }))
+  await $.session.start({ cwd: '/pg/repo', surface: 'terminal', isInteractive: true })
+  const r = await $.prompt.compose({ model: 'claude-test', promptModel: 'claude-test', surfaces: ['terminal'],
+    tools: [], outputStyle: null, traits: [] })
+  const ids = r.sections.map(x => x.id)
+  expect(ids.includes('plan-progress:behind')).toBe(true)
+  const line = r.sections.find(x => x.id === 'plan-progress:behind')
+  expect(line !== undefined && line.text.includes('/pg/llm_slop_rules/README.md')).toBe(true)
+})
+
+test('the plan-approval dialog and the drafting before it are not step 1 work', async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  let text = '# plan\n- [ ] 1. one (~10 min)\n- [ ] 2. two (~10 min)\n'
+  mock.store(on, { 'plan:/proj': { path: '/plans/p.md', session: 'S1' } })
+  on('session.root', async () => ({ value: '/proj' }))
+  on('session.id', async () => ({ value: 'S1' }))
+  on('session.model', async () => ({ value: 'claude-test' }))
+  on('fs.read', async () => ({ value: text }))
+  on('ui.status', async () => ({ value: undefined }))
+  on('prompt.attachment', async ($, e) => ({ text: e.text }))
+  on('tool.call', { tool: 'ExitPlanMode' }, async () => {
+    await clock.advance(120000)
+    return { deny: 'test stub: the owner approved' }
+  })
+  let tick = false
+  on('tool.call', { tool: 'Bash' }, async () => {
+    if (tick) text = '# plan\n- [x] 1. one (~10 min)\n- [ ] 2. two (~10 min)\n'
+    return BASH_OK
+  })
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await clock.advance(300000)
+  await $.tool.call({ tool: 'ExitPlanMode' })
+  await $.prompt.attachment({ type: 'plan_mode_exit', text: 'exit', origin: { kind: 'engine' },
+    detail: { planFilePath: '/plans/p.md', hasPlan: true } })
+  await clock.advance(180000)
+  tick = true
+  const r = await $.tool.call({ tool: 'Bash', command: "sed -i 's/- \\[ \\] 1/- [x] 1/' /plans/p.md" })
+  const ctx = 'context' in r ? r.context : undefined
+  const note = ctx === undefined ? '' : ctx.join(' ')
+  expect(note.includes('3.0 min of work against ~10 (0.30x)')).toBe(true)
+})
+
+test('timing prints the estimate and the minutes since the step became current', async () => {
+  expect(timing(20, 1000, 1000 + 7 * 60000)).toBe(' (~20 min, 7 in)')
+  expect(timing(null, 1000, 1000 + 7 * 60000)).toBe(' (7 in)')
+  expect(timing(20, null, 5)).toBe(' (~20 min)')
+  expect(timing(null, null, 5)).toBe('')
+})
+
+test('openStepsOf lists the open steps with their estimates', async () => {
+  const o = openStepsOf('# p\n- [x] 1. a (~5 min)\n- [ ] 2. b (~10 min)\n- [ ] 3. c\n')
+  expect(o.length).toBe(2)
+  expect(o[0].est).toBe(10)
+  expect(o[1].est).toBe(null)
+})
+
+test('tickNote names work, the ratio, the owner wait and the plan ratio', async () => {
+  const t = tickNote(3, 2, 10, 0.3)
+  expect(t.includes('3.0 min of work against ~10 (0.30x)')).toBe(true)
+  expect(t.includes('2.0 min waiting on the owner')).toBe(true)
+  expect(t.includes('this plan so far 0.30x')).toBe(true)
+  expect(tickNote(1, 0, null, null).includes('(no estimate on it)')).toBe(true)
+})
+
+test('a tick after a dialog counts the dialog as owner wait and the rest as work', async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  let text = '# plan\n- [ ] 1. one (~10 min)\n- [ ] 2. two (~10 min)\n'
+  mock.store(on, { 'plan:/proj': { path: '/plans/p.md', session: 'S1' } })
+  on('session.root', async () => ({ value: '/proj' }))
+  on('session.id', async () => ({ value: 'S1' }))
+  on('session.model', async () => ({ value: 'claude-test' }))
+  on('fs.read', async () => ({ value: text }))
+  on('ui.status', async () => ({ value: undefined }))
+  on('tool.call', { tool: 'AskUserQuestion' }, async () => {
+    await clock.advance(120000)
+    return { deny: 'test stub: the owner answered' }
+  })
+  let tick = false
+  on('tool.call', { tool: 'Bash' }, async () => {
+    if (tick) text = '# plan\n- [x] 1. one (~10 min)\n- [ ] 2. two (~10 min)\n'
+    return BASH_OK
+  })
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: 'q?', header: 'h', multiSelect: false,
+    options: [{ label: 'a', description: 'b' }, { label: 'c', description: 'd' }] }] })
+  await clock.advance(180000)
+  tick = true
+  const r = await $.tool.call({ tool: 'Bash', command: "sed -i 's/- \\[ \\] 1/- [x] 1/' /plans/p.md" })
+  const ctx = 'context' in r ? r.context : undefined
+  const note = ctx === undefined ? '' : ctx.join(' ')
+  expect(note.includes('3.0 min of work against ~10 (0.30x)')).toBe(true)
+  expect(note.includes('2.0 min waiting on the owner')).toBe(true)
+})

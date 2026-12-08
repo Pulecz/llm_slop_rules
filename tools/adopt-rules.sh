@@ -1,0 +1,50 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# adopt-rules.sh: the RULES= part of `make adopt` (2.27.0).
+#   sh tools/adopt-rules.sh --check [N ...]                 exit 1 on a wrong rule number, writes nothing
+#   sh tools/adopt-rules.sh <CLAUDE.md> <standard.toml> [N ...]
+# With rule numbers, CLAUDE.md keeps only those rules' `<!-- rule:N -->` blocks and standard.toml's
+# [rules] adopted lists them. Without (or `all`), every rule stays. The markers go either way. An empty
+# CLAUDE.md path (ONLY=tooling) leaves CLAUDE.md alone.
+set -eu
+max=$(sed -n 's/^RULES_MAX=//p' "$(dirname "$0")/../templates/check-standard.sh")
+
+check() {
+    for r in "$@"; do
+        [ "$r" = all ] && continue
+        case $r in
+            '' | *[!0-9]*) echo "adopt: RULES is rule numbers separated by spaces (RULES=\"2 4 16\"), not $r" >&2; exit 1 ;;
+        esac
+        [ "$r" -ge 1 ] && [ "$r" -le "$max" ] \
+            || { echo "adopt: rule $r is not a rule of this standard (1 to $max)" >&2; exit 1; }
+    done
+}
+
+if [ "${1:-}" = --check ]; then
+    shift
+    check "$@"
+    exit 0
+fi
+claude=$1
+toml=$2
+shift 2
+check "$@"
+rules=
+[ $# -eq 0 ] || rules=$(printf '%s\n' "$@" | grep -v '^all$' | sort -n -u | tr '\n' ' ')
+
+if [ -n "$claude" ]; then
+    awk -v rules=" $rules" '
+        /^<!-- rule:[0-9]+ -->$/ { n = substr($0, 11) + 0; drop = rules != " " && index(rules, " " n " ") == 0; next }
+        /^<!-- \/rule -->$/ { drop = 0; next }
+        drop { next }
+        $0 == "" && blank { next }
+        { blank = $0 == ""; print }' "$claude" > "$claude.tmp"
+    mv "$claude.tmp" "$claude"
+fi
+
+if [ -n "$rules" ]; then
+    list=$(printf '%s' "$rules" | sed 's/ $//; s/ /, /g')
+    grep -q '^# adopted = "all"$' "$toml" || { echo "adopt: $toml has no '# adopted = \"all\"' line to set" >&2; exit 1; }
+    sed -i "s/^# adopted = \"all\"\$/adopted = [$list]/" "$toml"
+    echo "adopt: rules $list adopted: CLAUDE.md keeps their text, $toml lists them"
+fi

@@ -1,0 +1,312 @@
+#!/usr/bin/env python
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""plan_timing.py - rule 26 measured: plan-step estimates against what the steps took.
+
+Reads Claude Code transcripts (`~/.claude/projects/*/*.jsonl`, subagent transcripts left out)
+modified since --since. For every approved plan (an ExitPlanMode result carrying the plan) it
+takes the `- [ ] step (~N min)` lines, finds the ticks (an Edit of the plan file turning
+`- [ ]` into `- [x]`, or a Bash `sed` on it), and splits each interval between ticks into:
+model generation (gaps ending at an assistant record, by model), tool time by tool (gaps
+ending at a tool result; Bash = host commands), and owner wait (gaps ending at a human prompt,
+and AskUserQuestion / ExitPlanMode calls). Several steps ticked by one call form one unit.
+
+Output is aggregate only: model names, task kinds and numbers; no step text, path, project
+name or session id (the data is the owner's). Usage:
+    python -I tools/research/plan_timing.py [--since 2026-10-12] [--root ~/.claude/projects]
+    python -I tools/research/plan_timing.py --from-mod   (the plan-progress mod's own records,
+        measured as the steps ran: work, owner wait and host time per tick, 0.6.0 on)
+"""
+import argparse
+import datetime as dt
+import glob
+import json
+import os
+import re
+import statistics
+import sys
+
+BOX = re.compile(r'^\s*- \[([ xX])\]\s+(.+?)\s*$')
+EST = re.compile(r'\(~\s*(\d+)\s*min\)')
+STEP_ID = re.compile(r'^[*`\s]*([0-9]+[a-z]?)[.)]')
+SAVED = re.compile(r'saved to: (\S+\.md)')
+SED_BOX = re.compile(r'\\\[ \\\] (\\\(\[(\d+)-(\d+)\]\\\)|([0-9]+[a-z]?))')
+OWNER_TOOLS = {'AskUserQuestion', 'ExitPlanMode'}
+KIND = {'Bash': 'host', 'Read': 'read', 'Grep': 'read', 'Glob': 'read', 'LSP': 'read',
+        'Edit': 'edit', 'Write': 'edit', 'NotebookEdit': 'edit', 'WebFetch': 'web',
+        'WebSearch': 'web', 'Agent': 'agent', 'Task': 'agent'}
+
+
+def ts(s):
+    return dt.datetime.fromisoformat(s.replace('Z', '+00:00')).timestamp()
+
+
+def text_of(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return '\n'.join(text_of(b.get('content', b.get('text', ''))) if isinstance(b, dict) else str(b)
+                         for b in content)
+    return ''
+
+
+def steps_of(plan_text):
+    """Open steps of an approved plan: id, label key, estimate in minutes or None."""
+    out = []
+    for line in plan_text.split('\n'):
+        m = BOX.match(line)
+        if not m or m.group(1) != ' ':
+            continue
+        label = m.group(2)
+        sid = STEP_ID.match(label)
+        e = EST.search(label)
+        out.append({'id': sid.group(1) if sid else None, 'key': re.sub(r'\W+', '', label)[:40],
+                    'est': int(e.group(1)) if e else None})
+    return out
+
+
+def ticked_by_edit(old, new):
+    """Step ids or label keys turned from [ ] into [x] by one Edit."""
+    before = {}
+    for line in old.split('\n'):
+        m = BOX.match(line)
+        if m and m.group(1) == ' ':
+            before[re.sub(r'\W+', '', m.group(2))[:40]] = m.group(2)
+    hits = []
+    for line in new.split('\n'):
+        m = BOX.match(line)
+        if m and m.group(1) != ' ':
+            key = re.sub(r'\W+', '', m.group(2))[:40]
+            sid = STEP_ID.match(m.group(2))
+            if key in before or sid:
+                hits.append((sid.group(1) if sid else None, key))
+    return hits
+
+
+def ticked_by_sed(cmd):
+    hits = []
+    for m in SED_BOX.finditer(cmd):
+        if m.group(2):
+            hits += [(str(i), None) for i in range(int(m.group(2)), int(m.group(3)) + 1)]
+        else:
+            hits.append((m.group(4), None))
+    return hits
+
+
+def records(path):
+    for line in open(path, errors='replace'):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if d.get('timestamp') and d.get('type') in ('user', 'assistant', 'system'):
+            yield d
+
+
+def analyse(path, units):
+    recs = list(records(path))
+    tool_name = {}
+    for d in recs:
+        c = (d.get('message') or {}).get('content')
+        if d['type'] == 'assistant' and isinstance(c, list):
+            for b in c:
+                if isinstance(b, dict) and b.get('type') == 'tool_use':
+                    tool_name[b.get('id')] = (b.get('name'), b.get('input') or {})
+    plans = []          # (approval index, plan path, steps)
+    for i, d in enumerate(recs):
+        c = (d.get('message') or {}).get('content')
+        if d['type'] != 'user' or not isinstance(c, list):
+            continue
+        for b in c:
+            if not (isinstance(b, dict) and b.get('type') == 'tool_result'):
+                continue
+            name = tool_name.get(b.get('tool_use_id'), (None, {}))[0]
+            body = text_of(b.get('content'))
+            if name == 'ExitPlanMode' and 'User has approved your plan' in body and '## Approved Plan:' in body:
+                # A resumed or compacted session copies its history into a new transcript
+                # file: one approval is counted once, by its tool-call id.
+                if b.get('tool_use_id') in seen:
+                    continue
+                seen.add(b.get('tool_use_id'))
+                p = SAVED.search(body)
+                steps = steps_of(body.split('## Approved Plan:', 1)[1])
+                if p and steps:
+                    plans.append((i, p.group(1), steps))
+    for n, (start_i, plan_path, steps) in enumerate(plans):
+        end_i = plans[n + 1][0] if n + 1 < len(plans) else len(recs)
+        by_id = {s['id']: s for s in steps if s['id']}
+        by_key = {s['key']: s for s in steps}
+        ticks = []      # (record index, [steps])
+        for i in range(start_i + 1, end_i):
+            d = recs[i]
+            c = (d.get('message') or {}).get('content')
+            if d['type'] != 'assistant' or not isinstance(c, list):
+                continue
+            for b in c:
+                if not (isinstance(b, dict) and b.get('type') == 'tool_use'):
+                    continue
+                inp = b.get('input') or {}
+                hits = []
+                if b.get('name') == 'Edit' and inp.get('file_path') == plan_path:
+                    hits = ticked_by_edit(inp.get('old_string', ''), inp.get('new_string', ''))
+                elif b.get('name') == 'Bash' and os.path.basename(plan_path) in (inp.get('command') or ''):
+                    hits = ticked_by_sed(inp.get('command') or '')
+                done = []
+                for sid, key in hits:
+                    s = by_id.get(sid) if sid else by_key.get(key)
+                    if s and not s.get('ticked'):
+                        s['ticked'] = True
+                        done.append(s)
+                if done and b.get('id') not in seen:
+                    seen.add(b.get('id'))
+                    ticks.append((i, done))
+        prev = start_i
+        for i, done in ticks:
+            u = split(recs, prev, i, tool_name, done)
+            u['day'] = recs[i]['timestamp'][:10]
+            u['project'] = os.path.dirname(path)
+            units.append(u)
+            prev = i
+        for s in steps:
+            units_meta['steps'] += 1
+            units_meta['with_est'] += s['est'] is not None
+            units_meta['ticked'] += bool(s.get('ticked'))
+    units_meta['plans'] += len(plans)
+    if plans:
+        units_meta['sessions'] += 1
+        units_meta['projects'].add(os.path.dirname(path))
+
+
+def split(recs, a, b, tool_name, done):
+    cat = {}
+    models = {}
+    for j in range(a + 1, b + 1):
+        d, p = recs[j], recs[j - 1]
+        gap = max(0.0, ts(d['timestamp']) - ts(p['timestamp']))
+        c = (d.get('message') or {}).get('content')
+        if d['type'] == 'assistant':
+            k = 'gen'
+            m = (d.get('message') or {}).get('model') or '?'
+            models[m] = models.get(m, 0) + gap
+        elif d['type'] == 'user' and isinstance(c, list) and any(
+                isinstance(x, dict) and x.get('type') == 'tool_result' for x in c):
+            tid = next(x.get('tool_use_id') for x in c if isinstance(x, dict) and x.get('type') == 'tool_result')
+            name = tool_name.get(tid, ('?', {}))[0] or '?'
+            k = 'owner' if name in OWNER_TOOLS else KIND.get(name, 'other_tool')
+        elif d['type'] == 'user' and not d.get('isMeta'):
+            k = 'owner'
+        else:
+            k = 'other'
+        cat[k] = cat.get(k, 0) + gap
+    work = {k: v for k, v in cat.items() if k not in ('owner', 'other')}
+    kind = max(work, key=work.get) if work else 'none'
+    kind = 'llm' if kind == 'gen' else kind
+    est = [s['est'] for s in done]
+    return {'n': len(done), 'est': sum(est) if all(e is not None for e in est) else None,
+            'work': sum(work.values()) / 60, 'owner': cat.get('owner', 0) / 60,
+            'wall': sum(cat.values()) / 60, 'model': max(models, key=models.get) if models else '?',
+            'kind': kind, 'host': cat.get('host', 0) / 60, 'gen': cat.get('gen', 0) / 60}
+
+
+def q(xs, p):
+    xs = sorted(xs)
+    if not xs:
+        return float('nan')
+    k = (len(xs) - 1) * p
+    lo, hi = int(k), min(int(k) + 1, len(xs) - 1)
+    return xs[lo] + (xs[hi] - xs[lo]) * (k - lo)
+
+
+def table(title, groups):
+    print(f'\n{title}')
+    print(f'{"group":24} {"units":>5} {"est":>5} {"med est":>7} {"med work":>8} {"work/est":>8} '
+          f'{"p20":>5} {"p80":>6} {"<=est":>5} {"med wait":>8} {"host%":>5}')
+    for g in sorted(groups, key=lambda g: -len(groups[g])):
+        us = groups[g]
+        e = [u for u in us if u['est']]
+        r = [u['work'] / u['est'] for u in e]
+        host = sum(u['host'] for u in us) / max(1e-9, sum(u['work'] for u in us)) * 100
+        print(f'{g:24} {len(us):5} {len(e):5} {q([u["est"] for u in e], .5):7.1f} '
+              f'{q([u["work"] for u in us], .5):8.2f} {q(r, .5):8.3f} {q(r, .2):5.2f} {q(r, .8):6.2f} '
+              f'{(sum(1 for x in r if x <= 1) / len(r) * 100 if r else float("nan")):4.0f}% '
+              f'{q([u["owner"] for u in us], .5):8.2f} {host:4.0f}%')
+
+
+seen = set()
+units_meta = {'steps': 0, 'with_est': 0, 'ticked': 0, 'plans': 0, 'sessions': 0, 'projects': set()}
+
+
+def from_mod(store_dir):
+    """The records the plan-progress mod (0.6.0) keeps under the store key `steps`."""
+    recs = []
+    for path in glob.glob(os.path.join(store_dir, 'plan-progress_*.json')):
+        try:
+            data = json.load(open(path))
+        except (OSError, ValueError):
+            continue
+        recs += [r for r in data.get('steps', []) if isinstance(r, dict)]
+    print(f'mod records: {len(recs)} ticks, {sum(r.get("n", 1) for r in recs)} steps')
+    groups = {}
+    for r in recs:
+        groups.setdefault(r.get('model', '?'), []).append(r)
+    print(f'{"model":24} {"ticks":>5} {"est":>4} {"med est":>7} {"med work":>8} {"work/est":>8} '
+          f'{"<=est":>5} {"wait total":>10} {"host%":>5}')
+    for m in sorted(groups, key=lambda g: -len(groups[g])):
+        us = groups[m]
+        e = [u for u in us if u.get('est')]
+        r = [u['work'] / u['est'] for u in e]
+        host = sum(u.get('host', 0) for u in us) / max(1e-9, sum(u.get('work', 0) for u in us)) * 100
+        print(f'{m:24} {len(us):5} {len(e):4} {q([u["est"] for u in e], .5):7.1f} '
+              f'{q([u.get("work", 0) for u in us], .5):8.2f} {q(r, .5):8.3f} '
+              f'{(sum(1 for x in r if x <= 1) / len(r) * 100 if r else float("nan")):4.0f}% '
+              f'{sum(u.get("wait", 0) for u in us):10.1f} {host:4.0f}%')
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--since', default='2026-10-12')
+    ap.add_argument('--root', default=os.path.expanduser('~/.claude/projects'))
+    ap.add_argument('--from-mod', action='store_true')
+    ap.add_argument('--store', default=os.path.expanduser('~/.claude/plugins/store'))
+    args = ap.parse_args()
+    if args.from_mod:
+        return from_mod(args.store)
+    cut = dt.datetime.fromisoformat(args.since).timestamp()
+    units = []
+    for path in glob.glob(os.path.join(args.root, '*', '*.jsonl')):
+        if os.path.getmtime(path) >= cut:
+            analyse(path, units)
+    m = units_meta
+    print(f'transcripts with an approved checklist plan: {m["sessions"]} sessions in '
+          f'{len(m["projects"])} project dirs; plans {m["plans"]}; open steps {m["steps"]}, '
+          f'with an estimate {m["with_est"]}, ticked and matched {m["ticked"]}; units {len(units)} '
+          f'(a unit = one tick call, {sum(u["n"] for u in units)} steps)')
+    table('by model (the model that generated most of the unit)', group(units, 'model'))
+    table('by task kind (largest share of work time: llm = generation, host = Bash, read, edit, web, agent)',
+          group(units, 'kind'))
+    table('by the estimate of the unit (minutes)', {b: [u for u in units if u['est'] and lo <= u['est'] <= hi]
+                                                     for b, lo, hi in (('est <= 5', 0, 5), ('est 6-15', 6, 15),
+                                                                       ('est 16-30', 16, 30), ('est > 30', 31, 10**6))})
+    table('by day of the tick', group(units, 'day'))
+    table('all', {'all': units})
+    per = [statistics.median(u['work'] / u['est'] for u in us)
+           for us in group([u for u in units if u['est']], 'project').values() if len(us) >= 10]
+    if per:
+        print(f'\nprojects with 10+ estimated units: {len(per)}; their median work/est: '
+              f'min {min(per):.3f}, median {statistics.median(per):.3f}, max {max(per):.3f}')
+    e = [u for u in units if u['est']]
+    if e:
+        print(f'\ntotals over estimated units: estimated {sum(u["est"] for u in e):.0f} min, '
+              f'work {sum(u["work"] for u in e):.1f} min, owner wait {sum(u["owner"] for u in e):.1f} min, '
+              f'wall {sum(u["wall"] for u in e):.1f} min; '
+              f'median work/est {statistics.median(u["work"] / u["est"] for u in e):.3f}')
+
+
+def group(units, field):
+    g = {}
+    for u in units:
+        g.setdefault(u[field], []).append(u)
+    return g
+
+
+if __name__ == '__main__':
+    sys.exit(main())

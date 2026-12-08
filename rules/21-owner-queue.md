@@ -1,0 +1,24 @@
+# Rule 21: TODO_human.md is a queue, not a log
+
+`TASKS.md` is the agent's work; `TODO_human.md` is the human's, as `H-n` items. A done item is
+deleted in the commit that writes its result into the journal or `DESIGN.md`: history never piles
+up there. An item the human puts off moves to `## Parked` unchanged, steps and all; nothing waits
+on it and no session chases it until the human moves it back.
+
+## Why
+A queue the human has to read through to find what is still open stops being read.
+
+## What happened
+- 2026-09-25: a `TODO_human.md` of 512 lines, most of them checks already confirmed, hid its few
+  open items.
+- 2026-10-08: "Run now" held five items the owner had said would wait ("Park h-32 to do later.
+  Why don't we have TODO_human for other delayed H tasks").
+
+## How it is checked
+`docs-check` check 15 notes a task marked done while its `H-n` is still queued. The notes read only
+the queued sections (`[todo_human] queue` in `standard.toml`, by default every section but
+`## Parked`).
+
+## Feedback so far
+Helped in 7 projects, hurt in 1, never applied in 3 (2026-12-08); in by the owner's ruling, with
+rule 4's steps it carries.

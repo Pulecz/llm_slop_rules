@@ -1,0 +1,72 @@
+# plan-progress
+
+A Claude Code mod (plugin of function hooks) that draws a band above the prompt with the
+progress of the session's plan:
+
+```
+plan 3/7 [filled and empty cells] now: 4. copy to contrib (~20 min, 7 in) [plan.md]   [ Hide ]
+```
+
+Source: the `- [ ] step (~N min)` / `- [x] step` lines of the plan file (llm_slop_rules
+rules 18 and 26; the session ticks them as steps are done). The tail shows the current step's
+estimate and how many minutes it has been current (0.5.0); a step without `(~N min)` is named
+in the system-prompt line so the session adds one. Which plan file: the one the plan-mode
+exit notice names, remembered per project root in the plugin store together with the
+session id, so a resumed or compacted session finds it again and a `/clear` or a new session
+in the same directory starts blank (0.4.0; 0.3.x keyed by root alone and showed the previous
+session's plan); the band ends with the file's name. No plan exit in this session yet, or no
+checklist: no band. After a `git commit` through Bash whose plan count has not moved since
+the previous commit, the tool result carries one context line the model reads and the owner
+never sees: "plan-progress: plan 0/5 in <file> has not moved since the previous commit; tick
+`- [x]` ...". A session that ticks after each commit never sees it. (0.2.x guessed the newest file under
+`~/.claude/plans`, which with several sessions open was another project's plan.) The
+status line entry reads `plan 3/7`. `/plan-progress` hides or shows the band and prints
+the line. While a checklist is known, one session-scoped line in the system prompt names
+the mod and the file, so the session knows to tick the boxes there.
+
+Each tick closes a step (0.6.0): its work is the time since it became current minus the
+owner's wait, which is the time between a turn's end and the next prompt plus every question
+and plan-approval dialog; Bash time counts as host time. The model reads one line after the
+tick ("that step took 1.2 min of work against ~15 (0.08x) and 2.0 min waiting on the owner;
+this plan so far 0.07x"), and one record (model, estimate, work, wait, host, time; no step
+text) goes to the plugin store, which llm_slop_rules's
+`tools/research/plan_timing.py --from-mod` reads. The band re-reads the
+file at session start, at the plan-mode exit notice, after every `Edit`, `Write` or `Bash`
+tool call, at the end of a turn and on either command; nothing else refreshes it, so a tick
+made by any other means shows at the next tool call (0.3.1: five repos saw a band stuck at
+its start count for a whole turn after `sed -i` ticks).
+
+0.7.0. A step's estimate is the first `(~N min` anywhere in its item: the checkbox line, the
+lines wrapped under it and its sub-bullets (up to a blank line or the next checkbox), with any
+note after the minutes (`(~5 min, grown scope)` reads as 5; 0.6.0 read only `(~N min)` on the
+checkbox line, and three plans of 2026-10-20 got "no estimate on it"). The plan-approval
+notice restarts the current step's clock, so the drafting before it and the dialog are not
+step 1's work (0.6.0 charged them: an adopter measured 3.5 min against 0.8 by its own
+stamps). Until the first tick, the system-prompt line adds the plan's estimates against the
+fleet median the standard's `templates/CLAUDE.md` carries ("Estimates total 80 min over 4 of
+4 steps; the fleet median (0.08 of an estimate) puts the work at about 6 min"). At session
+start the mod reads the root `CLAUDE.md` stamp and the standard's `VERSION`; a repo stamped
+older gets its own system-prompt line, plan or not, saying the current README rules apply
+(a session in a repo stamped 1.0.0 had planned under the old rules). The standard's checkout
+is the `standardDir` option, by default `llm_slop_rules` beside the project root.
+Tick each step before the next step's commit: the time goes to the step whose tick moves, so
+a late tick inflates it.
+
+`/plan-checkpoint` writes a `## Checkpoint (<date>)` block under the plan's title: done N of M,
+the current step, the last commit and the count of uncommitted files, the steps done. It is
+what a session needs after a compaction, so the re-read is the plan file (about a hundred
+lines) and not DESIGN and the journal. `/plan-checkpoint compact` writes the block and then
+compacts the conversation with instructions to keep the block and drop tool outputs. The
+compact form costs one request over the whole conversation; run it after a step is done,
+never mid-step. Neither form runs by itself. (The name is not `/checkpoint`: that is a
+built-in alias of `/rewind`.)
+
+Load for one session:
+
+```
+claude --plugin-dir /path/to/llm_slop_rules/contrib/claude-code/plan-progress
+```
+
+Every session: add that path to `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of
+`~/.claude/settings.json`. Checks: `claude plugin validate .` and `claude plugin test .`
+in this folder. Licence: GPL-3.0-or-later (`LICENSE` at the repository root).

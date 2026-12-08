@@ -1,0 +1,1338 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# selftest.sh - fixtures for every check the standard ships. Adopts into a temp dir and
+# plants one case per rule; each must fail or pass as stated. `make selftest`. Exit 1 on
+# the first unexpected result. Needs git, awk, make.
+set -u
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+# The owner's global git config never reaches a fixture (its standard.auditer would run the real
+# fast pass in every hook case, 2.16.0); case 31 writes its own.
+GIT_CONFIG_GLOBAL="$T/gitconfig"; export GIT_CONFIG_GLOBAL; : > "$GIT_CONFIG_GLOBAL"
+# Nor does the owner's global settings file (2.22.0); case 43 writes its own.
+XDG_CONFIG_HOME="$T/cfg"; export XDG_CONFIG_HOME; G="$T/cfg/llm_slop_rules/config.toml"
+for v in SKIP WIDTH TYPOGRAPHY CODE_UNICODE COMMIT_EMAIL FORK_BASE TIER1_FILES TIER1_LINES; do unset "STANDARD_$v"; done
+n=0; bad=0
+cur=$(cat "$HERE/VERSION")
+expect() { # expect <ok|fail> <label> -- <command...>
+    want=$1; label=$2; shift 3
+    if "$@" >"$T/out" 2>&1; then got=ok; else got=fail; fi
+    n=$((n + 1))
+    if [ "$got" = "$want" ]; then printf 'OK   %s\n' "$label"
+    else
+        printf 'FAIL %s (expected %s, got %s)\n' "$label" "$want" "$got"
+        sed 's/^/     /' "$T/out" | head -5; bad=1
+    fi
+}
+allrules() { # allrules <dir>: every check under test, whatever rules the template adopts (the public cut lists some, 2.26.0)
+    [ ! -f "$1/standard.toml" ] || sed -i 's/^adopted = .*/# adopted = "all"/' "$1/standard.toml"
+}
+unfill() { # unfill <dir>: the template placeholders check 8 names, removed from CLAUDE.md and the docs (2.27.0)
+    sed -i '/<Project>\|<test command>\|Reason: <\|<the dead direction\|<Project-specific invariant>\|<\.\.\.>/d' "$1/CLAUDE.md"
+    for f in DESIGN TASKS TODO_human JOURNAL POSTMORTEM; do
+        [ ! -f "$1/$f.md" ] || sed -i -e '/^# <Project> /d' -e '/^| D-001 | YYYY-MM-DD | | | |$/d' \
+            -e '/^## 5\. <Domain model> /d' -e '/^## <Area or milestone>$/d' -e '/^| T-001 | open | S | | | |$/d' \
+            -e '/^- \*\*H-[12]\*\* (YYYY-MM-DD, /d' -e '/^| 0000 | YYYY-MM-DD | Spike phase /d' "$1/$f.md"
+    done
+}
+fresh() { # fresh <dir> [adopt args]: adopted repo with placeholders removed, git initialised
+    d=$1; shift; mkdir -p "$d"
+    make -s -C "$HERE" adopt DEST="$d" "$@" >/dev/null
+    unfill "$d"
+    allrules "$d"
+    git -C "$d" init -q && git -C "$d" config user.email t@t && git -C "$d" config user.name t
+}
+chk() { (cd "$1" && shift && env "$@" sh scripts/check-standard.sh); }
+
+# 1. fresh adopt is green; research profile too; placeholders left -> red
+fresh "$T/a"; expect ok "fresh adopt passes docs-check" -- chk "$T/a" X=1
+grep -q 'names RUN.md' "$T/out" && { echo "FAIL a fresh adopt's TODO_human preamble trips the RUN.md note"; bad=1; }
+fresh "$T/r" PROFILE=research; expect ok "research profile passes (no spikes/)" -- chk "$T/r" X=1
+mkdir -p "$T/p" && make -s -C "$HERE" adopt DEST="$T/p" >/dev/null
+git -C "$T/p" init -q
+expect fail "template placeholders left in CLAUDE.md fail" -- chk "$T/p" X=1
+
+# 2. handoff: a note at any age, never a failure (2.16.2), never width-checked
+printf '# h\n%0200d\n' 0 > "$T/a/foo_handoff.md"
+expect ok "a handoff younger than two days is a note" -- chk "$T/a" X=1
+grep -q 'foo_handoff.md pending' "$T/out" || { echo "FAIL fresh handoff not noted"; bad=1; }
+grep -q 'cols' "$T/out" && { echo "FAIL handoff file was width-checked"; bad=1; }
+touch -d '3 days ago' "$T/a/foo_handoff.md"
+expect ok "a handoff three days old is a note, never a failure" -- chk "$T/a" X=1
+grep -q 'foo_handoff.md pending 3 days or more' "$T/out" || { echo "FAIL the note does not name the age"; bad=1; }
+rm "$T/a/foo_handoff.md"
+
+# 3. width: 130-col prose (26 short words) fails at 128, passes at 0; table rows exempt
+awk 'BEGIN { for (i = 0; i < 26; i++) printf "word "; print "" }' > "$T/a/WIDE.md"
+expect fail "129-column prose fails at width 128" -- chk "$T/a" X=1
+expect ok "width 0 turns the pass off" -- chk "$T/a" STANDARD_WIDTH=0
+printf '| %0130d |\n' 0 > "$T/a/WIDE.md"
+expect ok "table rows are exempt from width" -- chk "$T/a" X=1
+rm "$T/a/WIDE.md"
+
+# 4. docs unicode allowed (note only); code non-ASCII fails; prefix skip; unmatched skip
+printf 'caf\303\251 \342\200\224 ok\n' >> "$T/a/DESIGN.md"
+expect ok "unicode in docs passes (typography is a note)" -- chk "$T/a" X=1
+grep -q 'note: typography' "$T/out" || { echo "FAIL typography note missing"; bad=1; }
+mkdir -p "$T/a/vendor/x" && printf 'fn a() {} // \342\200\224\n' > "$T/a/vendor/x/a.rs" && git -C "$T/a" add -A
+expect fail "non-ASCII in code fails" -- chk "$T/a" X=1
+expect ok "STANDARD_SKIP directory prefix exempts vendored code" -- chk "$T/a" STANDARD_SKIP=vendor/x/
+expect ok "STANDARD_SKIP single code path works" -- chk "$T/a" STANDARD_SKIP=vendor/x/a.rs
+expect fail "STANDARD_SKIP entry matching nothing fails" -- chk "$T/a" STANDARD_SKIP=nothing/
+expect fail "STANDARD_SKIP glob is rejected" -- chk "$T/a" "STANDARD_SKIP=vendor/*"
+expect fail "STANDARD_SKIP cannot name an artifact" -- chk "$T/a" STANDARD_SKIP=DESIGN.md
+rm -rf "$T/a/vendor" && git -C "$T/a" add -A
+
+# 5. fork base: upstream unicode ignored, added unicode caught, bogus ref fails
+mkdir -p "$T/f/src" && git -C "$T/f" init -q && git -C "$T/f" config user.email t@t && git -C "$T/f" config user.name t
+printf 'class A {}\n// \303\251\n' > "$T/f/src/a.cs"
+git -C "$T/f" add -A && git -C "$T/f" commit -qm up && git -C "$T/f" tag base
+make -s -C "$HERE" adopt DEST="$T/f" >/dev/null && allrules "$T/f"
+unfill "$T/f"
+git -C "$T/f" add -A
+expect fail "fork without base fails on upstream unicode" -- chk "$T/f" X=1
+expect ok "STANDARD_FORK_BASE ignores upstream unicode" -- chk "$T/f" STANDARD_FORK_BASE=base
+printf 'int z; // \342\200\224\n' >> "$T/f/src/a.cs" && git -C "$T/f" add -A
+expect fail "STANDARD_FORK_BASE catches the fork's added unicode" -- chk "$T/f" STANDARD_FORK_BASE=base
+grep -q 'a.cs:3' "$T/out" || { echo "FAIL fork line number wrong"; bad=1; }
+expect fail "STANDARD_FORK_BASE bogus ref fails" -- chk "$T/f" STANDARD_FORK_BASE=nope
+
+# 6. cross checks: TASKS done without journal, D-099 cited, started spike, unfilled Verdict
+printf '| T-001 | done 0003 | S | x | D-099 | y |\n' >> "$T/a/TASKS.md"
+expect fail "TASKS done NNNN without journal file fails" -- chk "$T/a" X=1
+grep -q 'D-099' "$T/out" || { echo "FAIL D-099 not reported"; bad=1; }
+git -C "$T/a" checkout -q TASKS.md 2>/dev/null || sed -i '/T-001 | done 0003/d' "$T/a/TASKS.md"
+sed -i 's/^| S1 | not started | v0.1 | |$/| S1 | running | v0.1 | |/' "$T/a/spikes/README.md"
+expect fail "started spike without RUN.md fails" -- chk "$T/a" X=1
+sed -i 's/^| S1 | running | v0.1 | |$/| S1 | not started | v0.1 | |/' "$T/a/spikes/README.md"
+mkdir -p "$T/a/spikes/s2" && cp "$HERE/templates/spike-RESULTS.md" "$T/a/spikes/s2/RESULTS.md"
+expect fail "unfilled Verdict line fails" -- chk "$T/a" X=1
+rm -rf "$T/a/spikes/s2"
+mkdir -p "$T/a/spikes/s3" && printf '# S3 - x: how to run\n' > "$T/a/spikes/s3/RUN.md"
+expect fail "RUN.md without RESULTS.md fails (spike ran, verdict not written)" -- chk "$T/a" X=1
+printf '# S3 - x: RESULTS\n\n**Verdict: FAIL (decisive).**\n' > "$T/a/spikes/s3/RESULTS.md"
+expect ok "RUN.md with a filled FAIL verdict passes" -- chk "$T/a" X=1
+rm -rf "$T/a/spikes/s3"
+
+# 7. hooks: tier 1 bound via commit-msg; pre-commit runs docs-check
+(cd "$T/a" && make -s hook >/dev/null) || { echo "FAIL hook install"; bad=1; }
+git -C "$T/a" add -A && git -C "$T/a" commit -qm init -m 'Tier: 2'
+journal() { # journal <nnnn>: stage a journal entry and its index row (checks 4 and the rule 5 hook)
+    mkdir -p "$T/a/docs/journal" && printf '# %s - t\n' "$1" > "$T/a/docs/journal/$1-t.md"
+    printf '| %s | 2026-10-06 | t | | |\n' "$1" >> "$T/a/JOURNAL.md"
+    git -C "$T/a" add "docs/journal/$1-t.md" JOURNAL.md
+}
+for i in 1 2 3 4; do echo "x=$i" > "$T/a/f$i.py"; done; git -C "$T/a" add f1.py f2.py f3.py f4.py
+expect fail "Tier: 1 with 4 code files is refused by commit-msg" -- git -C "$T/a" commit -qm four -m 'Tier: 1'
+journal 0001
+expect ok "same commit as Tier: 2 with a journal entry passes" -- git -C "$T/a" commit -qm four -m 'Tier: 2'
+awk 'BEGIN { for (i = 0; i < 64; i++) print "# marker line " i }' > "$T/a/reeve.toml"
+awk 'BEGIN { print "<svg>"; for (i = 0; i < 140; i++) print "<rect/>" }' > "$T/a/fig.svg"
+git -C "$T/a" add reeve.toml fig.svg
+expect ok "Tier: 1 with a 64-line reeve.toml and a 141-line SVG passes (2.18.0)" -- git -C "$T/a" commit -qm m -m 'Tier: 1'
+for i in 1 2 3 4 5 6 7 8 9 10; do echo "# $i" > "$T/a/d$i.md"; done
+git -C "$T/a" add d1.md d2.md d3.md d4.md d5.md d6.md d7.md d8.md d9.md d10.md
+expect ok "Tier: 1 with 10 markdown files passes" -- git -C "$T/a" commit -qm docs -m 'Tier: 1'
+echo 'y = 2' > "$T/a/code.py" && git -C "$T/a" add code.py
+expect fail "Tier: 2 with code and no journal file staged is refused (rule 5)" \
+    -- git -C "$T/a" commit -qm code -m 'Tier: 2'
+journal 0002
+expect ok "Tier: 2 with a journal entry staged passes" -- git -C "$T/a" commit -qm code -m 'Tier: 2'
+echo 'z = 3' > "$T/a/code2.py" && git -C "$T/a" add code2.py
+expect fail "Reasoning: without the three labels is refused (rule 10)" \
+    -- git -C "$T/a" commit -qm r -m 'Reasoning: because.' -m 'Tier: 1'
+expect ok "Reasoning: with all three labels passes" -- git -C "$T/a" commit -qm r \
+    -m 'Reasoning:' -m 'What was wrong: x' -m 'Evidence: y' -m 'Ruled out: z' -m 'Tier: 1'
+printf 'x \342\200\224\n' > "$T/a/bad.py" && git -C "$T/a" add bad.py
+expect fail "pre-commit hook blocks a non-ASCII code commit" -- git -C "$T/a" commit -qm bad -m 'Tier: 2'
+expect fail "second hook install refuses" -- sh -c "cd '$T/a' && make -s hook"
+
+
+# 9. make handoff: new file written, stale one rewritten, foreign file kept, second run idle;
+# step 7 follows a fixture label map (2.13.0), never the owner's real one
+XDG_CONFIG_HOME="$T/cfg"; export XDG_CONFIG_HOME
+mkdir -p "$T/cfg/public_release_standard"
+printf '# fixture\nnew\tnew\t\nstalerepo\ta private repo\truled\n' \
+    > "$T/cfg/public_release_standard/labels.tsv"
+PG="$T/pg"
+for r in new stalerepo foreign old; do mkdir -p "$PG/$r"; done
+for r in new stalerepo foreign; do printf '# x\nStandard: llm_slop_rules v1.0.1\n' > "$PG/$r/CLAUDE.md"; done
+printf '# x\n' > "$PG/old/CLAUDE.md"; : > "$PG/old/DESIGN.md"; : > "$PG/old/JOURNAL.md"
+printf '# Handoff: llm_slop_rules 1.0.1 -> 2.0.0 (2026-01-01)\nWritten by `make handoff` there\n' \
+    > "$PG/stalerepo/standard_handoff.md"
+printf 'my notes\n' > "$PG/foreign/standard_handoff.md"
+hand() { PLAYGROUND="$PG" sh "$HERE/tools/handoff.sh" "$@"; }
+head1() { head -n 1 "$PG/$1/standard_handoff.md" | grep -qF "llm_slop_rules $2 -> $cur ("; }
+expect ok "handoff dry run writes nothing" -- sh -c "PLAYGROUND='$PG' sh '$HERE/tools/handoff.sh' --dry \
+    && [ ! -e '$PG/new/standard_handoff.md' ] && grep -q '2.0.0' '$PG/stalerepo/standard_handoff.md'"
+hand > "$T/hand1" 2>&1
+expect ok "handoff writes a new file for a repo behind" -- head1 new 1.0.1
+std=$(sed -n 's/^From `\([^`]*\)`\. Read it.*/\1/p' "$PG/new/standard_handoff.md")
+expect ok "a handoff names the standard by its real path (2.17.1)" -- [ "$std" = "$(realpath "$HERE")" ]
+expect ok "handoff rewrites its own stale file to the current version" -- head1 stalerepo 1.0.1
+expect ok "handoff leaves a file it did not write alone" -- grep -qx 'my notes' "$PG/foreign/standard_handoff.md"
+expect ok "pre-1.0 handoff carries no [Unreleased] slice" -- sh -c "head -n 1 '$PG/old/standard_handoff.md' \
+    | grep -q 'pre-1.0 -> $cur' && ! grep -q '^## \[Unreleased' '$PG/old/standard_handoff.md' \
+    && ! grep -q '^## \[Unreleased' '$PG/new/standard_handoff.md' && grep -q '^## \[$cur\]' '$PG/new/standard_handoff.md'"
+expect ok "second handoff run keeps the current files" -- sh -c "PLAYGROUND='$PG' sh '$HERE/tools/handoff.sh' \
+    | grep -q 'wrote 0 new, 0 rewritten (stale); kept 3 current, left 1 alone'"
+step7() { f="$PG/$1/standard_handoff.md"; [ "$(grep -c '^7\. ' "$f")" -eq 1 ] && grep -q "$2" "$f" \
+    && ! grep -q '^<!-- ' "$f"; }
+expect ok "step 7: a map row that keeps its name carries the owner's ruling" -- \
+    step7 new 'the owner ruled this project published'
+expect ok "step 7: a row labelled a private repo leaves the class to the owner" -- \
+    step7 stalerepo "the owner keeps this repo's class"
+expect ok "step 7: that block defers to another standard that rules the class (2.14.0)" -- \
+    step7 stalerepo 'rules its class, such as a fork'
+expect ok "step 7: a repo without a map row keeps the session's pick" -- step7 old 'pick local, later or upstream'
+expect ok "a relabelled receiver is told its label; others are not (2.21.0)" -- sh -c \
+    "grep -qF 'gives this repo the label \"a private repo\"' '$PG/stalerepo/standard_handoff.md' \
+    && ! grep -q 'gives this repo the label' '$PG/new/standard_handoff.md' '$PG/old/standard_handoff.md'"
+
+# 10. 2.6.0: narrower width spares the helpers; binary files skipped; numbered risk heading read
+git -C "$T/a" rm -q --cached bad.py && rm "$T/a/bad.py"   # left staged by the hook case above
+expect ok "a narrower width never fails on the standard's own helpers" -- sh -c \
+    "! (cd '$T/a' && STANDARD_WIDTH=92 sh scripts/check-standard.sh 2>&1 | grep -qE 'standard\.mk|check-standard\.sh')"
+printf 'G\000\000\303\251\n' > "$T/a/fixture.ts" && git -C "$T/a" add fixture.ts
+expect ok "binary files (NUL byte) are skipped by the code-ASCII pass" -- chk "$T/a" X=1
+printf 'const a = "\303\251"\n' > "$T/a/fixture.ts" && git -C "$T/a" add fixture.ts
+expect fail "text .ts with non-ASCII still fails" -- chk "$T/a" X=1
+git -C "$T/a" rm -q --cached fixture.ts && rm "$T/a/fixture.ts"
+sed -i 's/^## Risk register -> spike targets$/## 12. Risk register -> prototype targets/' "$T/a/DESIGN.md"
+sed -i 's/^| | S1 | owner \/ LLM | v0.1 |$/&\n| r | S9 | owner | - |/' "$T/a/DESIGN.md"
+expect fail "a numbered risk-register heading is still read (S9 absent from spikes)" -- chk "$T/a" X=1
+grep -q 'S9' "$T/out" || { echo "FAIL S9 not reported"; bad=1; }
+git -C "$T/a" checkout -q DESIGN.md
+sed -i '/^## .*Risk register/d' "$T/a/DESIGN.md"
+expect ok "DESIGN without a risk register heading skips check 6 with a notice" -- chk "$T/a" X=1
+grep -q 'no .*Risk register' "$T/out" || { echo "FAIL missing risk-register notice"; bad=1; }
+git -C "$T/a" checkout -q DESIGN.md
+
+# 11. 2.6.0: spike status `ready` needs no verdict yet; answered one-shot requests must go
+mkdir -p "$T/a/spikes/s4" && printf '# S4 - x: how to run\n' > "$T/a/spikes/s4/RUN.md"
+printf '| S4 | ready | - | |\n' >> "$T/a/spikes/README.md"
+expect ok "RUN.md with status ready and no RESULTS.md passes (owner runs it)" -- chk "$T/a" X=1
+sed -i 's/^| S4 | ready | - | |$/| S4 | running | - | |/' "$T/a/spikes/README.md"
+expect ok "RUN.md with status running and no RESULTS.md passes with a note (2.17.0)" -- chk "$T/a" X=1
+grep -q 'S4 running, RUN.md not committed yet' "$T/out" || { echo "FAIL the running note is missing"; bad=1; }
+rm -rf "$T/a/spikes/s4" && sed -i '/^| S4 |/d' "$T/a/spikes/README.md"
+cp "$HERE/templates/request.md" "$T/a/x_request.md" && sed -i 's/^Kind: .*/Kind: one-shot/' "$T/a/x_request.md"
+expect ok "one-shot request with empty Reciprocal notes passes" -- chk "$T/a" X=1
+printf 'Ruled: yes, in abc1234.\n' >> "$T/a/x_request.md"
+expect fail "answered one-shot request still present fails (check 10)" -- chk "$T/a" X=1
+grep -q 'x_request.md' "$T/out" || { echo "FAIL request file not named"; bad=1; }
+sed -i 's/^Kind: .*/Kind: contract/' "$T/a/x_request.md"
+expect ok "a standing contract request with notes passes" -- chk "$T/a" X=1
+rm "$T/a/x_request.md"
+
+# 12. 2.6.0: an adopter nested in a larger repo: hooks cd into it, rule 5 finds its journal,
+# the standard's helper files count for no tier bound (oss)
+mkdir -p "$T/n/sub" && git -C "$T/n" init -q && git -C "$T/n" config user.email t@t && git -C "$T/n" config user.name t
+make -s -C "$HERE" adopt DEST="$T/n/sub" >/dev/null && allrules "$T/n/sub"
+unfill "$T/n/sub"
+(cd "$T/n/sub" && make -s hook >/dev/null) || { echo "FAIL nested hook install"; bad=1; }
+git -C "$T/n" add -A
+expect ok "nested adopter: Tier 1 adoption commit passes (helpers exempt, hooks run from the root)" \
+    -- git -C "$T/n" commit -qm init -m 'Tier: 1'
+echo 'x = 1' > "$T/n/sub/c.py" && git -C "$T/n" add sub/c.py
+expect fail "nested adopter: Tier 2 with code and no journal is refused" \
+    -- sh -c "cd '$T/n/sub' && git commit -qm code -m 'Tier: 2'"
+mkdir -p "$T/n/sub/docs/journal" && printf '# 0001 - t\n' > "$T/n/sub/docs/journal/0001-t.md"
+printf '| 0001 | 2026-10-07 | t | | |\n' >> "$T/n/sub/JOURNAL.md"
+git -C "$T/n" add sub/docs/journal/0001-t.md sub/JOURNAL.md
+expect ok "nested adopter: Tier 2 with sub/docs/journal staged passes, from the subdirectory" \
+    -- sh -c "cd '$T/n/sub' && git commit -qm code -m 'Tier: 2'"
+printf 'x \342\200\224\n' > "$T/n/sub/bad.py" && git -C "$T/n" add sub/bad.py
+expect fail "nested adopter: pre-commit docs-check still blocks non-ASCII code" \
+    -- sh -c "cd '$T/n/sub' && git commit -qm bad -m 'Tier: 2'"
+
+# 13. 2.8.0: never kill by name (check 11): pkill, kill $(pgrep), pgrep | xargs kill fail;
+# a comment and a recorded pid pass; a Rust // comment passes
+kill_case() { # kill_case <ok|fail> <label> <file> <content>
+    printf '%b' "$4" > "$T/a/$3" && git -C "$T/a" add "$3"
+    expect "$1" "$2" -- chk "$T/a" X=1
+    git -C "$T/a" rm -q --cached "$3" && rm "$T/a/$3"
+}
+kill_case fail "pkill in a shell script fails (check 11)" k1.sh 'pkill -x foot\n'
+grep -q 'k1.sh:1' "$T/out" || { echo "FAIL kill line not reported"; bad=1; }
+kill_case fail "kill fed by \$(pgrep) fails" k2.py 'sh(["kill", "-9", "$(pgrep -x foot)"])\n'
+kill_case fail "pgrep piped into xargs kill fails" k3.sh 'pgrep -u "$USER" foot | xargs kill\n'
+kill_case ok "a commented pkill and a recorded pid pass" k4.sh '# never: pkill -x foot\ncmd & P=$!; kill $P\n'
+kill_case ok "a Rust // comment naming killall passes" k5.rs '// do not killall here\nfn main() {}\n'
+
+# 14. 2.8.0: a whitespace-only change passes the tier-1 bound at any size; a real change does not
+for i in 1 2 3 4 5 6; do printf 'a = %s\nb = 2\n' "$i" > "$T/a/w$i.py"; done
+git -C "$T/a" add w1.py w2.py w3.py w4.py w5.py w6.py && git -C "$T/a" commit -qm w -m 'Tier: 2' \
+    -m 'journal-free: six new files' 2>/dev/null || { journal 0003; git -C "$T/a" commit -qm w -m 'Tier: 2'; }
+for i in 1 2 3 4 5 6; do printf 'a  =  %s\n\nb = 2\n' "$i" > "$T/a/w$i.py"; done
+git -C "$T/a" add w1.py w2.py w3.py w4.py w5.py w6.py
+expect ok "six whitespace-only files pass as Tier: 1 (formatter run)" -- git -C "$T/a" commit -qm fmt -m 'Tier: 1'
+for i in 1 2 3 4 5 6; do printf 'a  =  %s\n\nb = 3\n' "$i" > "$T/a/w$i.py"; done
+git -C "$T/a" add w1.py w2.py w3.py w4.py w5.py w6.py
+expect fail "six files with a real change are still refused as Tier: 1" -- git -C "$T/a" commit -qm real -m 'Tier: 1'
+git -C "$T/a" reset -q && git -C "$T/a" checkout -q -- . 2>/dev/null
+
+# 15. 2.8.0: STANDARD_TYPOGRAPHY: note by default; fail lists the line; fenced blocks exempt
+printf 'a \342\200\224 b\n' > "$T/r/TY.md"
+expect ok "an em dash is a note by default" -- chk "$T/r" X=1
+grep -q 'note: typography in TY.md' "$T/out" || { echo "FAIL typography note missing"; bad=1; }
+expect fail "STANDARD_TYPOGRAPHY=fail fails on the em dash line" -- chk "$T/r" STANDARD_TYPOGRAPHY=fail
+grep -q 'TY.md:1' "$T/out" || { echo "FAIL typography line not reported"; bad=1; }
+printf '```\na \342\200\224 b\n```\n' > "$T/r/TY.md"
+expect ok "the same line inside a fenced block passes under fail" -- chk "$T/r" STANDARD_TYPOGRAPHY=fail
+expect fail "STANDARD_TYPOGRAPHY with another value fails" -- chk "$T/r" STANDARD_TYPOGRAPHY=loud
+rm "$T/r/TY.md"
+
+# 16. 2.9.0: status.sh sees an adopter a parent repo's .gitignore hides; honours reeve.toml standard = "none"
+PG2="$T/pg2"; mkdir -p "$PG2/parent/child" "$PG2/optout" "$PG2/plain"
+git -C "$PG2/parent" init -q && printf 'child/\n' > "$PG2/parent/.gitignore"
+for d in parent/child optout plain; do printf '# x\nStandard: llm_slop_rules v1.0.1\n' > "$PG2/$d/CLAUDE.md"; done
+printf 'state = "paused"\nstandard = "none"\n' > "$PG2/optout/reeve.toml"
+expect ok "status.sh lists an adopter under a parent repo's gitignored directory" \
+    -- sh -c "PLAYGROUND='$PG2' sh '$HERE/tools/status.sh' --paths | grep -qx '$PG2/parent/child'"
+expect ok "status.sh skips a repo whose reeve.toml says standard = none" \
+    -- sh -c "PLAYGROUND='$PG2' sh '$HERE/tools/status.sh' --paths | grep -qx '$PG2/plain' \
+        && ! PLAYGROUND='$PG2' sh '$HERE/tools/status.sh' --paths | grep -q optout"
+
+# 17. 2.9.0: rule 4 notes (never failures): an H-n naming RUN.md; a RUN.md full of fenced commands
+printf '## Run now\n- **H-1** (2026-10-12, unblocks T-1) see spikes/s9/RUN.md\n' >> "$T/a/TODO_human.md"
+mkdir -p "$T/a/spikes/s9" && printf '# S9 - x: how to run\n```\n1\n2\n3\n4\n5\n6\n```\n' > "$T/a/spikes/s9/RUN.md"
+printf '| S9 | ready | - | |\n' >> "$T/a/spikes/README.md"
+expect ok "an H-n naming RUN.md and a fenced RUN.md are notes, not failures" -- chk "$T/a" X=1
+grep -q 'names RUN.md' "$T/out" && grep -q 's9/RUN.md holds 6 lines' "$T/out" || { echo "FAIL rule 4 notes missing"; bad=1; }
+git -C "$T/a" checkout -q TODO_human.md spikes/README.md && rm -rf "$T/a/spikes/s9"
+
+# 18. 2.9.0: first-person authorship is a note in docs, none inside a fence (check 13)
+printf 'I wrote this tool for fun.\n```\nI built nothing here\n```\n' > "$T/r/AU.md"
+expect ok "first-person authorship is a note, not a failure" -- chk "$T/r" X=1
+grep -q 'AU.md:1: first-person authorship' "$T/out" && ! grep -q 'AU.md:3' "$T/out" \
+    || { echo "FAIL authorship note wrong"; bad=1; }
+rm "$T/r/AU.md"
+
+# 19. 2.9.0: STANDARD_CODE_UNICODE: a listed code file passes with a note; unlisted, pattern,
+# missing and non-code entries fail
+printf 'msg = "\303\251"\n' > "$T/a/ui.py" && git -C "$T/a" add ui.py
+expect fail "non-ASCII in an unlisted code file still fails" -- chk "$T/a" X=1
+expect ok "STANDARD_CODE_UNICODE lists the file: passes" -- chk "$T/a" STANDARD_CODE_UNICODE=ui.py
+grep -q 'ui.py: 1 non-ASCII lines allowed' "$T/out" || { echo "FAIL code-unicode note missing"; bad=1; }
+expect fail "STANDARD_CODE_UNICODE pattern entry fails" -- chk "$T/a" STANDARD_CODE_UNICODE='ui.*'
+expect fail "STANDARD_CODE_UNICODE entry that is not a file fails" -- chk "$T/a" STANDARD_CODE_UNICODE=nothere.py
+expect fail "STANDARD_CODE_UNICODE entry that is a doc fails" -- chk "$T/a" STANDARD_CODE_UNICODE='ui.py DESIGN.md'
+git -C "$T/a" rm -q --cached ui.py && rm "$T/a/ui.py"
+
+
+# 21. 2.10.0: an H-n step using a variable no step of it sets is noted; set ones and $HOME are not
+cp "$T/a/TODO_human.md" "$T/todo.bak"
+printf '%s\n' '- **H-7** (2026-10-15, unblocks T-1) copy the scan' '  1. `scp scan.tif "$WINUSER@host:/tmp/"`' \
+    '- **H-8** (2026-10-15, unblocks T-2) copy again' '  1. `WINUSER=bob`' '  2. `scp "$WINUSER@host:$HOME/x" .`' \
+    >> "$T/a/TODO_human.md"
+expect ok "an unset variable in an H-n step is a note, not a failure" -- chk "$T/a" X=1
+grep -q 'H-7 uses $WINUSER' "$T/out" || { echo "FAIL unset variable not noted"; bad=1; }
+grep -q 'H-8 uses' "$T/out" && { echo "FAIL a set variable or HOME was noted"; bad=1; }
+cp "$T/todo.bak" "$T/a/TODO_human.md"
+
+# 22. 2.10.0: a done task citing an open H-n is noted; ONLY=spikes creates spikes/ and nothing else
+printf '| T-009 | done 0001 | S | x | H-1 | done when: H-1 ran |\n' >> "$T/a/TASKS.md"
+cp "$T/a/TODO_human.md" "$T/todo.bak"; printf '%s\n' '- **H-1** (2026-10-15, unblocks T-009) run it' >> "$T/a/TODO_human.md"
+expect ok "a done task citing an open H-n is a note, not a failure" -- chk "$T/a" X=1
+grep -q 'TASKS T-009 is done but cites H-1' "$T/out" || { echo "FAIL done-with-open-H-n not noted"; bad=1; }
+cp "$T/todo.bak" "$T/a/TODO_human.md"
+sed -i '/^| T-009 |/d' "$T/a/TASKS.md"
+expect fail "adopt refuses an unknown ONLY" -- make -s -C "$HERE" adopt ONLY=bogus DEST="$T/r"
+find "$T/r" -type f ! -path '*/.git/*' | sort > "$T/r.before"
+expect ok "adopt ONLY=spikes creates spikes/README.md in a research repo" \
+    -- make -s -C "$HERE" adopt ONLY=spikes DEST="$T/r"
+find "$T/r" -type f ! -path '*/.git/*' | sort | comm -13 "$T/r.before" - > "$T/r.new"
+[ "$(cat "$T/r.new")" = "$T/r/spikes/README.md" ] || { echo "FAIL ONLY=spikes wrote more than spikes/README.md"; bad=1; }
+expect ok "the research repo still passes docs-check with spikes/" -- chk "$T/r" X=1
+rm -rf "$T/r/spikes"
+
+# 23. 2.10.0: a tracked STATUS.md is a note
+printf 'generated\n' > "$T/a/STATUS.md" && git -C "$T/a" add STATUS.md
+expect ok "a tracked STATUS.md is a note, not a failure" -- chk "$T/a" X=1
+grep -q 'STATUS.md is tracked' "$T/out" || { echo "FAIL tracked STATUS.md not noted"; bad=1; }
+git -C "$T/a" rm -q --cached STATUS.md && rm "$T/a/STATUS.md"
+
+# 24. 2.10.0: the hooks pass a branch without the standard's files and still guard the others
+fresh "$T/w"; git -C "$T/w" add -A && git -C "$T/w" commit -qm init
+(cd "$T/w" && make -s hook >/dev/null) || { echo "FAIL hook install in workbench"; bad=1; }
+wb=$(git -C "$T/w" branch --show-current)
+git -C "$T/w" switch -q --orphan upstream && printf 'x\n' > "$T/w/up.txt" && git -C "$T/w" add up.txt
+expect ok "a branch without the standard's files commits past the hooks" \
+    -- git -C "$T/w" commit -qm 'upstream change' -m 'Reasoning: no labels here'
+git -C "$T/w" switch -q "$wb"
+expect fail "the hooks still guard a branch that has the standard's files" \
+    -- git -C "$T/w" commit --allow-empty -qm r -m 'Reasoning: no labels' -m 'Tier: 1'
+
+# 25. 2.11.0: STANDARD_COMMIT_EMAIL makes the pre-commit hook refuse another address or a non-UTC clock
+fresh "$T/c"; git -C "$T/c" add -A && git -C "$T/c" commit -qm init
+(cd "$T/c" && make -s hook STANDARD_COMMIT_EMAIL=good@example.org >/dev/null) || { echo "FAIL hook with email"; bad=1; }
+expect fail "a commit from another address is refused" \
+    -- env TZ=UTC git -C "$T/c" commit --allow-empty -qm a -m 'Tier: 1'
+git -C "$T/c" config user.email good@example.org
+expect fail "the right address outside UTC is refused" \
+    -- env TZ=XST-2 git -C "$T/c" commit --allow-empty -qm b -m 'Tier: 1'
+expect ok "the right address in UTC commits" \
+    -- env TZ=UTC git -C "$T/c" commit --allow-empty -qm c -m 'Tier: 1'
+
+# 26. 2.14.0: make check lints the scripts adopters get; an unbraced "$h[" (SC1087) in a copy fails it
+mkdir -p "$T/std"
+git -C "$HERE" ls-files -z | (cd "$HERE" && xargs -0 cp --parents -t "$T/std")
+expect ok "make check passes on a copy of this tree" -- make -s -C "$T/std" check
+printf 'h=a\necho "$h[x]"\n' >> "$T/std/templates/commit-msg.sh"
+expect ok "make check fails on SC1087 in a shipped script" \
+    -- sh -c '! make -s -C "$1" check >"$1.out" 2>&1 && grep -q SC1087 "$1.out"' _ "$T/std"
+
+# 27. 2.14.0: config files count as code, and a template is read as the file it becomes
+fresh "$T/x"
+printf 'A=1 # a \342\200\224 dash\n' > "$T/x/config.env.example" && git -C "$T/x" add config.env.example
+expect fail "non-ASCII in config.env.example fails" -- chk "$T/x"
+git -C "$T/x" rm -q --cached config.env.example && rm "$T/x/config.env.example"
+printf '[x]\nk = \303\251\n' > "$T/x/app.conf" && git -C "$T/x" add app.conf
+expect fail "non-ASCII in a .conf file fails" -- chk "$T/x"
+git -C "$T/x" rm -q --cached app.conf && rm "$T/x/app.conf"
+printf 'k = \303\251\n' > "$T/x/notes.txt" && git -C "$T/x" add notes.txt
+expect ok "a .txt catalog is still not code" -- chk "$T/x"
+
+# 28. 2.15.0: a cited B-n needs its row under "Benchmarks by id"; prefixed and embedded ids are skipped
+fresh "$T/b"
+printf '# 0001 - b\n\nRan B-1 against B-2.\n' > "$T/b/docs/journal/0001-b.md"
+printf '| 0001 | 2026-10-20 | b | | |\n' >> "$T/b/JOURNAL.md" && git -C "$T/b" add docs/journal/0001-b.md JOURNAL.md
+expect fail "a cited B-n with no Benchmarks by id table fails" -- chk "$T/b"
+printf '# Bench\n\n## Benchmarks by id\n\n| id | date |\n|---|---|\n| B-1 | 2026-10-20 |\n' > "$T/b/BENCHMARKS.md"
+git -C "$T/b" add BENCHMARKS.md
+expect fail "a cited B-n without its row fails" -- chk "$T/b"
+grep -q 'B-2 cited but not in the Benchmarks by id table' "$T/out" || { echo "FAIL B-2 message"; bad=1; }
+printf '| B-2 | 2026-10-20 |\n' >> "$T/b/BENCHMARKS.md"
+expect ok "every cited B-n has its row: passes" -- chk "$T/b"
+printf '\nSee gamma:B-3, review:B-6 and PK-B-000.\n' >> "$T/b/docs/journal/0001-b.md"
+expect ok "<repo>:B-n, <prefix>:B-n and an embedded id are skipped" -- chk "$T/b"
+
+# 29. 2.16.0: a T-nnn in more than 3 JOURNAL.md index rows is a note (rule 30), once per row
+fresh "$T/r"
+row() { # row <nnnn> <title>: a journal entry and its index row
+    printf '# %s - r\n' "$1" > "$T/r/docs/journal/$1-r.md"
+    printf '| %s | 2026-10-23 | %s | | |\n' "$1" "$2" >> "$T/r/JOURNAL.md"
+    git -C "$T/r" add "docs/journal/$1-r.md" JOURNAL.md
+}
+row 0001 'T-007 part 1, T-007 again'; row 0002 'T-007 part 2'; row 0003 'T-007 part 3, other:T-008'
+expect ok "a T-nnn in 3 index rows passes" -- chk "$T/r"
+grep -q 'JOURNAL.md index rows' "$T/out" && { echo "FAIL a T-nnn in 3 rows (one twice) was noted"; bad=1; }
+row 0004 'T-007 part 4, other:T-008, PT-008'
+expect ok "a T-nnn in 4 index rows is a note, never a failure" -- chk "$T/r"
+grep -q 'T-007 is the work of 4 JOURNAL.md index rows' "$T/out" || { echo "FAIL 4 rows not noted"; bad=1; }
+grep -q 'T-008' "$T/out" && { echo "FAIL a prefixed T-008 was counted"; bad=1; }
+printf '| T-007 | done 0004 | L | r | | r |\n' >> "$T/r/TASKS.md"
+expect ok "a row TASKS.md marks done is not noted (2.16.1)" -- chk "$T/r"
+grep -q 'T-007 is the work' "$T/out" && { echo "FAIL a done T-007 was noted"; bad=1; }
+row 0005 'T-021 research, input for T-070'; row 0006 'T-022 research, T-070 shape'
+row 0007 'T-023 research, for T-070'; row 0008 'T-024 research, onchange for T-070'
+expect ok "a T-nnn cited after an index row's first id is not counted (2.17.0)" -- chk "$T/r"
+grep -q 'T-070' "$T/out" && { echo "FAIL a cited T-070 was counted"; bad=1; }
+
+# 30. 2.16.0: a spike added while DESIGN section 1 has no Searches: line is a note (rule 31)
+fresh "$T/s"
+git -C "$T/s" add -A && git -C "$T/s" commit -qm init
+mkdir -p "$T/s/spikes/s1" && printf '# S1 - x: how to run\n' > "$T/s/spikes/s1/RUN.md"
+printf '# S1 - x: RESULTS\n\n**Verdict: PASS.**\n' > "$T/s/spikes/s1/RESULTS.md"
+expect ok "a new spike without a Searches: line is a note, never a failure" -- chk "$T/s"
+grep -q 'no Searches: line' "$T/out" || { echo "FAIL a new spike without Searches: not noted"; bad=1; }
+git -C "$T/s" add spikes && git -C "$T/s" commit -qm s1
+expect ok "a spike already in HEAD is quiet" -- chk "$T/s"
+grep -q 'no Searches: line' "$T/out" && { echo "FAIL a committed spike was noted"; bad=1; }
+mkdir -p "$T/s/spikes/s2" && printf '# S2 - y: how to run\n' > "$T/s/spikes/s2/RUN.md"
+printf '# S2 - y: RESULTS\n\n**Verdict: FAIL.**\n' > "$T/s/spikes/s2/RESULTS.md"
+sed -i '/^## 2\./i Searches: "x alternatives" (web, 2026-10-23), aur.archlinux.org "x" (2026-10-23)\n' "$T/s/DESIGN.md"
+expect ok "a Searches: line in section 1 silences it" -- chk "$T/s"
+grep -q 'no Searches: line' "$T/out" && { echo "FAIL Searches: line not seen"; bad=1; }
+
+# 31. 2.16.0: the pre-commit hook runs the fast pass when git config standard.auditer names a
+# checkout (a stub module here), skips it with a note when unset, fails on a key with no module
+fresh "$T/h"; git -C "$T/h" add -A && git -C "$T/h" commit -qm init
+(cd "$T/h" && make -s hook >/dev/null) || { echo "FAIL hook install (case 31)"; bad=1; }
+mkdir -p "$T/aud/fuguhiki"
+printf '%s\n' 'import os, sys' 'open(os.environ["STUB_LOG"], "w").write(" ".join(sys.argv[1:]))' \
+    'sys.exit(int(os.environ.get("STUB_RC", "0")))' > "$T/aud/fuguhiki/__main__.py"
+fp() { # fp <rc>: stage a docs change and commit it with the stub exiting <rc>
+    echo "$1" >> "$T/h/notes.md" && git -C "$T/h" add notes.md \
+        && env STUB_LOG="$T/stub.log" STUB_RC="$1" git -C "$T/h" commit -qm "rc $1" -m 'Tier: 1'
+}
+expect ok "unset standard.auditer: the hook skips the fast pass and commits" -- fp 0
+grep -q 'fast pass skipped' "$T/out" || { echo "FAIL the skip note is missing"; bad=1; }
+git config --file "$GIT_CONFIG_GLOBAL" standard.auditer "$T/aud"
+expect ok "fast pass exit 0 commits" -- fp 0
+grep -qx 'own fast --repo .' "$T/stub.log" || { echo "FAIL the hook did not call own fast --repo ."; bad=1; }
+expect fail "fast pass exit 1 (blocked) stops the commit" -- fp 1
+expect fail "fast pass exit 2 (could not run) stops the commit" -- fp 2
+git config --file "$GIT_CONFIG_GLOBAL" standard.auditer "$T/nowhere"
+expect fail "standard.auditer naming no fuguhiki/ stops the commit" -- fp 0
+grep -q 'holds no fuguhiki/' "$T/out" || { echo "FAIL the missing-module message is missing"; bad=1; }
+git config --file "$GIT_CONFIG_GLOBAL" --unset standard.auditer
+expect fail "make fast-pass with the key unset fails" -- make -s -C "$T/h" fast-pass
+grep -qF 'set [auditer] path in the global file first' "$T/out" || { echo "FAIL fast-pass unset message missing"; bad=1; }
+
+# 32. 2.16.6: checks 6 and 7 read a split spike id (S3a), as an adopter asked
+fresh "$T/sp"
+mkdir -p "$T/sp/spikes/s3a" && printf '# S3a - x: how to run\n' > "$T/sp/spikes/s3a/RUN.md"
+printf '| S3a | ready | v0.1 | |\n' >> "$T/sp/spikes/README.md"
+expect ok "a ready S3a with RUN.md and no RESULTS.md passes" -- chk "$T/sp"
+sed -i 's/^| S3a | ready |/| S3a | running |/' "$T/sp/spikes/README.md"
+expect ok "a running S3a with RUN.md and no RESULTS.md passes with a note" -- chk "$T/sp"
+git -C "$T/sp" add spikes && GIT_COMMITTER_DATE=2026-10-01T00:00:00Z git -C "$T/sp" commit -qm s3a
+expect ok "a running S3a committed earlier passes, its note counts the days" -- chk "$T/sp"
+grep -q 'S3a running, [0-9]* days since RUN.md was first committed' "$T/out" \
+    || { echo "FAIL the running note does not count days"; bad=1; }
+sed -i 's/^| S3a | running |/| S3a | ready |/' "$T/sp/spikes/README.md"
+printf '| S3b | running | v0.2 | |\n' >> "$T/sp/spikes/README.md"
+expect fail "a started S3b without a RUN.md fails" -- chk "$T/sp"
+grep -q 'S3b started' "$T/out" || { echo "FAIL the started S3b is not named"; bad=1; }
+sed -i '/^| S3b |/d' "$T/sp/spikes/README.md"
+sed -i 's/^| | S1 | owner \/ LLM | v0.1 |$/&\n| r | S3c | owner | - |/' "$T/sp/DESIGN.md"
+expect fail "a risk-register S3c missing from spikes/README.md fails" -- chk "$T/sp"
+grep -q 'names S3c' "$T/out" || { echo "FAIL the risk-register S3c is not named"; bad=1; }
+
+# 33. 2.17.0: check 3 reads a journal number only when four digits stand alone, so a tier 1 row's
+# commit hash (`done 8822658`) is no journal 8822 (an adopter's request)
+fresh "$T/v"
+printf '| T-001 | done 8822658 | S | x | owner | y |\n' >> "$T/v/TASKS.md"
+expect ok "a row done by a commit hash that starts with four digits passes" -- chk "$T/v"
+printf '| T-002 | done 9999 | S | x | owner | y |\n' >> "$T/v/TASKS.md"
+expect fail "a row done 9999 with no journal 9999 still fails" -- chk "$T/v"
+grep -q 'done 9999, no docs' "$T/out" || { echo "FAIL done 9999 not named"; bad=1; }
+grep -q 'done 8822,' "$T/out" && { echo "FAIL the hash was read as journal 8822"; bad=1; }
+
+# 34. 2.17.0: check 18 reads `waits on <id>[, <id>...]` in a TASKS status cell (rule 30)
+fresh "$T/kb"; mkdir -p "$T/beta" && printf '| T-002 | open | S | b | owner | b |\n' > "$T/beta/TASKS.md"
+printf '%s\n' '| T-001 | done abc1234 | S | a | owner | a |' '| T-002 | open | S | b | owner | b |' \
+    '| T-003 | waits on T-002, beta:T-002 | S | c | owner | c |' '| T-004 | waits on T-001 | S | d | owner | d |' \
+    "| T-005 | waits on the maintainer's answer | S | e | owner | e |" '| T-006 | waits on gamma:T-001 | S | f | owner | f |' \
+    >> "$T/kb/TASKS.md"
+expect ok "waits on: open targets, a done target, old prose, an absent sibling all pass" -- chk "$T/kb"
+grep -q 'TASKS T-003' "$T/out" && { echo "FAIL T-003 (open targets) was noted"; bad=1; }
+grep -q 'T-004 waits on what is all done' "$T/out" || { echo "FAIL a done target not noted"; bad=1; }
+grep -q "T-005: \"waits on the maintainer's answer\" names no T-nnn" "$T/out" || { echo "FAIL unread prose not noted"; bad=1; }
+grep -q 'T-006 waits on gamma:T-001; ../gamma/TASKS.md is not here' "$T/out" \
+    || { echo "FAIL the absent sibling not noted"; bad=1; }
+printf -- '- **H-2** (2026-11-08, unblocks T-007) x\n' >> "$T/kb/TODO_human.md"
+git -C "$T/kb" add TODO_human.md && git -C "$T/kb" commit -qm h2
+sed -i '/H-2/d' "$T/kb/TODO_human.md" && git -C "$T/kb" commit -qam 'h2 done'
+printf '| T-007 | waits on H-2 | S | g | owner | g |\n' >> "$T/kb/TASKS.md"
+expect ok "waits on an H-n deleted in a later commit passes (done, rule 21)" -- chk "$T/kb"
+grep -q 'T-007 waits on what is all done' "$T/out" || { echo "FAIL the deleted H-2 not read as done"; bad=1; }
+printf '| T-008 | waits on H-9 | S | h | owner | h |\n' >> "$T/kb/TASKS.md"
+expect fail "waits on an H-n TODO_human.md never held fails" -- chk "$T/kb"
+grep -q 'T-008 waits on H-9, which TODO_human.md never held' "$T/out" || { echo "FAIL H-9 not named"; bad=1; }
+sed -i '/^| T-008 /d' "$T/kb/TASKS.md"
+printf '| T-009 | waits on T-999 | S | i | owner | i |\n' >> "$T/kb/TASKS.md"
+expect fail "waits on a T-nnn that is no row fails" -- chk "$T/kb"
+grep -q 'T-009 waits on T-999, which is no row' "$T/out" || { echo "FAIL T-999 not named"; bad=1; }
+sed -i '/^| T-009 /d' "$T/kb/TASKS.md"
+printf '%s\n' '| T-010 | waits on T-011 | S | j | owner | j |' \
+    '| T-011 | waits on T-010 | S | k | owner | k |' >> "$T/kb/TASKS.md"
+expect fail "a two-row cycle of waits on fails" -- chk "$T/kb"
+grep -q 'T-010 is in a cycle' "$T/out" || { echo "FAIL the cycle not named"; bad=1; }
+
+
+# 36. 2.18.0: check 18 reads `### H-n` headings, Q-n and O-n ids (RESOLVED or CLOSED is done), a
+# reason after the ids, and `<repo>:Q-n`
+sed -i '/^| T-01[01] /d' "$T/kb/TASKS.md"
+printf '### H-6 install the thing\n' >> "$T/kb/TODO_human.md"
+printf '%s\n' '- Q-3 (OPEN): which port' '- **Q-4** RESOLVED 2026-11-20: port 80' '| O-2 | CLOSED by D-001 |' \
+    >> "$T/kb/DESIGN.md"
+printf '%s\n' '| T-012 | waits on H-6 | S | l | owner | l |' '| T-013 | waits on Q-3, O-2 | S | m | owner | m |' \
+    '| T-014 | waits on Q-4, O-2 (ruled 2026-11-20) | S | n | owner | n |' \
+    '| T-015 | waits on T-002 (2026-11-15, journal 0001) | S | o | owner | o |' \
+    '| T-016 | waits on T-001; the build is done | S | p | owner | p |' \
+    '| T-017 | waits on beta:Q-1 | S | q | owner | q |' >> "$T/kb/TASKS.md"
+expect ok "waits on: a heading H-n, Q-n and O-n, a reason, a sibling Q-n pass" -- chk "$T/kb"
+grep -qE 'TASKS T-01[235][: ]' "$T/out" && { echo "FAIL an open wait (T-012, T-013, T-015) was noted"; bad=1; }
+grep -q 'T-014 waits on what is all done' "$T/out" || { echo "FAIL RESOLVED Q-4 and CLOSED O-2 not read as done"; bad=1; }
+grep -q 'T-016 waits on what is all done' "$T/out" || { echo "FAIL the reason after ; not cut"; bad=1; }
+grep -q 'T-017 waits on beta:Q-1; ../beta/DESIGN.md is not here' "$T/out" \
+    || { echo "FAIL the sibling without DESIGN.md not noted"; bad=1; }
+printf '| T-018 | waits on Q-99 | S | r | owner | r |\n' >> "$T/kb/TASKS.md"
+expect fail "waits on a Q-n DESIGN.md never held fails" -- chk "$T/kb"
+grep -q 'T-018 waits on Q-99, which DESIGN.md never held' "$T/out" || { echo "FAIL Q-99 not named"; bad=1; }
+sed -i '/^| T-018 /d' "$T/kb/TASKS.md"
+# 37. 2.20.0: `waits on upstream <ref>` is read (no unread note) and never reported ready
+printf '%s\n' '| T-019 | waits on upstream #1283 | S | s | owner | s |' \
+    '| T-020 | waits on upstream https://example.org/pkg 0.21, T-001 (the release) | S | t | owner | t |' >> "$T/kb/TASKS.md"
+expect ok "waits on upstream <ref>, alone and beside a done row, passes" -- chk "$T/kb"
+grep -qE 'TASKS T-0(19|20)[: ]' "$T/out" && { echo "FAIL an upstream wait was noted (unread or ready)"; bad=1; }
+# 2.21.0 (an adopter's request): `waits on <repo>:handoff YYYY-MM-DD`, an ask with no row there yet, is
+# read and never ready; once the handoff is gone from the receiver a note asks for the row.
+printf '%s\n' '| T-021 | waits on beta:handoff 2026-11-29 (a flag) | S | u | owner | u |' \
+    '| T-022 | waits on delta:handoff 2026-11-28, T-001 | S | v | owner | v |' >> "$T/kb/TASKS.md"
+printf '# Handoff from kb\n' > "$T/beta/kb_handoff.md"
+expect ok "waits on <repo>:handoff <date>, the handoff pending, passes without a note" -- chk "$T/kb"
+grep -q 'TASKS T-021' "$T/out" && { echo "FAIL a pending ask was noted"; bad=1; }
+grep -q 'T-022 waits on delta:handoff 2026-11-28; ../delta is not here' "$T/out" \
+    || { echo "FAIL the absent receiver not noted"; bad=1; }
+grep -q 'T-022 waits on what is all done' "$T/out" && { echo "FAIL an ask was reported ready"; bad=1; }
+mv "$T/beta/kb_handoff.md" "$T/beta/kb_handoff.md.applied"
+expect ok "the asking handoff applied, a note asks for the receiver's row" -- chk "$T/kb"
+grep -qF 'T-021 waits on beta:handoff 2026-11-29; ../beta/kb_handoff.md is gone (applied)' "$T/out" \
+    || { echo "FAIL the applied handoff not noted"; bad=1; }
+
+# 38. 2.20.0: `--progress` (`make progress`, `just progress`): every status class, size weight, wait kind,
+# the outside-the-total heading, open questions and ladder steps no row covers; read-only
+fresh "$T/pg"
+cat > "$T/pg/TASKS.md" <<'EOF'
+# TASKS
+## M1 - first
+| id | status | size | title | source | what |
+|----|--------|------|-------|--------|------|
+| T-001 | done 0001 | S | a | owner | a |
+| T-002 | done 0002 | L | b | owner | b |
+| T-003 | open | M | c | Q-1 | c |
+| T-004 | next | S | d | owner | d |
+## M2 - second (v0.2)
+| id | status | size | title | source | what |
+|----|--------|------|-------|--------|------|
+| T-005 | waits on H-1 | M | e | owner | e |
+| T-006 | waits on T-001 | S | f | owner | f |
+| T-007 | waits on upstream #12, Q-2 | S | g | owner | g |
+| T-008 | parked | S/M | h | owner | h |
+| T-009 | handed off to beta | research | i | beta:Q-3 | i |
+| T-010 | blocked | M | j | owner | j |
+| T-011 | superseded by T-003 | L | k | owner | k |
+| T-012 | dropped (no need) | M | l | owner | l |
+## M3 - later (outside the total, D-001)
+| id | status | size | title | source | what |
+|----|--------|------|-------|--------|------|
+| T-013 | open | L | m | owner | m |
+EOF
+cat > "$T/pg/DESIGN.md" <<'EOF'
+# DESIGN
+## Scope ladder
+- v0.1: the first validation. v0.2: the second.
+- v1.0: the handover.
+## Open questions ledger (LIVING)
+- Q-1: OPEN, cited by T-003.
+- Q-2: OPEN, cited by T-007.
+- Q-3: OPEN, cited by no row here (only beta:Q-3 is).
+- O-1: RESOLVED 2026-11-28.
+- O-2: OPEN, cited by no row.
+- Q-4: OPEN, held by the owner item H-1.
+EOF
+printf '# TODO_human\n\n- **H-1** a step for the owner (Q-4).\n' > "$T/pg/TODO_human.md"
+cp "$HERE/templates/standard.just" "$T/pg/standard.just"
+git -C "$T/pg" add -- . && git -C "$T/pg" commit -q -m fixture && git -C "$T/pg" tag v0.1.0
+has() { l=$(printf '%s' "$@"); grep -qxF -- "$l" "$T/out" || { echo "FAIL progress line missing: $l"; bad=1; }; }
+expect ok "progress: a fixture of every class reads and exits 0" -- make -s -C "$T/pg" -f standard.mk progress
+has 'progress: ## M1 - first: 2 of 4 done, 64% by size, 2 open'
+has 'progress: ## M2 - second (v0.2): 0 of 6 done, 0% by size, 1 open, 4 waiting, 1 unread'
+has 'progress: ## M3 - later (outside the total, D-001): 0 of 1 done, 0% by size, 1 open'
+has 'progress: waiting on: owner items (H-n) 1, open questions (Q-n) 1, upstream 1, parked 1, handed off 1'
+has 'progress: unread status, counted as not done: blocked 1 (T-010)'
+has 'progress: size read as M: 2 rows (S/M 1, RESEARCH 1)'
+has 'progress: not in TASKS yet: Q-3, O-2 (open, cited nowhere in TASKS); v1.0 (scope ladder, no tag, not named in TASKS)'
+has 'Progress: 2 of 10 rows done (20%), 28% by size; 3 open (1 whose wait is over), 4 waiting, 1 unread; ' \
+    '1 heading outside the total; 3 design items without a row'
+[ -z "$(git -C "$T/pg" status --porcelain)" ] || { echo "FAIL progress wrote into the tree"; bad=1; }
+if command -v just >/dev/null 2>&1; then
+    expect ok "progress: the just recipe runs the same mode" -- \
+        just --justfile "$T/pg/standard.just" --working-directory "$T/pg" progress
+    grep -qF 'Progress: 2 of 10 rows done (20%)' "$T/out" || { echo "FAIL just progress printed another total"; bad=1; }
+fi
+mv "$T/pg/DESIGN.md" "$T/pg/DESIGN.md.aside"
+expect ok "progress: no DESIGN.md is said, the rows still counted" -- make -s -C "$T/pg" -f standard.mk progress
+has 'progress: no DESIGN.md: open questions and the scope ladder are not read'
+has 'Progress: 2 of 10 rows done (20%), 28% by size; 3 open (1 whose wait is over), 4 waiting, 1 unread; ' \
+    '1 heading outside the total'
+mv "$T/pg/TASKS.md" "$T/pg/TASKS.md.aside"
+expect fail "progress: no TASKS.md exits 1 with a message" -- make -s -C "$T/pg" -f standard.mk progress
+grep -q 'no TASKS.md here' "$T/out" || { echo "FAIL the missing TASKS.md not said"; bad=1; }
+# 2.21.0, an adopter's report: with no row waiting the total line printed "1 open,  waiting".
+# The waiting count is always printed, 0 included; unread only when there is one.
+pgrow() { printf '| %s | %s | S | x | owner | x |\n' "$@"; }
+pgt() { { printf '# TASKS\n## M1 - one\n| id | status | size | title | source | what |\n'
+    printf '|----|--------|------|-------|--------|------|\n'; pgrow T-001 'done 0001'; pgrow T-002 open
+    [ $# -eq 0 ] || pgrow T-003 "$1"; } > "$T/pg/TASKS.md"; }
+pgt; expect ok "progress: no wait, no unread" -- make -s -C "$T/pg" -f standard.mk progress
+has 'Progress: 1 of 2 rows done (50%), 50% by size; 1 open, 0 waiting'
+pgt 'waits on T-002'; expect ok "progress: one wait" -- make -s -C "$T/pg" -f standard.mk progress
+has 'Progress: 1 of 3 rows done (33%), 33% by size; 1 open, 1 waiting'
+pgt blocked; expect ok "progress: no wait, one unread" -- make -s -C "$T/pg" -f standard.mk progress
+has 'Progress: 1 of 3 rows done (33%), 33% by size; 1 open, 0 waiting, 1 unread'
+pgt 'waits on beta:handoff 2026-11-29'; expect ok "progress: an ask by handoff waits on another repo" -- \
+    make -s -C "$T/pg" -f standard.mk progress
+has 'progress: waiting on: other repos 1'
+has 'Progress: 1 of 3 rows done (33%), 33% by size; 1 open, 1 waiting'
+
+
+# 40. 2.21.0, check 19 (rule 4; an adopter's request): a line the owner types stands alone. The facts are
+# the adopter's: an indented span alone, key names and on-screen names inline pass; a typed span followed
+# by anything on its line fails, the verb on the line before included; fenced blocks are skipped.
+cp "$T/a/TODO_human.md" "$T/todo.keep"
+cat >> "$T/a/TODO_human.md" <<'EOF'
+- **H-7** (2026-11-30, unblocks T-001) typed lines that pass
+  1. Then type
+     `installed`
+  2. Run this as root:
+     `sudo pacman -U /tmp/x-1.0-1-any.pkg.tar.zst`
+  3. `Enter`, `Esc`. Then `Ctrl+s`, then `q`; `PageDown` (page 2).
+  4. In the list, `Down` until the `>` is on `output next`, `Enter`; key 3 (`Next page`).
+  5. A fenced block is not read:
+     ```
+     type `x`, here
+     ```
+  6. Install it, one fenced block, a long command split with continuation lines:
+     ```
+     sudo pacman -U \
+         /tmp/x-1.0-1-any.pkg.tar.zst
+     ```
+EOF
+expect ok "check 19: a span alone, key and on-screen names inline, a fence pass" -- chk "$T/a" X=1
+cat >> "$T/a/TODO_human.md" <<'EOF'
+- **H-8** (2026-11-30, unblocks T-001) typed lines that fail
+  1. `tile`, `Enter`. In the list, `Down` until it is on `a tile`, `Enter`, type
+     `cpu --busy-at 0 --busy-colour #2060ff`, `Enter`, `Esc`.
+  2. type `media --mpd /run/mpd/socket`, `Enter`
+  3. Then type `installed`.
+  4. Run `make flash` and wait.
+  5. Paste `key = 1` (the new line).
+EOF
+expect fail "check 19: a typed span with anything after it fails, the verb on the line before too" -- chk "$T/a" X=1
+[ "$(grep -c 'the line to type goes on with' "$T/out")" -eq 5 ] \
+    || { echo "FAIL check 19 did not name all five lines"; bad=1; }
+grep -q 'TODO_human.md:[0-9]*: the line to type goes on with ", `Enter`, `Esc`."; put it in its own fenced block' "$T/out" \
+    || { echo "FAIL check 19 did not read a span after a verb on the line before"; bad=1; }
+cp "$T/todo.keep" "$T/a/TODO_human.md"
+
+# 41. 2.21.0, check 20 (rule 37; an adopter's request): invisible characters in a markdown file fail, one
+# line each: a byte-order mark, a zero-width space, a right-to-left override, a tag character, the Arabic
+# letter mark, an emoji joined by a zero-width joiner. Other non-ASCII in docs passes; handoffs are skipped.
+mkdir -p "$T/a/docs"
+printf '\357\273\277# Notes\nzero\342\200\213width\nflip \342\200\256here\ntag \363\240\201\201\363\240\201\277\n' \
+    > "$T/a/docs/inv.md"
+printf 'mark \330\234x\nan emoji \360\237\221\250\342\200\215\360\237\222\273\n' >> "$T/a/docs/inv.md"
+printf '# Ok\ncaf\303\251, 20 \302\260C, a dash \342\200\224 here\n' > "$T/a/docs/ok.md"
+printf '\357\273\277# Handoff from x\n' > "$T/a/x_handoff.md"
+expect fail "check 20: invisible characters in a new markdown file fail" -- chk "$T/a" X=1
+[ "$(grep -c '^check: docs/inv.md:[0-9]*: ' "$T/out")" -eq 6 ] || { echo "FAIL check 20 did not name 6 lines"; bad=1; }
+grep -q 'docs/inv.md:3: a bidi control' "$T/out" || { echo "FAIL the override not named a bidi control"; bad=1; }
+grep -q 'docs/inv.md:4: a tag character' "$T/out" || { echo "FAIL the tag characters not named"; bad=1; }
+grep -qE 'ok.md|x_handoff.md:' "$T/out" && { echo "FAIL check 20 read plain non-ASCII or a handoff"; bad=1; }
+mkdir -p "$T/a/tests/fx" && mv "$T/a/docs/inv.md" "$T/a/tests/fx/inv.md"
+expect ok "check 20: a fixture on STANDARD_SKIP passes, its entry counted as used" -- chk "$T/a" STANDARD_SKIP=tests/fx/
+rm "$T/a/tests/fx/inv.md"
+expect ok "check 20: other non-ASCII and a handoff pass" -- chk "$T/a" X=1
+rm "$T/a/docs/ok.md" "$T/a/x_handoff.md"
+
+# 42. 2.21.0, walkthroughs (rule 38; an adopter's request): check 21 fails a cited W-n without its row,
+# skips `<repo>:W-n` and a longer id; `make progress` counts passed, ready to walk, waiting, unread.
+printf '\nWalk W-1 next; see gamma:W-2 and PK-W-3.\n' >> "$T/a/TODO_human.md"
+expect fail "check 21: a cited W-n without its DESIGN row fails" -- chk "$T/a" X=1
+grep -q "W-1 cited but DESIGN.md's Walkthroughs table has no row" "$T/out" || { echo "FAIL W-1 not named"; bad=1; }
+grep -qE 'W-[23] cited' "$T/out" && { echo "FAIL a prefixed W-n was read"; bad=1; }
+printf '| W-1 | ready | the first run | a copy |\n' >> "$T/a/DESIGN.md"
+expect ok "check 21: the row there, it passes" -- chk "$T/a" X=1
+cp "$T/todo.keep" "$T/a/TODO_human.md"
+cat > "$T/pg/DESIGN.md" <<'EOF'
+# DESIGN
+## Walkthroughs
+| id | status | what it walks | test copies and config |
+|---|---|---|---|
+| W-1 | passed 2026-11-29 | a | a |
+| W-2 | walking H-3 | b | b |
+| W-3 | waits on T-001 | c | c |
+| W-4 | waits on T-002, H-1 | d | d |
+| W-5 | failed 2026-11-30, waits on T-002 | e | e |
+| W-6 | someday | f | f |
+EOF
+expect ok "progress: walkthroughs counted" -- make -s -C "$T/pg" -f standard.mk progress
+has 'progress: walkthroughs: 1 of 6 passed, 2 ready to walk, 2 waiting, 1 unread (W-6)'
+has 'Progress: 1 of 3 rows done (33%), 33% by size; 1 open, 1 waiting; no design items without a row; ' \
+    'walkthroughs 1 of 6 passed'
+
+# 43. 2.22.0, standard.toml (README "Settings", rule 32): the template with every setting on gives the
+# defaults, in a repo and as the global file; the merge order repo file, old variable, global file,
+# default; every strict fault named with its file:line; the printout; the hooks read the file at commit
+# time; old variables and git config standard.auditer are noted; progress prints the close settings.
+fresh "$T/st"; git -C "$T/st" add -A && git -C "$T/st" commit -qm init
+sed -e 's/^# \([a-z0-9_]* = \)/\1/' -e 's/^adopted = .*/adopted = "all"/' "$HERE/templates/standard.toml" > "$T/st.all"
+grep -q '^# [a-z]' "$T/st.all" && { echo "FAIL a template setting stayed commented out"; bad=1; }
+sed '/^path = /d' "$T/st.all" > "$T/st/standard.toml"
+mkdir -p "$(dirname "$G")"
+sed -e '/^unicode_files = /d' -e '/^fork_base = /d' -e '/^skip = /d' "$T/st.all" > "$G"
+expect ok "settings: the template with every setting on, in the repo and the global file" \
+    -- sh -c "cd '$T/st' && sh scripts/check-standard.sh --settings"
+grep -q '^settings: every setting at its default' "$T/out" || { echo "FAIL the defaults differ"; bad=1; }
+expect ok "settings: docs-check passes with them" -- chk "$T/st" X=1
+printf '[docs]\nwidth = 130\n[close]\ncommits = "off"\n[auditer]\npath = "~/aud"\n' > "$G"
+printf '## a repo file\n[docs]\nwidth = 92 # narrow\n[checks]\nskip = ["x.md", '"'"'y.md'"'"',]\n' > "$T/st/standard.toml"
+: > "$T/st/x.md"; : > "$T/st/y.md"
+expect ok "settings: --settings lists what differs and where from" -- make -s -C "$T/st" settings
+grep -qxF 'settings: docs.width = 92 (standard.toml:3)' "$T/out" || { echo "FAIL the repo source"; bad=1; }
+grep -qxF "settings: close.commits = \"off\" ($G:4)" "$T/out" || { echo "FAIL the global source"; bad=1; }
+grep -qxF 'settings: checks.skip = ["x.md", "y.md"] (standard.toml:5)' "$T/out" || { echo "FAIL the list"; bad=1; }
+grep -qxF "settings: auditer.path = \"$HOME/aud\" ($G:6)" "$T/out" || { echo "FAIL ~ not expanded"; bad=1; }
+set_is() { # set_is <want> <label> [env...]: --setting docs.width under the given environment
+    got=$(cd "$T/st" && shift 2 && env "$@" sh scripts/check-standard.sh --setting docs.width 2>&1) || got="error $got"
+    n=$((n + 1))
+    if [ "$got" = "$1" ]; then printf 'OK   %s\n' "$2"; else printf 'FAIL %s (got %s)\n' "$2" "$got"; bad=1; fi
+}
+set_is 92 "settings: the repo file wins over an old variable and the global file" STANDARD_WIDTH=70
+sed -i '/^width = /d' "$T/st/standard.toml"
+set_is 70 "settings: an old variable wins over the global file" STANDARD_WIDTH=70
+set_is 70 "settings: blanks around an old variable's value are trimmed, as make leaves them" "STANDARD_WIDTH= 70  "
+set_is 130 "settings: the global file wins over the default" X=1
+mv "$G" "$G.aside"
+set_is 128 "settings: the default when no file sets it" STANDARD_WIDTH=
+mv "$G.aside" "$G"
+expect ok "settings: an old variable is noted in docs-check" -- chk "$T/st" STANDARD_TYPOGRAPHY=note
+grep -q 'old variables set: STANDARD_TYPOGRAPHY (docs.typography)' "$T/out" || { echo "FAIL old note"; bad=1; }
+git config --file "$GIT_CONFIG_GLOBAL" standard.auditer "$T/aud"
+sed -i '/^\[auditer\]/,$d' "$G"
+expect ok "settings: git config standard.auditer still counts, noted" -- chk "$T/st" X=1
+grep -q 'git config standard.auditer is the old place' "$T/out" || { echo "FAIL git config note"; bad=1; }
+git config --file "$GIT_CONFIG_GLOBAL" --unset standard.auditer
+cat > "$T/st/standard.toml" <<'EOF'
+width = 1
+[docs]
+width = "92"
+widht = 3
+typography = "loud"
+width = 9
+[docs]
+[disk]
+x = 1
+[disk_free]
+note_below = "120%"
+[leftovers]
+report_over = "1.5G"
+[code]
+unicode_files = ["a b"]
+fork_base = "x" extra
+[checks]
+skip = ["a",
+[auditer]
+path = "/x"
+[close]
+estimates = "a\nb"
+commits = 'list
+tasks_delta = yes
+[[arr]]
+EOF
+expect fail "settings: every strict fault stops docs-check" -- chk "$T/st" X=1
+for want in '1: width stands before any \[section\]' '3: docs.width wants a whole number' \
+    '4: unknown key widht in \[docs\]' '5: docs.typography takes one of note, fail' \
+    '6: docs.width set twice (line 3 first)' '7: \[docs\] again' '8: unknown section \[disk\]' \
+    '11: disk_free.note_below wants a percent' '13: leftovers.report_over wants a size' \
+    '15: code.unicode_files: a list item is a path with no space' '16: code.fork_base: text after the value' \
+    '18: checks.skip: a list stays on one line' '20: auditer.path belongs in the global file' \
+    '22: close.estimates: the escape' '23: close.commits: the string has no closing' \
+    '24: close.tasks_delta: not a value' '25: a section line is \[name\]'; do
+    grep -q "^check: settings: standard.toml:$want" "$T/out" || { echo "FAIL not named: standard.toml:$want"; bad=1; }
+done
+grep -q 'check: ok' "$T/out" && { echo "FAIL the check ran on after a strict fault"; bad=1; }
+grep -c '^check: settings: ' "$T/out" | grep -qx 17 || { echo "FAIL not 17 faults named"; bad=1; }
+expect fail "settings: make progress stops on them too" -- make -s -C "$T/st" progress
+printf '[checks]\nskip = []\n' > "$G"; : > "$T/st/standard.toml"
+expect fail "settings: a repo setting in the global file stops" -- chk "$T/st" X=1
+grep -q "belongs in the repo's standard.toml" "$T/out" || { echo "FAIL scope message"; bad=1; }
+expect fail "settings: an unknown --setting stops" -- sh -c "cd '$T/st' && sh scripts/check-standard.sh --setting docs.nope"
+printf '[close]\nopen_questions = "owner"\ncommits = "count"\nestimates = "off"\n' > "$G"
+printf 'docs_touched = false\nfailures = false\n' >> "$G"
+printf '[leftovers]\nreport_over = "200M"\n' > "$T/st/standard.toml"
+expect fail "settings: progress prints the close line first, even without TASKS.md" \
+    -- sh -c "cd '$T/st' && mv TASKS.md TASKS.aside && sh scripts/check-standard.sh --progress; r=\$?
+        mv TASKS.aside TASKS.md; exit \$r"
+l='close: open_questions owner, commits count, estimates off, lines off: docs_touched, failures; '
+l=$l'report leftovers over 200M, a scratchpad over 1G'
+head -n 1 "$T/out" | grep -qxF "$l" || { echo "FAIL close line: $(head -n 1 "$T/out")"; bad=1; }
+: > "$G"
+(cd "$T/st" && make -s hook >/dev/null) || { echo "FAIL hook install (case 43)"; bad=1; }
+printf 'x = 1\n' > "$T/st/a.py"; git -C "$T/st" add a.py standard.toml
+printf '[commits]\ntier1_files = 0\n' > "$T/st/standard.toml"; git -C "$T/st" add standard.toml
+expect fail "settings: the commit-msg hook reads tier1_files from standard.toml" \
+    -- git -C "$T/st" commit -qm a -m 'Tier: 1'
+grep -q 'bound 0 / 50' "$T/out" || { echo "FAIL the bound read"; bad=1; }
+printf '[commits]\nemail = "good@example.org"\n' > "$T/st/standard.toml"; git -C "$T/st" add standard.toml
+expect fail "settings: the pre-commit hook reads commits.email at commit time" \
+    -- env TZ=UTC git -C "$T/st" commit -qm b -m 'Tier: 1'
+grep -q 'pre-commit: commit as good@example.org' "$T/out" || { echo "FAIL the address read"; bad=1; }
+printf '[auditer]\npath = "%s"\n' "$T/aud" > "$G"; : > "$T/st/standard.toml"; git -C "$T/st" add standard.toml
+expect ok "settings: the pre-commit hook runs the fast pass from [auditer] path" \
+    -- env STUB_LOG="$T/stub43.log" git -C "$T/st" commit -qm c -m 'Tier: 1'
+grep -qx 'own fast --repo .' "$T/stub43.log" 2>/dev/null || { echo "FAIL the fast pass did not run"; bad=1; }
+: > "$G"
+
+# 44. 2.22.0, space notes (rule 35): thresholds every drive crosses note it, thresholds none crosses stay
+# quiet, in a percent and in a size; /tmp only where it is a tmpfs.
+printf '[disk_free]\nnote_below = "100%%"\n[tmpfs]\nnote_over = "0%%"\n' > "$T/st/standard.toml"
+expect ok "space: free space below 100% is a note, never a failure" -- chk "$T/st" X=1
+grep -q '^check: note: the drive of this repo: .* free of .*, below \[disk_free\] note_below "100%"' "$T/out" \
+    || { echo "FAIL the disk note is missing"; bad=1; }
+tmpfs=0; awk '$2 == "/tmp" && $3 == "tmpfs" { f = 1 } END { exit !f }' /proc/mounts 2>/dev/null && tmpfs=1
+n_tmp=$(grep -c '^check: note: /tmp, held in memory: .* used of .*, over \[tmpfs\] note_over "0%"' "$T/out")
+[ "$n_tmp" -eq "$tmpfs" ] || { echo "FAIL the tmpfs note: $n_tmp, /tmp a tmpfs: $tmpfs"; bad=1; }
+printf '[disk_free]\nnote_below = "0K"\n[tmpfs]\nnote_over = "100%%"\n' > "$T/st/standard.toml"
+expect ok "space: thresholds no drive crosses print nothing" -- chk "$T/st" X=1
+grep -q 'the drive of this repo\|held in memory' "$T/out" && { echo "FAIL a space note under quiet thresholds"; bad=1; }
+printf '[disk_free]\nnote_below = "9999T"\n' > "$T/st/standard.toml"
+expect ok "space: a size threshold works too" -- chk "$T/st" X=1
+grep -q 'below \[disk_free\] note_below "9999T"' "$T/out" || { echo "FAIL the size threshold"; bad=1; }
+: > "$T/st/standard.toml"
+
+
+# 46. 2.22.0, rule 35: status.sh's scratch column and its clear command, on a fixture scratch root and transcript dir.
+# A scratchpad over [tmpfs] scratchpad_over whose session wrote no transcript in the last hour (none, or one two hours
+# old) is named in the one rm command; a live one (transcript written now) and one under the floor are not.
+SR="$T/scr"; enc=$(printf '%s' "$PG2/plain" | sed 's/[^A-Za-z0-9]/-/g')
+for s in idle1 idle2 live1 small; do mkdir -p "$SR/$enc/$s/scratchpad"; done
+for s in idle1 idle2 live1; do head -c 20480 /dev/zero > "$SR/$enc/$s/scratchpad/f"; done
+for s in idle1 idle2; do touch -d '2 hours ago' "$SR/$enc/$s/scratchpad/f" "$SR/$enc/$s/scratchpad"; done
+mkdir -p "$T/tr/$enc" "$T/cfg46/llm_slop_rules"
+: > "$T/tr/$enc/live1.jsonl"; : > "$T/tr/$enc/idle2.jsonl"; touch -d '2 hours ago' "$T/tr/$enc/idle2.jsonl"
+printf '[tmpfs]\nscratchpad_over = "8K"\n' > "$T/cfg46/llm_slop_rules/config.toml"
+expect ok "status: the scratch column and the clear command over a fixture" -- sh -c "PLAYGROUND='$PG2' \
+    STATUS_SCRATCH='$SR' STATUS_TRANSCRIPTS='$T/tr' XDG_CONFIG_HOME='$T/cfg46' sh '$HERE/tools/status.sh'"
+grep -qE '^plain( +[^ ]+){3} +[0-9]+K +behind$' "$T/out" || { echo "FAIL the scratch column"; bad=1; }
+sline="^scratchpads: 4 in $SR hold [0-9]+K; over \\[tmpfs\\] scratchpad_over \\(8K\\): 2 idle an hour or more"
+grep -qE "$sline \\([0-9]+K\\), 1 in a live session, kept" "$T/out" || { echo "FAIL the scratchpad line"; bad=1; }
+grep -qxF "    $SR/$enc/idle1/scratchpad \\" "$T/out" && grep -qxF "    $SR/$enc/idle2/scratchpad" "$T/out" \
+    && ! grep -qE 'live1|small' "$T/out" || { echo "FAIL the clear command"; bad=1; }
+expect ok "status: --paths measures no scratchpad" -- sh -c "PLAYGROUND='$PG2' STATUS_SCRATCH='$T/missing' \
+    sh '$HERE/tools/status.sh' --paths | grep -qx '$PG2/plain'"
+
+# 47. 2.23.0, check 22 (rule 39; an adopter's request): rsync with a deleting flag fails in a script, in a make
+# recipe continued over two lines, in a backticked span with a source and a destination, and in a fenced block.
+# The rule's own `rsync --delete`, prose, comments, --max-delete, POSTMORTEM.md and a skipped fixture pass.
+expect ok "check 22: the fixture passes before" -- chk "$T/a" X=1
+cp "$T/a/POSTMORTEM.md" "$T/pm.keep"
+mkdir -p "$T/a/docs" "$T/a/tests/fx47"
+printf '#!/bin/sh\nrsync -a --delete dist/ host:/srv/x/\n' > "$T/a/deploy.sh"
+printf 'push:\n\trsync -a \\\n\t\t--delete-after dist/ host:/srv/x/\n' > "$T/a/tools.mk"
+cat > "$T/a/docs/deploy.md" <<'EOF'
+# Deploy
+Copy it with `rsync -a --del dist/ host:/srv/x/` and check.
+Never use `rsync --delete` (rule 39).
+Plain prose: rsync --delete is banned.
+```
+rsync -av --remove-source-files a/ host:/b/
+# rsync --delete a/ b/
+```
+EOF
+printf '#!/bin/sh\n# never rsync --delete here\nrsync -a --max-delete=5 a/ b/\nrsync -a a/ b/\n' > "$T/a/ok.sh"
+printf '\n- 2026-12-03: `rsync -a --delete dist/ host:/tail/` wiped /tail.\n' >> "$T/a/POSTMORTEM.md"
+expect fail "check 22: rsync with a deleting flag fails, four forms" -- chk "$T/a" X=1
+[ "$(grep -c 'rsync with a deleting flag' "$T/out")" -eq 4 ] || { echo "FAIL check 22 did not name 4 lines"; bad=1; }
+for w in deploy.sh:2 tools.mk:2 docs/deploy.md:2 docs/deploy.md:6; do
+    grep -q "check: $w: rsync with a deleting flag" "$T/out" || { echo "FAIL check 22 missed $w"; bad=1; }
+done
+grep -qE 'ok\.sh:|POSTMORTEM\.md:|deploy\.md:[347]:' "$T/out" && { echo "FAIL check 22 read a mention or history"; bad=1; }
+rm "$T/a/tools.mk" "$T/a/docs/deploy.md" && mv "$T/a/deploy.sh" "$T/a/tests/fx47/deploy.sh"
+expect ok "check 22: a skipped fixture, comments, --max-delete and POSTMORTEM pass" -- chk "$T/a" STANDARD_SKIP=tests/fx47/
+rm -r "$T/a/tests/fx47" "$T/a/ok.sh" && cp "$T/pm.keep" "$T/a/POSTMORTEM.md"
+
+# 48. 2.24.0, README "Who adopts, and when" (an adopter's handoff: no tool read the trigger): status lists a repo
+# that has not adopted with its state. due: a DESIGN.md, or 50 owner prompts since the first commit that added code;
+# slash and ! commands, interrupts, meta lines, tool results, summaries, subagent lines and prompts before the code
+# do not count. due?: code, fewer counted, and transcripts that do not reach back to that commit. Kits' repos are
+# not listed; done, abandoned and a _discontinued folder are listed and never due (owner, 2026-12-05).
+PG3="$T/pg3"; TR3="$T/tr3"
+mkrepo() { # mkrepo <name> [code]: a CLAUDE.md, under git when code is asked, the code committed on 2026-03-01
+    mkdir -p "$PG3/$1" && printf '# x\n' > "$PG3/$1/CLAUDE.md"
+    [ "${2:-}" = code ] || return 0
+    git -C "$PG3/$1" init -q && git -C "$PG3/$1" config user.email t@t && git -C "$PG3/$1" config user.name t
+    git -C "$PG3/$1" add CLAUDE.md && GIT_COMMITTER_DATE=2026-02-01T00:00:00Z git -C "$PG3/$1" commit -qm init
+    printf 'print(1)\n' > "$PG3/$1/main.py" && git -C "$PG3/$1" add main.py \
+        && GIT_COMMITTER_DATE=2026-03-01T00:00:00Z git -C "$PG3/$1" commit -qm code
+}
+say() { # say <name> <timestamp> <content as JSON> [extra keys]: one user line in the repo's transcript
+    e=$(printf '%s' "$PG3/$1" | sed 's/[^A-Za-z0-9]/-/g'); mkdir -p "$TR3/$e"
+    printf '{"type":"user",%s"message":{"role":"user","content":%s},"timestamp":"%s"}\n' "${4:-}" "$3" "$2" \
+        >> "$TR3/$e/s1.jsonl"
+}
+prompts() { # prompts <name> <count> <timestamp>: that many typed prompts, written by one awk
+    e=$(printf '%s' "$PG3/$1" | sed 's/[^A-Za-z0-9]/-/g'); mkdir -p "$TR3/$e"
+    awk -v n="$2" -v t="$3" 'BEGIN { q = "\""; for (i = 0; i < n; i++)
+        printf "{%stype%s:%suser%s,%smessage%s:{%scontent%s:%sdo the next step%s},%stimestamp%s:%s%s%s}\n",
+            q, q, q, q, q, q, q, q, q, q, q, q, q, t, q }' >> "$TR3/$e/s1.jsonl"
+}
+for r in adoptme talker chatty gone late; do mkrepo "$r" code; done
+for r in fresh idea learn_x research_y research_gamex finished dead kitted old_discontinued/thing stamped; do
+    mkrepo "$r"; done
+for r in adoptme fresh research_gamex finished dead old_discontinued/thing; do : > "$PG3/$r/DESIGN.md"; done
+printf 'state = "done"\n' > "$PG3/finished/reeve.toml"; printf 'state = "abandoned"\n' > "$PG3/dead/reeve.toml"
+printf '# x\nKit: a_kit v1.0.0\n' > "$PG3/kitted/CLAUDE.md"
+printf '# x\nStandard: llm_slop_rules v1.0.1\n' > "$PG3/stamped/CLAUDE.md"
+mkrepo slopclone; printf '# x\nStandard: llm_slop_rules v1.0.1\n' > "$PG3/slopclone/CLAUDE.md"   # a clone of the standard
+mkdir -p "$PG3/slopclone/templates" "$PG3/slopclone/tools" && echo 1.0.1 > "$PG3/slopclone/VERSION"
+: > "$PG3/slopclone/templates/CLAUDE.md"; : > "$PG3/slopclone/tools/handoff.sh"
+prompts talker 3 2026-02-15T00:00:00Z; prompts talker 50 2026-04-01T00:00:00Z
+prompts chatty 3 2026-02-15T00:00:00Z; prompts chatty 48 2026-04-01T00:00:00Z
+for c in '"<command-name>/exit</command-name>"' '"<bash-input>ls</bash-input>"' '"[Request interrupted by user]"' \
+         '[{"type":"tool_result","content":"x"}]' '"   "'; do say chatty 2026-04-02T00:00:00Z "$c"; done
+for k in '"isMeta":true,' '"isCompactSummary":true,' '"isSidechain":true,'; do
+    say chatty 2026-04-02T00:00:00Z '"a summary or a subagent prompt"' "$k"; done
+say chatty 2026-04-02T00:00:00Z '[{"type":"text","text":"typed with an image"}]'
+prompts late 3 2026-04-01T00:00:00Z; prompts idea 60 2026-04-01T00:00:00Z
+st3() { PLAYGROUND="$PG3" STATUS_TRANSCRIPTS="$TR3" STATUS_SCRATCH="$T/missing" sh "$HERE/tools/status.sh" "$@"; }
+expect ok "status: repos that have not adopted are listed with a state" -- st3
+cp "$T/out" "$T/st3"
+for w in 'adoptme +due +DESIGN\.md, 0 prompts' 'fresh +due +DESIGN\.md, 0 prompts' 'talker +due +50 prompts' \
+         'chatty +seed +49 prompts' 'gone +due\? +0 prompts, 2 commits' 'late +due\? +3 prompts, 2 commits' \
+         'idea +seed +60 prompts' 'research_gamex +due +DESIGN\.md, 0 prompts' 'finished +done +-' 'dead +abandoned +-' \
+         'thing +discontinued +-'; do
+    sed 's/ - / /g; s/ - / /g; s/ - / /g' "$T/st3" | grep -qE "^$w\$" || { echo "FAIL status row: $w"; bad=1; }
+done
+grep -qE '^(learn_x|research_y|kitted) ' "$T/st3" && { echo "FAIL status listed a kit's repo"; bad=1; }
+grep -qE '^slopclone ' "$T/st3" && { echo "FAIL status listed a clone of the standard"; bad=1; }
+grep -qE '^not adopted: 4 due \(.*\), 2 due\? \(.*\), 2 seed, 1 done, 1 abandoned, 1 discontinued ' "$T/st3" \
+    || { echo "FAIL the not-adopted line: $(grep "^not adopted" "$T/st3")"; bad=1; }
+grep -qE '^current [0-9.]+: 1 repos, 1 behind' "$T/st3" \
+    || { echo "FAIL the adopters line counted a repo that has not adopted"; bad=1; }
+expect ok "status --due lists only the due repos, with their kind" -- sh -c "[ \"\$(PLAYGROUND='$PG3' \
+    STATUS_TRANSCRIPTS='$TR3' sh '$HERE/tools/status.sh' --due | tr '\t' ' ' | sed 's|^$PG3/||' | tr '\n' ';')\" \
+    = 'adoptme existing DESIGN.md;fresh new DESIGN.md;research_gamex new DESIGN.md;talker existing 50 prompts;' ]"
+expect ok "status --paths and --behind list no repo that has not adopted" -- sh -c "[ \"\$(PLAYGROUND='$PG3' \
+    sh '$HERE/tools/status.sh' --paths; PLAYGROUND='$PG3' sh '$HERE/tools/status.sh' --behind)\" \
+    = \"$PG3/stamped
+$PG3/stamped\" ]"
+# make handoff asks each due repo to adopt (templates/handoff-adopt.md): existing or new steps as status found code,
+# the class step from handoff-upgrade.md; none goes to seed, due?, done, abandoned or discontinued; a second run
+# keeps them; once the repo is stamped and behind, its adoption handoff is rewritten as an upgrade.
+mkdir -p "$T/cfg48/public_release_standard"
+printf '# fixture\nadoptme\tadoptme\t\n' > "$T/cfg48/public_release_standard/labels.tsv"
+h3() { PLAYGROUND="$PG3" STATUS_TRANSCRIPTS="$TR3" XDG_CONFIG_HOME="$T/cfg48" sh "$HERE/tools/handoff.sh" "$@"; }
+expect ok "adoption handoff: a dry run writes nothing" -- h3 --dry
+[ -n "$(find "$PG3" -name standard_handoff.md)" ] && { echo "FAIL the dry run wrote a handoff"; bad=1; }
+grep -qF "would write $PG3/fresh/standard_handoff.md (adoption (new) -> $cur; step 6: pick)" "$T/out" \
+    || { echo "FAIL the dry run line of an adoption"; bad=1; }
+expect ok "adoption handoff: written into each due repo" -- h3
+grep -qF '; 4 of the written ones ask to adopt' "$T/out" || { echo "FAIL the adoption count"; bad=1; }
+hf() { printf '%s' "$PG3/$1/standard_handoff.md"; }
+for r in adoptme fresh research_gamex talker; do
+    head -n 1 "$(hf "$r")" | grep -qxF "# Handoff: llm_slop_rules adoption -> $cur ($(date +%F))" \
+        || { echo "FAIL no adoption handoff in $r"; bad=1; }
+    grep -qE '^<!-- |<(CLASS|WHY|STANDARD|TO|DATE|BASE)>' "$(hf "$r")" && { echo "FAIL a marker left in $r"; bad=1; }
+done
+for r in chatty idea gone late finished dead old_discontinued/thing; do
+    [ -e "$(hf "$r")" ] && { echo "FAIL an adoption handoff went to $r"; bad=1; }
+done
+grep -qF 'Write DESIGN.md against the code' "$(hf adoptme)" && ! grep -qF 'no code yet' "$(hf adoptme)" \
+    && grep -qF 'This repo has no code yet' "$(hf fresh)" && ! grep -qF 'against the code' "$(hf fresh)" \
+    || { echo "FAIL the existing and new steps"; bad=1; }
+grep -qF 'read: DESIGN.md.' "$(hf adoptme)" && grep -qF 'read: 50 prompts.' "$(hf talker)" \
+    || { echo "FAIL the reason line"; bad=1; }
+grep -qF "make -C $(realpath "$HERE") adopt MERGE=1 DEST=\$PWD" "$(hf talker)" || { echo "FAIL the adopt line"; bad=1; }
+[ "$(grep -c '^6\. Only when DESIGN holds no class D-row yet' "$(hf adoptme)")" -eq 1 ] \
+    && grep -qF 'the owner ruled this project published' "$(hf adoptme)" \
+    && grep -qF 'pick local, later or upstream' "$(hf talker)" && ! grep -q '^7\. Only when' "$(hf talker)" \
+    || { echo "FAIL the class step of an adoption"; bad=1; }
+expect ok "adoption handoff: a second run keeps them" -- h3
+grep -qF 'wrote 0 new, 0 rewritten (stale); kept 5 current' "$T/out" || { echo "FAIL the second run"; bad=1; }
+printf '# x\nStandard: llm_slop_rules v1.0.1\n' > "$PG3/talker/CLAUDE.md"
+expect ok "adoption handoff: a stamped repo behind gets an upgrade in its place" -- h3
+grep -qF "rewrote $(hf talker) (was adoption -> $cur, now 1.0.1 -> $cur; step 7: pick)" "$T/out" \
+    && head -n 1 "$(hf talker)" | grep -qF "llm_slop_rules 1.0.1 -> $cur (" \
+    || { echo "FAIL the adoption handoff was not rewritten as an upgrade"; bad=1; }
+
+# 49. 2.24.0, make adopt MERGE=1 (an adopter's handoff: an existing CLAUDE.md or TASKS.md had no way in but a scratch
+# directory): without MERGE adopt still refuses and names it; with it, a file the repo has gets the template beside it
+# as <name>.standard, stamped (and profile-stripped) as the original would be, the repo's own files byte-identical;
+# a second run refuses while a .standard file is unmerged.
+M9="$T/m9"; mkdir -p "$M9" && printf '# mine\nkeep this\n' > "$M9/CLAUDE.md" && printf 'phase log\n' > "$M9/TASKS.md"
+cp "$M9/CLAUDE.md" "$T/m9.claude" && cp "$M9/TASKS.md" "$T/m9.tasks"
+expect fail "adopt into an existing CLAUDE.md refuses without MERGE" -- make -s -C "$HERE" adopt DEST="$M9"
+grep -qF "MERGE=1 writes $M9/TASKS.md.standard beside it" "$T/out" || { echo "FAIL the refusal names MERGE=1"; bad=1; }
+[ -e "$M9/DESIGN.md" ] && { echo "FAIL a refused adopt wrote a file"; bad=1; }
+expect ok "adopt MERGE=1 writes the templates beside the repo's own files" -- make -s -C "$HERE" adopt MERGE=1 DEST="$M9"
+cmp -s "$M9/CLAUDE.md" "$T/m9.claude" && cmp -s "$M9/TASKS.md" "$T/m9.tasks" \
+    || { echo "FAIL MERGE=1 changed a file the repo had"; bad=1; }
+grep -qx "Standard: llm_slop_rules v$cur" "$M9/CLAUDE.md.standard" \
+    && ! grep -q 'STANDARD_VERSION\|<!-- profile' "$M9/CLAUDE.md.standard" && [ -s "$M9/TASKS.md.standard" ] \
+    || { echo "FAIL the .standard pair is not the stamped template"; bad=1; }
+[ -s "$M9/DESIGN.md" ] && [ ! -e "$M9/DESIGN.md.standard" ] || { echo "FAIL a new file was not written plainly"; bad=1; }
+grep -qF "CLAUDE.md.standard (merge it by hand into $M9/CLAUDE.md, then delete it)" "$T/out" \
+    || { echo "FAIL adopt did not say to merge"; bad=1; }
+expect fail "a second adopt MERGE=1 refuses while a .standard file is unmerged" -- \
+    make -s -C "$HERE" adopt MERGE=1 DEST="$M9"
+expect fail "MERGE takes 1 or nothing" -- make -s -C "$HERE" adopt MERGE=yes DEST="$T/missing-m9"
+M9R="$T/m9r"; mkdir -p "$M9R" && printf '# mine\n' > "$M9R/CLAUDE.md" && printf '[docs]\n' > "$M9R/standard.toml"
+expect ok "adopt MERGE=1 PROFILE=research" -- make -s -C "$HERE" adopt MERGE=1 PROFILE=research DEST="$M9R"
+grep -qx "Standard: llm_slop_rules v$cur (profile: research)" "$M9R/CLAUDE.md.standard" \
+    && grep -qx 'width = 0' "$M9R/standard.toml.standard" && [ "$(cat "$M9R/standard.toml")" = '[docs]' ] \
+    || { echo "FAIL the research profile went to the .standard files"; bad=1; }
+
+# 50. 2.25.0, an adopter's handoff (34 false notes, the hook printing every note): checks 12 and 15 read only the
+# queued sections ([todo_human] queue), check 15 reads a row's status and done-when only, check 12's fence note
+# skips a spike with a verdict, check 13 skips a quotation, and a hook run prints the notes as one count line.
+A0="$T/a50"; fresh "$A0"
+mkdir -p "$A0/docs/journal" && printf '# 0001 - t\n' > "$A0/docs/journal/0001-t.md"
+printf '| 0001 | 2026-12-08 | t | | |\n' >> "$A0/JOURNAL.md"
+{ printf '# TODO_human\n\n## Run now\n- **H-1** (2026-12-08, unblocks T-1) run it\n'
+  printf '  1. `cp "${performer}/x" .`\n## Watch for bugs (long-term)\n- **H-3** (2026-12-08) note slow pages\n'
+  printf '## Parked (yours, for later)\n- **H-2** (2026-12-08) later\n  1. `mv "${title}.${ext}" .`\n'; } > "$A0/TODO_human.md"
+{ printf '| T-001 | done 0001 | S | x | owner | done when: H-1 ran |\n'
+  printf '| T-002 | done 0001 | S | x | owner | done when: H-2 ran |\n'
+  printf '| T-003 | done 0001 | S | x | owner | done when: H-3 ran |\n'
+  printf '| T-004 | done 0001 | S | H-1 page checks, by test | x | done when: a test |\n'; } \
+    >> "$A0/TASKS.md"
+expect ok "check 15: the default queue is every section but Parked" -- chk "$A0" X=1
+grep -q 'T-001 is done but cites H-1' "$T/out" && grep -q 'T-003 is done but cites H-3' "$T/out" \
+    && ! grep -q 'cites H-2' "$T/out" || { echo "FAIL the default queue read Parked, or missed a queued section"; bad=1; }
+grep -q 'T-004 is done' "$T/out" && { echo "FAIL check 15 read an H-n in a row's title"; bad=1; }
+grep -q 'H-1 uses $performer' "$T/out" && ! grep -q 'H-2 uses' "$T/out" \
+    || { echo "FAIL the variable note did not follow the queued sections"; bad=1; }
+printf '[todo_human]\nqueue = ["Run now"]\n' > "$A0/standard.toml"
+expect ok "check 15: queue = [\"Run now\"] reads that section only" -- chk "$A0" X=1
+grep -q 'cites H-1' "$T/out" && ! grep -q 'cites H-3' "$T/out" || { echo "FAIL queue did not limit check 15"; bad=1; }
+printf '[todo_human]\nqueue = ["Watch for bugs"]\n' > "$A0/standard.toml"
+expect ok "check 15: a listed title matches a longer one after a space" -- chk "$A0" X=1
+grep -q 'cites H-3' "$T/out" && ! grep -q 'cites H-1' "$T/out" || { echo "FAIL a title prefix did not match"; bad=1; }
+printf '[todo_human]\nqueue = ["Run now", "Decide"]\n' > "$A0/standard.toml"
+[ "$(cd "$A0" && sh scripts/check-standard.sh --setting todo_human.queue)" = 'Run now|Decide' ] \
+    || { echo "FAIL --setting todo_human.queue"; bad=1; }
+printf '[todo_human]\nqueue = ["a|b"]\n' > "$A0/standard.toml"
+expect fail "settings: a title holding | is refused" -- chk "$A0" X=1
+printf '[todo_human]\nqueue = "Run now"\n' > "$A0/standard.toml"
+expect fail "settings: queue as a string is refused" -- chk "$A0" X=1
+rm "$A0/standard.toml"
+mkdir -p "$A0/spikes/s8" && printf '# x - how to run\n```\n1\n2\n3\n4\n5\n6\n```\n' > "$A0/spikes/s8/RUN.md"
+printf '# x - results\nVerdict: PASS\n' > "$A0/spikes/s8/RESULTS.md"
+printf 'The owner, after: "H-60 done, on step 3. I made a mistake with it".\n"quoted" and I built it\n' > "$A0/AU.md"
+expect ok "check 12 and 13: a spike with a verdict, a quotation" -- chk "$A0" X=1
+grep -q 's8/RUN.md holds' "$T/out" && { echo "FAIL the fence note read a spike with a verdict"; bad=1; }
+grep -q 'AU.md:1: first-person' "$T/out" && { echo "FAIL check 13 read a quotation as authorship"; bad=1; }
+grep -q 'AU.md:2: first-person' "$T/out" || { echo "FAIL check 13 missed authorship after a closed quotation"; bad=1; }
+git -C "$A0" add -A
+expect ok "a hook run prints the notes as one count line" \
+    -- sh -c "cd '$A0' && GIT_INDEX_FILE='$A0/.git/index' sh scripts/check-standard.sh"
+grep -q '^check: note: ' "$T/out" && { echo "FAIL the hook run printed a note line"; bad=1; }
+grep -q '^check: [0-9]* notes (make docs-check lists them)$' "$T/out" && grep -qx 'check: ok' "$T/out" \
+    || { echo "FAIL the hook run printed no count line or no ok"; bad=1; }
+expect ok "STANDARD_NOTES=all lists the notes in a hook run" \
+    -- sh -c "cd '$A0' && GIT_INDEX_FILE='$A0/.git/index' STANDARD_NOTES=all sh scripts/check-standard.sh"
+grep -q '^check: note: ' "$T/out" || { echo "FAIL STANDARD_NOTES=all hid the notes"; bad=1; }
+
+# 51. 2.25.0, rule 35's memory half (an adopter's handoff: a probe filled the workstation twice): a kill of the last
+# day where the machine ran out is a note with its task and cgroup, a kill inside a capped scope is not; with the
+# /tmp note, Claude Code's temp root is measured; the [memory] caps are settings.
+K="$T/kern.log"; Q='2026-12-05T20:13:00+01:00 host kernel: oom-kill:constraint='
+{ printf '%sCONSTRAINT_NONE,nodemask=(null),global_oom,task_memcg=/user.slice/app.scope,task=python3,pid=7,uid=1\n' "$Q"
+  printf '%sCONSTRAINT_MEMCG,oom_memcg=/x,task_memcg=/user.slice/hog.scope,task=perl,pid=8,uid=1\n' "$Q"; } > "$K"
+expect ok "a global OOM kill is a note, not a failure" -- chk "$A0" STANDARD_KERNEL_LOG="$K"
+grep -q 'OOM killer ended python3 in /user.slice/app.scope, the machine out of memory' "$T/out" \
+    || { echo "FAIL the global OOM kill was not noted"; bad=1; }
+grep -q 'ended perl' "$T/out" && { echo "FAIL a kill inside a capped scope was noted"; bad=1; }
+CT="$T/claude-tmp"; mkdir -p "$CT/s/1/scratchpad" && head -c 3145728 /dev/zero > "$CT/s/1/scratchpad/blob"
+printf '[tmpfs]\nnote_over = "1K"\n' > "$A0/standard.toml"
+expect ok "the /tmp note measures Claude Code's temp root" -- chk "$A0" STANDARD_CLAUDE_TMP="$CT" STANDARD_KERNEL_LOG=/dev/null
+if awk '$2 == "/tmp" && $3 == "tmpfs" { f = 1 } END { exit !f }' /proc/mounts 2>/dev/null; then
+    grep -q "of it, $CT (Claude Code's sessions: scratchpads, tool output) holds 3M" "$T/out" \
+        || { echo "FAIL the temp root share was not noted"; bad=1; }
+fi
+printf '[memory]\nprobe_cap = "1G"\n' > "$A0/standard.toml"
+[ "$(cd "$A0" && sh scripts/check-standard.sh --setting memory.probe_cap)" = 1G ] \
+    && [ "$(cd "$A0" && sh scripts/check-standard.sh --setting memory.suite_cap)" = 8G ] \
+    || { echo "FAIL the [memory] caps"; bad=1; }
+printf '[memory]\nsuite_cap = "8"\n' > "$A0/standard.toml"
+expect fail "settings: a cap without a unit is refused" -- chk "$A0" X=1
+rm "$A0/standard.toml"
+
+# 52. 2.25.0, make status gaps (reeve listed repos status did not): a stamped repo down to depth 6 is listed, a stamped
+# copy under dist/ or src/ and an unstamped clone are not; a linked project folder is read and listed once; a DESIGN.md
+# with no CLAUDE.md at a git root is due, and its adoption handoff opens on that; outside a git root it is no repo.
+# Scratchpads in Claude Code's new layout (s/<number>/scratchpad) belong to the transcript that names them: live while
+# it was written in the last hour, idle after; one no transcript names is of no known session and never offered.
+PG5="$T/pg5"; TR5="$T/tr5"; SR5="$T/scr5"
+mkdir -p "$PG5/hub/a/b/nest" "$PG5/hub/a/dist/copy" "$PG5/hub/a/b/clone" "$PG5/design1" "$PG5/plain5/docs" \
+    "$T/elsewhere/linked" "$TR5"
+stamp='# x\nStandard: llm_slop_rules v1.0.1\n'
+for d in hub/a/b/nest hub/a/dist/copy plain5; do printf "$stamp" > "$PG5/$d/CLAUDE.md"; done
+printf "$stamp" > "$T/elsewhere/linked/CLAUDE.md"; printf '# x\n' > "$PG5/hub/a/b/clone/CLAUDE.md"
+ln -s "$T/elsewhere/linked" "$PG5/linked"; ln -s "$PG5/plain5" "$PG5/again"
+git -C "$PG5/design1" init -q && : > "$PG5/design1/DESIGN.md"; : > "$PG5/plain5/docs/DESIGN.md"
+expect ok "status: nested, linked and DESIGN-only repos" -- sh -c "PLAYGROUND='$PG5' sh '$HERE/tools/status.sh' --paths"
+[ "$(tr '\n' ';' < "$T/out")" = "$PG5/linked;$PG5/hub/a/b/nest;$PG5/plain5;" ] \
+    || { echo "FAIL status --paths over nested and linked repos: $(tr '\n' ';' < "$T/out")"; bad=1; }
+expect ok "status --due: a DESIGN.md with no CLAUDE.md at a git root" -- sh -c "PLAYGROUND='$PG5' \
+    STATUS_TRANSCRIPTS='$TR5' sh '$HERE/tools/status.sh' --due"
+[ "$(tr '\t\n' ' ;' < "$T/out")" = "$PG5/design1 new DESIGN.md;" ] || { echo "FAIL status --due, DESIGN.md only"; bad=1; }
+mkdir -p "$T/cfg52/public_release_standard"; printf '# fixture\n' > "$T/cfg52/public_release_standard/labels.tsv"
+expect ok "adoption handoff into a repo with no CLAUDE.md" -- sh -c "PLAYGROUND='$PG5' STATUS_TRANSCRIPTS='$TR5' \
+    XDG_CONFIG_HOME='$T/cfg52' sh '$HERE/tools/handoff.sh'"
+grep -qF 'This repo has a DESIGN.md and no CLAUDE.md' "$PG5/design1/standard_handoff.md" \
+    && ! grep -qE 'has a CLAUDE.md with no|^<!-- ' "$PG5/design1/standard_handoff.md" \
+    && grep -qF 'This repo has a CLAUDE.md with no' "$PG3/adoptme/standard_handoff.md" \
+    || { echo "FAIL the adoption handoff's opening"; bad=1; }
+[ -f "$T/elsewhere/linked/standard_handoff.md" ] && [ -f "$PG5/hub/a/b/nest/standard_handoff.md" ] \
+    && [ ! -e "$PG5/hub/a/dist/copy/standard_handoff.md" ] || { echo "FAIL the upgrade handoffs of 52"; bad=1; }
+enc5=$(printf '%s' "$PG5/plain5" | sed 's/[^A-Za-z0-9]/-/g'); mkdir -p "$TR5/$enc5"
+for i in 111 222 333 444; do mkdir -p "$SR5/s/$i/scratchpad"; head -c 20480 /dev/zero > "$SR5/s/$i/scratchpad/f"; done
+for i in 222 333; do touch -d '2 hours ago' "$SR5/s/$i/scratchpad/f" "$SR5/s/$i/scratchpad"; done
+for i in 111 222 333 444; do touch -d '3 hours ago' "$SR5/s/$i"; done
+printf '{"cwd":"x","content":"Scratchpad directory: %s/s/111/scratchpad"}\n' "$SR5" > "$TR5/$enc5/live.jsonl"
+printf '{"content":"ls %s/s/222/scratchpad"}\n' "$SR5" > "$TR5/$enc5/idle.jsonl"
+touch -d '2 hours ago' "$TR5/$enc5/idle.jsonl"
+expect ok "status: scratchpads in the new layout" -- sh -c "PLAYGROUND='$PG5' STATUS_SCRATCH='$SR5' \
+    STATUS_TRANSCRIPTS='$TR5' XDG_CONFIG_HOME='$T/cfg46' sh '$HERE/tools/status.sh'"
+grep -qE '^plain5( +[^ ]+){3} +4[0-9]K +behind$' "$T/out" || { echo "FAIL the new layout's scratch column"; bad=1; }
+grep -qE "^scratchpads: 4 in $SR5 hold [0-9]+K; over .*\(8K\): 1 idle an hour or more \([0-9]+K\), 2 in a live \
+session, kept \([0-9]+K\), 1 of no known session, kept \([0-9]+K; read them before removing any\)$" "$T/out" \
+    || { echo "FAIL the new layout's scratchpad line"; bad=1; }
+grep -qxF "    $SR5/s/222/scratchpad" "$T/out" && ! grep -qE "s/(111|333|444)/" "$T/out" \
+    || { echo "FAIL the new layout's clear command"; bad=1; }
+
+# 53. 2.25.0, [rules] adopted (README "Settings"): every numbered check of docs-check is gated by its rule, or is one
+# of the standard's own (2, 8: the stamp, placeholders); the gates close; RULES_MAX is README's last rule. A check of a
+# rule left out does not run and is named, by rule, in one note; a listed rule's check runs; "all" names none.
+CS="$HERE/templates/check-standard.sh"
+miss=$(awk '/^# [0-9]+[a-z]?\. / { c = $2; sub(/\.$/, "", c); h = 1; next }
+    h && /^#/ { next }
+    h { h = 0; if (c != "2" && c != "8" && c != "1" && c != "9" && $0 !~ "^if want " c " [0-9]+; then$") print c }' "$CS")
+[ -z "$miss" ] || { echo "FAIL checks with no rule gate: $miss"; bad=1; }
+[ "$(grep -c '^if want [0-9]' "$CS")" -eq "$(grep -c '^fi # check [0-9]' "$CS")" ] \
+    && grep -q "^    if want '1 (typography)' 11; then" "$CS" && grep -q '^if want 9 11; then' "$CS" \
+    || { echo "FAIL the rule gates do not pair up"; bad=1; }
+A3="$T/a53"; fresh "$A3"; printf 'pkill foo\n' > "$A3/stop.sh"; git -C "$A3" add stop.sh
+printf '[rules]\nadopted = [2, 4]\n' > "$A3/standard.toml"
+expect ok "rules: a check of a rule left out does not run" -- chk "$A3" STANDARD_KERNEL_LOG=/dev/null
+nr='^check: note: not run, \[rules\] adopted leaves their rule out: '
+grep -qE "$nr.*rule 11: checks 1 \\(typography\\), 9; .*rule 25: check 11; .*rule 35: the space and memory notes" "$T/out" \
+    && ! grep -q 'rule 4:' "$T/out" || { echo "FAIL the not-run note"; bad=1; }
+printf '[rules]\nadopted = [25]\n' > "$A3/standard.toml"
+expect fail "rules: a listed rule's check runs" -- chk "$A3" X=1
+grep -q 'stop.sh:1: kill by process name' "$T/out" || { echo "FAIL rule 25's check did not run"; bad=1; }
+rm "$A3/standard.toml"
+expect fail "rules: all by default" -- chk "$A3" X=1
+grep -q 'not run' "$T/out" && { echo "FAIL a note of checks not run under all"; bad=1; }
+for v in '[41]' '"some"' '["25"]'; do
+    printf '[rules]\nadopted = %s\n' "$v" > "$A3/standard.toml"
+    expect fail "rules: adopted = $v is refused" -- chk "$A3" X=1
+done
+printf '[rules]\nadopted = [ 2 ,4 ]\n' > "$A3/standard.toml"
+[ "$(cd "$A3" && sh scripts/check-standard.sh --setting rules.adopted)" = "2 4" ] \
+    && (cd "$A3" && sh scripts/check-standard.sh --settings) | grep -qF 'rules.adopted = [2, 4] (standard.toml:2)' \
+    || { echo "FAIL the rules setting as read and printed"; bad=1; }
+# commit-msg.sh reads the same setting (2.26.0): its three checks are rules 15, 5 and 10.
+(cd "$A3" && make -s hook >/dev/null) || { echo "FAIL hook install in $A3"; bad=1; }
+printf '[rules]\nadopted = [2, 4]\n' > "$A3/standard.toml"
+for i in 1 2 3 4; do echo "x=$i" > "$A3/g$i.py"; done; git -C "$A3" add g1.py g2.py g3.py g4.py
+expect ok "rules: commit-msg runs no check of rules 15, 5 and 10 when they are left out" \
+    -- git -C "$A3" commit -qm four -m 'Reasoning: no labels' -m 'Tier: 1'
+printf '[rules]\nadopted = [15]\n' > "$A3/standard.toml"
+for i in 5 6 7 8; do echo "x=$i" > "$A3/g$i.py"; done; git -C "$A3" add g5.py g6.py g7.py g8.py
+expect fail "rules: commit-msg's tier 1 bound runs when rule 15 is adopted" -- git -C "$A3" commit -qm four -m 'Tier: 1'
+grep -q 'rule 15' "$T/out" || { echo "FAIL the tier 1 bound did not say its rule"; bad=1; }
+
+
+# 55. 2.26.0, a help line that quotes "## " prints whole: the Makefile adopters get split each line at its last `## `.
+A55="$T/a55"; fresh "$A55"; printf 'x: ## a "## quoted" note\n\t@true\n' >> "$A55/Makefile"
+make -s -C "$A55" help > "$T/help55"
+grep -qx '  x          a "## quoted" note' "$T/help55" || { echo "FAIL a help line quoting ## "; bad=1; }
+# 56. 2.27.0, make adopt RULES="16 4 2": CLAUDE.md keeps those rules' blocks and no marker, standard.toml adopts
+# [2, 4, 16]; a rule past the last is refused before anything is written; no RULES keeps every rule.
+first() { awk -v m="<!-- rule:$1 -->" 'f { print; exit } $0 == m { f = 1 }' "$HERE/templates/CLAUDE.md"; }
+mkdir "$T/r56" "$T/r56b" "$T/r56c"
+expect ok "adopt RULES=\"16 4 2\"" -- make -s -C "$HERE" adopt DEST="$T/r56" RULES="16 4 2"
+c="$T/r56/CLAUDE.md"
+grep -qxF -e "$(first 4)" "$c" && grep -qxF -e "$(first 16)" "$c" && ! grep -qxF -e "$(first 25)" "$c" \
+    && ! grep -qxF -e "$(first 5)" "$c" && ! grep -q '^<!-- ' "$c" || { echo "FAIL adopt RULES: CLAUDE.md"; bad=1; }
+grep -qx 'adopted = \[2, 4, 16\]' "$T/r56/standard.toml" || { echo "FAIL adopt RULES: standard.toml"; bad=1; }
+expect fail "adopt RULES with a rule past the last is refused" -- make -s -C "$HERE" adopt DEST="$T/r56b" RULES="2 99"
+[ -z "$(ls -A "$T/r56b")" ] || { echo "FAIL adopt RULES refused but wrote files"; bad=1; }
+expect ok "adopt with no RULES" -- make -s -C "$HERE" adopt DEST="$T/r56c"
+grep -qxF -e "$(first 25)" "$T/r56c/CLAUDE.md" && grep -qxF -e "$(first 5)" "$T/r56c/CLAUDE.md" \
+    && ! grep -q '^<!-- ' "$T/r56c/CLAUDE.md" && grep -qx '# adopted = "all"' "$T/r56c/standard.toml" \
+    || { echo "FAIL adopt with no RULES"; bad=1; }
+# 57. 2.27.0, the public name: a CLAUDE.md stamped llm_slop_rules passes, another name fails; the global settings
+# file is read from llm_slop_rules/config.toml, else from llm_vibecoding_standard/config.toml. The names sit on one
+# line together: public-sync renames a line that names the old one only.
+fresh "$T/s57"
+sed -i 's/^Standard: [a-z_]* v/Standard: llm_slop_rules v/' "$T/s57/CLAUDE.md"
+expect ok "the public stamp passes docs-check" -- chk "$T/s57" X=1
+sed -i 's/^Standard: [a-z_]* v/Standard: another_standard v/' "$T/s57/CLAUDE.md"
+expect fail "a stamp of another name fails docs-check" -- chk "$T/s57" X=1
+old=llm_vibecoding_standard; new=llm_slop_rules; mkdir -p "$T/cfg57/$old" "$T/cfg57/$new"
+set57() { (cd "$T/s57" && XDG_CONFIG_HOME="$T/cfg57" sh scripts/check-standard.sh --setting tmpfs.scratchpad_over); }
+printf '[tmpfs]\nscratchpad_over = "1K"\n' > "$T/cfg57/$old/config.toml"
+[ "$(set57)" = 1K ] || { echo "FAIL the old global settings path"; bad=1; }
+printf '[tmpfs]\nscratchpad_over = "2K"\n' > "$T/cfg57/$new/config.toml"
+[ "$(set57)" = 2K ] || { echo "FAIL the public global settings path first"; bad=1; }
+# 58. 2.27.0, a stranger's dry run: upgrade refuses a tooling file it cannot verify (no tag and no sum for the
+# stamped version, as in a clone without tags) and overwrites it with FORCE=1; with no handoff pending, the hook line
+# names no handoff step.
+mkdir -p "$T/u58/scripts" && printf '# a copy nothing here can verify\n' > "$T/u58/scripts/check-standard.sh"
+printf '# x\nStandard: llm_slop_rules v0.0.9\n' > "$T/u58/CLAUDE.md"
+expect fail "upgrade refuses tooling it cannot verify" \
+    -- env TOOLING_SUMS="$T/nosums58" make -s -C "$HERE" upgrade DEST="$T/u58"
+grep -q 'cannot tell whether .*check-standard.sh was edited' "$T/out" && grep -qx '# a copy nothing here can verify' \
+    "$T/u58/scripts/check-standard.sh" || { echo "FAIL the refusal or the file kept"; bad=1; }
+expect ok "upgrade with FORCE=1 overwrites it" \
+    -- env TOOLING_SUMS="$T/nosums58" make -s -C "$HERE" upgrade DEST="$T/u58" FORCE=1
+grep -q 'handoff step' "$T/out" && { echo "FAIL a handoff step named with no handoff pending"; bad=1; }
+cmp -s "$HERE/templates/check-standard.sh" "$T/u58/scripts/check-standard.sh" || { echo "FAIL FORCE=1 overwrite"; bad=1; }
+# 59. 2.27.0, a stranger's dry run: check 8 reads every adopted doc, not CLAUDE.md alone; POSTMORTEM's entry
+# formats stay legal (fresh keeps them).
+fresh "$T/s59"
+printf '| T-001 | open | S | | | |\n' >> "$T/s59/TASKS.md"
+expect fail "a template row left in TASKS.md fails docs-check" -- chk "$T/s59" X=1
+grep -q '^TASKS.md:[0-9]*:| T-001 | open | S | | | |$' "$T/out" || { echo "FAIL the placeholder line not named"; bad=1; }
+sed -i '$d' "$T/s59/TASKS.md"; printf '# <Project> postmortems\n' >> "$T/s59/POSTMORTEM.md"
+expect fail "the template title left in POSTMORTEM.md fails docs-check" -- chk "$T/s59" X=1
+# 60. 2.27.0, a stranger's dry run: standard.mk included before the project's help leaves help the default; adopt
+# beside an existing Makefile says where the include goes and what its help must read; release-check is listed only
+# where public_release_standard is checked out.
+mkdir -p "$T/g60" && cp "$HERE/templates/standard.mk" "$T/g60/"
+printf 'include standard.mk\nhelp:\n\t@echo project-help\n' > "$T/g60/Makefile"
+[ "$(make -s -C "$T/g60" 2>&1)" = project-help ] || { echo "FAIL standard.mk took the default goal"; bad=1; }
+mkdir -p "$T/m60" && printf 'help:\n\t@echo project-help\n' > "$T/m60/Makefile"
+expect ok "adopt beside an existing Makefile" -- make -s -C "$HERE" adopt DEST="$T/m60"
+grep -q 'anywhere (its first target' "$T/out" && grep -q 'reads $(MAKEFILE_LIST)' "$T/out" \
+    || { echo "FAIL the include message"; bad=1; }
+mkdir -p "$T/rc60/prs/scripts" && cp "$HERE/Makefile" "$HERE/VERSION" "$T/rc60/"
+printf 'release-check: ## stub\n\t@true\n' > "$T/rc60/release.mk"
+make -s -C "$T/rc60" help PUBLIC_RELEASE_STANDARD="$T/rc60/prs" | grep -q release-check \
+    && { echo "FAIL release-check listed with no public_release_standard"; bad=1; }
+: > "$T/rc60/prs/scripts/release-check"
+make -s -C "$T/rc60" help PUBLIC_RELEASE_STANDARD="$T/rc60/prs" | grep -q release-check \
+    || { echo "FAIL release-check not listed with public_release_standard"; bad=1; }
+# 62. 2.27.0, the public README's start by hand, step by step, in a HOME of its own: git init, adopt, an identity,
+# docs-check red on the placeholders of all six docs, filled, journal 0000, make hook, the first commit through both
+# hooks (its labels written as bullets); an existing project with MERGE=1; adopt RULES=; an upgrade of edited tooling
+# refused (by its tag here, as unverifiable in the public cut).
+H62="$T/h62"; p62="$H62/projects/demo"; mkdir -p "$H62"; : > "$H62/.gitconfig"
+in62() { env HOME="$H62" XDG_CONFIG_HOME="$H62/.config" GIT_CONFIG_GLOBAL="$H62/.gitconfig" "$@"; }
+expect ok "README flow: git init" -- in62 git init -q "$p62"
+expect ok "README flow: make adopt" -- in62 make -s -C "$HERE" adopt DEST="$p62"
+in62 git -C "$p62" config user.name demo && in62 git -C "$p62" config user.email demo@example.org
+expect fail "README flow: docs-check is red on the placeholders" -- in62 make -s -C "$p62" docs-check
+[ "$(grep -c 'still carries template placeholders' "$T/out")" -eq 6 ] || { echo "FAIL README flow: six docs named"; bad=1; }
+sed -i '/<Project>\|<test command>\|Reason: <\|<the dead direction\|<Project-specific invariant>\|<\.\.\.>/d' "$p62/CLAUDE.md"
+sed -i -e 's/^# <Project> - Design$/# demo - Design/' -e '/^| D-001 | YYYY-MM-DD | | | |$/d' -e '/^## 5\. <Domain model> /d' \
+    "$p62/DESIGN.md"
+sed -i -e '/^## <Area or milestone>$/d' -e '/^| T-001 | open | S | | | |$/d' "$p62/TASKS.md"
+sed -i -e '/^- \*\*H-[12]\*\* (YYYY-MM-DD, /d' "$p62/TODO_human.md"
+sed -i -e 's/^# <Project> - implementation journal$/# demo - implementation journal/' \
+    -e 's/^| 0000 | YYYY-MM-DD | Spike phase recap \/ prototype review | | |$/| 0000 | 2026-12-08 | Adopted | | |/' \
+    "$p62/JOURNAL.md"
+sed -i 's/^# <Project> postmortems$/# demo postmortems/' "$p62/POSTMORTEM.md"
+sed 's/^# NNNN - .*/# 0000 - Adopted the standard/' "$p62/docs/journal/TEMPLATE.md" > "$p62/docs/journal/0000-adopted.md"
+expect ok "README flow: docs-check passes once filled, with journal 0000" -- in62 make -s -C "$p62" docs-check
+expect ok "README flow: make hook" -- in62 make -s -C "$p62" hook
+printf 'docs: adopt the standard\n\nReasoning:\n- What was wrong: no rules yet.\n- Evidence: docs-check passes.\n' > "$T/msg62"
+printf -- '- Ruled out: none.\n\nTier: 1\n' >> "$T/msg62"
+expect ok "README flow: the first commit passes both hooks, labels as bullets" \
+    -- in62 sh -c "cd '$p62' && git add -A && git commit -q -F '$T/msg62'"
+o62="$H62/projects/old"; mkdir -p "$o62" && printf '# old\n' > "$o62/CLAUDE.md"
+printf 'help:\n\t@echo old\n' > "$o62/Makefile"
+expect ok "README flow: MERGE=1 beside an existing project" -- in62 make -s -C "$HERE" adopt DEST="$o62" MERGE=1
+[ -f "$o62/CLAUDE.md.standard" ] && grep -qx '# old' "$o62/CLAUDE.md" && grep -q 'include standard.mk' "$T/out" \
+    || { echo "FAIL README flow: MERGE=1 kept the project's files and named the include"; bad=1; }
+mkdir -p "$H62/projects/some"
+expect ok "README flow: adopt RULES=\"2 4 16\"" -- in62 make -s -C "$HERE" adopt DEST="$H62/projects/some" RULES="2 4 16"
+grep -qx 'adopted = \[2, 4, 16\]' "$H62/projects/some/standard.toml" || { echo "FAIL README flow: RULES"; bad=1; }
+sed -i 's/^\(Standard: [a-z_]* v\)[0-9.]*/\12.0.0/' "$p62/CLAUDE.md"; printf '# my edit\n' >> "$p62/scripts/check-standard.sh"
+expect fail "README flow: upgrade refuses edited tooling" -- in62 make -s -C "$HERE" upgrade DEST="$p62"
+grep -q "upgrade: $p62/scripts/check-standard.sh differs\|upgrade: cannot tell whether $p62/scripts/check-standard.sh" \
+    "$T/out" && [ "$(tail -n 1 "$p62/scripts/check-standard.sh")" = '# my edit' ] \
+    || { echo "FAIL README flow: the refusal names the file and keeps the edit"; bad=1; }
+
+echo "selftest: $n cases, $([ "$bad" -eq 0 ] && echo all passed || echo FAILURES)"
+exit "$bad"
