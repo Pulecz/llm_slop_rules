@@ -1,11 +1,12 @@
 # Rule 26: every plan step carries an estimate in minutes, and an overrun is said, never a stop
 
 A plan of more than a few commits is written as `- [ ] step (~N min)` lines in the plan file,
-ticked `- [x]` as each is done. Every few commits the agent prints `done N of M, now: <step> (~X
-min, Y in)`. The estimate is the agent's own work; time waiting on the human is reported apart. A
-step off by more than twice its estimate, either way, is one clause of that line: over, what grew
-and the new estimate; under, the ratio, the rest re-estimated. The work goes on either way: the
-human stops a plan, the agent never does.
+the estimate on the step's first line and alone in its parentheses (a note goes after them; the
+plan-progress mod reads it only there), ticked `- [x]` as each is done. Every few commits the agent
+prints `done N of M, now: <step> (~X min, Y in)`. The estimate is the agent's own work; time
+waiting on the human is reported apart. A step off by more than twice its estimate, either way, is
+one clause of that line: over, what grew and the new estimate; under, the ratio, the rest
+re-estimated. The work goes on either way: the human stops a plan, the agent never does.
 
 The plan's approval covers its steps and no more. Questions are settled before approval; a step
 that will yield more steps says how many and how long, and hands the list back for a yes. Mid-plan
