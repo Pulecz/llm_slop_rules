@@ -8,16 +8,16 @@ project before the human's go on the exact command (part 4).
 Read `README.md` and this file. Then tell the human, in plain sentences and in a few lines:
 - what the standard is: rules for working with an LLM coding agent, each written after a failure,
   and a small kit (`make adopt`, `docs-check`, two git hooks) that checks the ones a script can;
-- that all 41 rules are recommended (rules 40 and 41 on trial), and each has a page in `rules/` with why it exists, what
+- that all 42 rules are recommended (rules 40 to 42 on trial), and each has a page in `rules/` with why it exists, what
   happened, how it is checked, and how often it helped or hurt in the projects that used it;
 - what you found in the project: new or existing (a git repo, a `CLAUDE.md`, a `DESIGN.md` already
   there), code or documents only (`PROFILE=research`), Makefile or justfile.
 
 ## 2. The first question
 One question, these three options, the first marked recommended:
-- **All 41 rules (recommended).** The default; leaving a rule out later is one line in
-  `standard.toml` and deleting its block from `CLAUDE.md`.
-- **Choose rule by rule.** 11 dialogs, 10 of 4 rules and one of 1, about 11 minutes.
+- **All 42 rules (recommended).** The default; leaving a rule out later is one line in
+  `standard.toml`, deleting its line from `CLAUDE.md` and its block from `docs/rules.md`.
+- **Choose rule by rule.** 11 dialogs, 10 of 4 rules and one of 2, about 11 minutes.
 - **Read the rules first.** Point the human to `rules/` and stop until they come back.
 
 ## 3. Rule by rule
@@ -168,11 +168,16 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   Changes: when the human rules a rewrite, `REWRITE.md` and its gate come before any code; a size
   report per milestone. Against: no rewrite under it has finished yet; code projects only.
 
-### Modal 11 of 11: refusals
+### Modal 11 of 11: refusals and CLAUDE.md's size
 - **41. A call the human refused is never sent again as it was, and "stop" means no tool call
   (trial).** Why: a refusal is the human's only brake on an agent at work. Changes: a line in
   `CLAUDE.md`; no check, it is the agent's conduct. Against: a refusal made by mistake costs one
   more exchange, and a stop meant for one action also halts reads that were safe.
+- **42. CLAUDE.md holds what every request needs, in 120 lines or fewer (trial).** Why: CLAUDE.md
+  is sent with every request, and a long one costs tokens and is followed less. Changes: `CLAUDE.md`
+  names each rule in one line and `docs/rules.md` holds their full text; `docs-check` check 23 fails
+  a `CLAUDE.md` over 120 lines. Against: the agent reads a rule's full text only when it looks it up,
+  and a project with many hard rules of its own moves some of them to DESIGN.
 
 ## 4. Adopt
 Show the human the commands, with the rules they took, and wait for their go:
@@ -180,7 +185,7 @@ Show the human the commands, with the rules they took, and wait for their go:
 git clone https://git.pulec.foo/llm_slop_rules.git    # beside the project, once
 git init /path/to/project                             # a new project only, before adopt
 cd llm_slop_rules
-make adopt DEST=/path/to/project RULES="1 2 4 ..."    # leave RULES out for all 41
+make adopt DEST=/path/to/project RULES="1 2 4 ..."    # leave RULES out for all 42
 ```
 Add `MERGE=1` for a project that already has any of the files (each template is written beside
 yours as `<name>.standard`, to merge by hand), `PROFILE=research` for a project of documents only.

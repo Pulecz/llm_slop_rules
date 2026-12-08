@@ -33,7 +33,7 @@ The way we recommend: clone this repo beside your projects and hand your agent t
 
 > Read QUESTIONNAIRE.md of llm_slop_rules and follow it for my project at /path/to/project.
 
-It explains the rules, asks whether you take all 41 (recommended) or choose them in 11 questions
+It explains the rules, asks whether you take all 42 (recommended) or choose them in 11 questions
 of up to 4, adopts them with your go, and walks the first steps with you.
 
 ### By hand
@@ -41,7 +41,7 @@ of up to 4, adopts them with your go, and walks the first steps with you.
 git clone https://git.pulec.foo/llm_slop_rules.git   # beside your projects
 cd llm_slop_rules
 git init /path/to/project                            # a new project; an existing repo skips this
-make adopt DEST=/path/to/project                     # all 41 rules
+make adopt DEST=/path/to/project                     # all 42 rules
 make adopt DEST=/path/to/project RULES="2 4 16"      # only the rules you choose (numbers below)
 make adopt DEST=/path/to/project MERGE=1             # a project that already has some of the files:
                                                      # <name>.standard beside each, to merge by hand
@@ -69,7 +69,8 @@ you edited, and one it cannot verify unless `FORCE=1`.
 ### What adopt writes
 | file | what it is for | what you do |
 |---|---|---|
-| `CLAUDE.md` | the rules your agent reads first, stamped `Standard: llm_slop_rules vX.Y.Z` | fill the `<...>` lines: project, status, self-test questions, test command (before any code: the one you will use, such as `make test`) |
+| `CLAUDE.md` | what your agent reads with every request, under 120 lines: one line per rule (rule 42), stamped `Standard: llm_slop_rules vX.Y.Z` | fill the `<...>` lines: project, status, self-test questions, test command (before any code: the one you will use, such as `make test`) |
+| `docs/rules.md` | the full text of each rule you adopted, read before the work it names, never imported into `CLAUDE.md` | nothing; `make upgrade` rewrites it and refuses an edited copy (a sum on its last line) |
 | `DESIGN.md` | why the project exists, its constraints, the decisions ledger (`D-nnn`) | sections 1 to 3 with your agent; `TO FILL` may stay |
 | `TASKS.md` | the agent's work, one row per result (`T-nnn`) | the first real row in place of the empty one |
 | `TODO_human.md` | your queue: only what your hands must do (`H-n`) | delete the two example items, steps and all |
@@ -131,11 +132,12 @@ For Claude Code: `contrib/claude-code/plan-progress/` (the plan band of rule 26)
 `contrib/claude-code/move-project/` (moves a project folder with its Claude Code history).
 
 ## The rules
-All 41 are recommended; 40 and 41 are on trial. Numbered as in the private standard. "Tested" marks the 15 that helped in
+All 42 are recommended; 40 to 42 are on trial. Numbered as in the private standard. "Tested" marks the 15 that helped in
 at least 10 of the 183 projects that wrote a `## Standard feedback` section and helped at least as
 often as they hurt, or that the owner ruled in first (21, 38); the other 24 are in on the owner's
 ruling that all are recommended, with fewer reports so far (D-013); 40 is new and on trial until
-the projects rewriting under it report, 41 until the next feedback round (D-020). Each page gives its counts.
+the projects rewriting under it report, 41 and 42 until the next feedback round (D-020, D-022). Each page gives its
+counts.
 
 | rule | in short | tested |
 |---|---|---|
@@ -180,6 +182,7 @@ the projects rewriting under it report, 41 until the next feedback round (D-020)
 | [39](rules/39-handovers-delete-nothing.md) | a command handed over deletes nothing at its destination | |
 | [40](rules/40-rewrite-entry-gate.md) | a rewrite starts at an entry gate (trial) | |
 | [41](rules/41-refused-call-never-resent.md) | a refused call is never sent again; stop means no tool call (trial) | |
+| [42](rules/42-claude-md-short.md) | CLAUDE.md holds what every request needs, in 120 lines or fewer (trial) | |
 
 ## Feedback wanted
 This is one person's setup, tested on one person's projects. Tell us where it does not fit yours:
