@@ -11,7 +11,10 @@ The plan's approval covers its steps and no more. Questions are settled before a
 that will yield more steps says how many and how long, and hands the list back for a yes. Mid-plan
 only a serious question is asked, one without which a step cannot reach its outcome. Scope that
 grows, a problem found or a choice left open goes into the end summary for the next plan, never
-into this one, and nothing is asked at the plan's end.
+into this one, and nothing is asked at the plan's end. A step the agent's harness can hold for
+approval or refuse (an edit to the harness's own extensions, hooks or settings; a write outside the
+repo; a history rewrite; a subagent) is named in the plan with what happens then; a hold never
+stops the plan: the rest runs, and the held action goes to the end summary with its command.
 
 ## Why
 Without estimates the human learns the size of the work only by asking, and a plan approved as
@@ -23,6 +26,10 @@ five steps can quietly become forty-five.
 - 2026-10-15: over 558 estimated steps, the median step took 0.076 of its estimate.
 - 2026-11-22: a research plan approved as 5 steps grew to 45 ("I approved much SMALLER PLAN").
 - 2026-12-03: a 5-step plan asked three questions mid-run while an independent step waited.
+- 2026-12-08: a plan did not name its steps the harness would hold (edits to its own extensions, a
+  history rewrite, a subagent); the human came back to a plan stopped short ("that decision should
+  have come in the plan"). Edits to the harness's own extensions went unjudged by its auto mode in
+  43% of cases, against 0.1% of other calls.
 - Calibration across 10,681 steps (2026-12-08): a step takes a median 0.14 of its estimate, a step
   dominated by host commands 0.26. `tools/research/plan_timing.py` measures your own transcripts.
 
