@@ -12,11 +12,12 @@ regression and revert commit of the prototype is a pitfall line, later covered b
 applicable; a module is ported only on evidence (no field bugs, its own tests, a sane size), and the rest is
 written fresh. The first feature is the smallest slice through every layer that the owner can run by hand,
 before any foundation (plugins, undo, i18n). The prototype's docs stay behind and are read through its tag.
-Each milestone appends a size report led by the largest functions and the hub files (dispatcher, event loop,
-renderer); a file past three times the prototype's median or a function past 100 lines gets a sentence of
-justification, and a feature owns its dialogs while central files only route. A change
-is reviewed by a second session or the owner, never by its writer; v1.0.0 waits for a feature freeze, the
-owner's daily use and one other person's real task.
+Each milestone appends a size report led by the largest functions and the hub files (the file the most code
+commits touch, which may not be the largest; the dispatcher, event loop and renderer); a file past three
+times the prototype's median or a function past 100 lines gets a sentence of justification, and a feature
+owns its dialogs while central files only route. A change is reviewed by a second session or the owner,
+never by its writer; v1.0.0 waits for a feature freeze, the owner's daily use and one other person's real
+task.
 
 ## Why
 An agent extends whatever pattern is already there, so a prototype's size gathers in a few hub
@@ -32,6 +33,9 @@ also dies of paperwork when its process asks for more than a slice.
   2%, one dispatch function had grown to 4,988 lines, and 80% of its commits touched one file.
   An engine that went through many fix rounds was 1.5 times a fresh one written from the fixed
   behaviour.
+- 2026-12-15: the same prototype's largest file had become another one, touched by 51% of its code
+  commits, while the old hub still took 55%; two other agent-built apps put 64% and 34% through one
+  file, three controls in Go and Python 22 to 34%. The hub is the file the most commits touch.
 
 ## How it is checked
 Not by `docs-check` yet: `REWRITE.md`'s checklist is the gate, read by the session and the human.

@@ -251,6 +251,9 @@ expect ok "handoff leaves a file it did not write alone" -- grep -qx 'my notes' 
 expect ok "pre-1.0 handoff carries no [Unreleased] slice" -- sh -c "head -n 1 '$PG/old/standard_handoff.md' \
     | grep -q 'pre-1.0 -> $cur' && ! grep -q '^## \[Unreleased' '$PG/old/standard_handoff.md' \
     && ! grep -q '^## \[Unreleased' '$PG/new/standard_handoff.md'"
+# 2.34.0: an upgrade handoff says it can wait (README "<source>_handoff.md", the receiver's priority orders it).
+expect ok "an upgrade handoff carries the line Urgency: whenever" -- \
+    sh -c "head -n 4 '$PG/new/standard_handoff.md' | grep -qx 'Urgency: whenever'"
 # 2.33.0 (T-029): a stamped repo's handoff gives the CHANGELOG as a path, never its entries inline.
 grep -qF "\`$(realpath "$HERE")/CHANGELOG.md\`. What they ask" "$PG/new/standard_handoff.md" \
     && grep -qF "its entries above \`## [1.0.1]\`, read there:" "$PG/new/standard_handoff.md" \
@@ -1168,6 +1171,7 @@ for r in adoptme fresh research_gamex talker; do
     head -n 1 "$(hf "$r")" | grep -qxF "# Handoff: llm_slop_rules adoption -> $cur ($(date +%F))" \
         || { echo "FAIL no adoption handoff in $r"; bad=1; }
     grep -qE '^<!-- |<(CLASS|WHY|STANDARD|TO|DATE|BASE)>' "$(hf "$r")" && { echo "FAIL a marker left in $r"; bad=1; }
+    head -n 4 "$(hf "$r")" | grep -qx 'Urgency: whenever' || { echo "FAIL no Urgency line in $r's adoption"; bad=1; }
 done
 for r in chatty idea gone late finished dead old_discontinued/thing; do
     [ -e "$(hf "$r")" ] && { echo "FAIL an adoption handoff went to $r"; bad=1; }
@@ -1618,6 +1622,10 @@ json.dump(d, open(sys.argv[1], "w"))' "$T/pt.cache" "$T/pt/p/a.jsonl" "$T/pt/p/b
 pt --no-cache > "$T/pt.cold"; pt > "$T/pt.warm"
 grep -q 'cache: 1 files read from it, 1 parsed' "$T/pt.err" && grep -q 'units 1 ' "$T/pt.cold" \
     && cmp -s "$T/pt.cold" "$T/pt.warm" || { echo "FAIL plan_timing: a copied transcript counted twice"; bad=1; }
+
+# 70b. 2.34.0 (T-003): tools/research/size_tails.py counts production functions and the hub share. A nested def,
+# tests, a spike, a _test.go and a generated file are left out, a file that does not parse is named and counted;
+# a missing go fails the case, never skips it. Go's build cache is the suite's own (a cold one costs about 2 s).
 
 # 71. 2.31.0 (D-020; an outside macOS series, patch 2 of 8; an adopter's docs-check stopped on a Mac): the awk
 # programs the tooling ships parse under the one-true-awk, macOS's /usr/bin/awk, which refuses forms gawk takes

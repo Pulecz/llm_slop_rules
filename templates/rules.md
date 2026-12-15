@@ -275,15 +275,18 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
 <!-- /rule -->
 <!-- rule:35 -->
 - **Rule 35: A run has a budget in time, disk and memory, and all three are measured.**
-  Memory: a process that can grow with its input (a probe, a batch run, a suite, a build, a benchmark, a
-  container) runs inside a memory cap from its first run: `systemd-run --user --scope --quiet -p
-  MemoryMax=<cap> -p MemorySwapMax=0 <cmd>`, the cap from `[memory] probe_cap` (default 2G) or `suite_cap`
-  (default 8G) in standard.toml, never guessed. Peak RSS (`/usr/bin/time -f "peak RSS %M KB"`) is measured
-  on a small input first and its growth explained before the full run; a kill at the cap fails the step,
-  never a retry; a run that ends silent is looked up in `journalctl _TRANSPORT=kernel --since <start> -g
-  oom-kill:` before it runs again, and an `oom-kill:` in the session's own scope stops the step and gets a
-  POSTMORTEM entry; data too large spills to a disk, never a tmpfs. `docs-check` notes every kill of the last
-  day in which the whole machine ran out of memory.
+  Memory: the owner starts the session inside one memory cap (`systemd-run --user --scope --quiet -p
+  MemoryMax=<session cap> -p MemorySwapMax=0 claude`); every command the session runs inherits it, so an
+  ad-hoc command needs no cap of its own and a runaway dies inside the session, never in the desktop. Without
+  that cap, a command that can grow with its input carries its own. A data run, a suite, a build, a benchmark
+  or a container states its own cap either way: `systemd-run --user --scope --quiet -p MemoryMax=<cap> -p
+  MemorySwapMax=0 <cmd>`, the cap from `[memory] probe_cap` (default 2G) or `suite_cap` (default 8G) in
+  standard.toml, never guessed (a scope of its own leaves the session's cap, so its own is the one that
+  holds); a data run measures peak RSS (`/usr/bin/time -f "peak RSS %M KB"`) on a small input before the full
+  one. A kill at the cap fails the step, never a retry; a run that ends silent is looked up in `journalctl
+  _TRANSPORT=kernel --since <start> -g oom-kill:` before it runs again, and an `oom-kill:` in the session's own
+  scope stops the step and gets a POSTMORTEM entry; data too large spills to a disk, never a tmpfs.
+  `docs-check` notes every kill of the last day in which the whole machine ran out of memory.
   Reason: a probe filled a 92 GB workstation twice in one evening, uncapped, and was restarted unread after
   the kernel killed it (2026-12-05).
 <!-- /rule -->
@@ -500,7 +503,8 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   the upgrade that brings this check. `docs-check` fails the flag with `path:line` (check 22); POSTMORTEM,
   CHANGELOG, the journal, RESEARCH docs, handoffs and requests are history and exempt, and a file that must
   keep it (a test of this rule) goes on `[checks] skip` with its `D-nnn`.
-  Reason: a retargeted `--delete` step wiped a directory of the owner's server (2026-12-03).
+  Reason: a handed-over step carried `--delete`; copied and retargeted by hand, it wiped a directory
+  (2026-12-03).
 <!-- /rule -->
 <!-- rule:25 -->
 - **Rule 25: Never kill a process by name or pattern.**
@@ -528,17 +532,21 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
 <!-- rule:43 -->
 - **Rule 43: A blocked task stops at the blocker, and a reported owner item stops the turn.**
   Trial. When the asked work cannot go on (a tool missing or broken, a missing dependency, a permission, a
-  service down), the session names the blocker, quotes the decisive line, names the fix it would suggest, and
-  stops. It does not fix, rebuild, clone, download, install or route around the blocker unless the owner asks:
-  the owner's own fix is often one command, and may already be running. After the owner reports the result of
+  service down), the session hands it to the owner as one peer to another: what failed, the decisive line
+  quoted, and what it already knows that bears on it (its memory of the owner, the owner's own repos and tools
+  for that kind of fix), then a question ("X does not start, it prints Y; do you know the fix?"), and stops. It
+  does not diagnose further, fix, rebuild, clone, download, install or route around the blocker unless the
+  owner asks: the owner often fixes in seconds what a session spends minutes on, and may already be doing it;
+  working around them treats them as someone who only types and clicks. After the owner reports the result of
   an `H-n` or `W-n` item (a walk, a device check, a real-data run), the next message says what it showed (passed
   or not, what worked, the problems found, the session's own mistakes in the steps), proposes the next work as
   choices (rule 29), and stops: no edit, commit, test run or real run until the owner picks. The owner's verdict
   on a walk is input for a proposal, never a go. Both hold with or without auto mode or an approved plan; a
   failure in the session's own work is not a blocker, and a plan step that names the fix is the owner's ask.
-  Reason: 2026-12-10, a session found a modelling tool broken by a library upgrade and cloned its build recipe
-  instead of saying so, while the owner rebuilt it with one command; 2026-12-09, a session edited eight files
-  for a new behavior right after the owner's walk, none shown first.
+  Reason: 2026-12-10, a modelling tool would not start after a library upgrade; the session spent minutes on
+  checks and cloned its build recipe, ignoring what it knew of the owner's own packaging work, while one line
+  quoted to the owner would have had it rebuilt in seconds ("it's co-operation"); 2026-12-09, a session edited
+  eight files for a new behavior right after the owner's walk, none shown first.
 <!-- /rule -->
 <!-- rule:42 -->
 - **Rule 42: CLAUDE.md holds what every request needs, and stays small.**
@@ -568,11 +576,12 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   applicable; a module is ported only on evidence (no field bugs, its own tests, a sane size), and the rest is
   written fresh. The first feature is the smallest slice through every layer that the owner can run by hand,
   before any foundation (plugins, undo, i18n). The prototype's docs stay behind and are read through its tag.
-  Each milestone appends a size report led by the largest functions and the hub files (dispatcher, event loop,
-  renderer); a file past three times the prototype's median or a function past 100 lines gets a sentence of
-  justification, and a feature owns its dialogs while central files only route. A change
-  is reviewed by a second session or the owner, never by its writer; v1.0.0 waits for a feature freeze, the
-  owner's daily use and one other person's real task.
+  Each milestone appends a size report led by the largest functions and the hub files (the file the most code
+  commits touch, which may not be the largest; the dispatcher, event loop and renderer); a file past three
+  times the prototype's median or a function past 100 lines gets a sentence of justification, and a feature
+  owns its dialogs while central files only route. A change is reviewed by a second session or the owner,
+  never by its writer; v1.0.0 waits for a feature freeze, the owner's daily use and one other person's real
+  task.
   Reason: a rewrite under heavier rules stalled in its own paperwork before its first slice (2026-06-16).
 <!-- /rule -->
 <!-- /profile -->

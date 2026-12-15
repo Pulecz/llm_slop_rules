@@ -21,7 +21,7 @@ read whole at session start: grep it, cite it.
 | test lines | | |
 | 10 largest functions (lines) | | |
 | hub files: dispatcher, event loop, renderer (lines) | | |
-| share of commits touching the largest file | | |
+| share of code commits touching the most-touched file, and that file | | |
 | median file size (lines) | | |
 | doc lines (*.md) | | |
 | tests (count) | | |

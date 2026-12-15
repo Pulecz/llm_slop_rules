@@ -1,14 +1,17 @@
 # Rule 35: a run has a budget in time, disk and memory, and all three are measured
 
-Memory: a process that can grow with its input (a probe, a batch run, a suite, a build, a benchmark, a
-container) runs inside a memory cap from its first run: `systemd-run --user --scope --quiet -p
-MemoryMax=<cap> -p MemorySwapMax=0 <cmd>`, the cap from `[memory] probe_cap` (default 2G) or `suite_cap`
-(default 8G) in standard.toml, never guessed. Peak RSS (`/usr/bin/time -f "peak RSS %M KB"`) is measured
-on a small input first and its growth explained before the full run; a kill at the cap fails the step,
-never a retry; a run that ends silent is looked up in `journalctl _TRANSPORT=kernel --since <start> -g
-oom-kill:` before it runs again, and an `oom-kill:` in the session's own scope stops the step and gets a
-POSTMORTEM entry; data too large spills to a disk, never a tmpfs. `docs-check` notes every kill of the last
-day in which the whole machine ran out of memory.
+Memory: the owner starts the session inside one memory cap (`systemd-run --user --scope --quiet -p
+MemoryMax=<session cap> -p MemorySwapMax=0 claude`); every command the session runs inherits it, so an
+ad-hoc command needs no cap of its own and a runaway dies inside the session, never in the desktop. Without
+that cap, a command that can grow with its input carries its own. A data run, a suite, a build, a benchmark
+or a container states its own cap either way: `systemd-run --user --scope --quiet -p MemoryMax=<cap> -p
+MemorySwapMax=0 <cmd>`, the cap from `[memory] probe_cap` (default 2G) or `suite_cap` (default 8G) in
+standard.toml, never guessed (a scope of its own leaves the session's cap, so its own is the one that
+holds); a data run measures peak RSS (`/usr/bin/time -f "peak RSS %M KB"`) on a small input before the full
+one. A kill at the cap fails the step, never a retry; a run that ends silent is looked up in `journalctl
+_TRANSPORT=kernel --since <start> -g oom-kill:` before it runs again, and an `oom-kill:` in the session's own
+scope stops the step and gets a POSTMORTEM entry; data too large spills to a disk, never a tmpfs.
+`docs-check` notes every kill of the last day in which the whole machine ran out of memory.
 
 Time and disk: a test suite's time is measured as a whole each time a part is added, and recorded with its
 disk footprint. A run that leaves files (container images, VM disks, build output, caches, downloads, dumps)
@@ -33,6 +36,9 @@ whole machine, with the human's desktop in it.
   weeks; the session read 85 GB from the tool's own report, which did not see the copies.
 - 2026-12-05: an uncapped probe reached 32.5 GB on a 92 GB machine, was killed by the kernel, and
   was started again unread.
+- 2026-12-15: a wrapper capping every shell call was measured (about 3 ms a call; a scope started
+  from inside leaves it), and the human asked whether the memory rules had grown "a bit crazily
+  pedantic". One cap around the whole session replaced it and the per-probe measuring step.
 
 ## How it is checked
 `docs-check` notes low free space (`[disk_free] note_below`), /tmp in memory past `[tmpfs]

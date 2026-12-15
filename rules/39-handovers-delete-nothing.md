@@ -19,6 +19,8 @@ step handed to a human gets retargeted.
   everything there that the build folder lacked. The owner: "NEVER USE rsync --delete it's
   IDIOTIC".
 - About 30 of the owner's repos carried the flag when it was counted that week.
+- The owner later called it their own slip: the copied step showed the flag. The rule stays, since a
+  copied step is exactly where one wrong destination hurts.
 
 ## How it is checked
 `docs-check` check 22 fails the flag in code, in fenced blocks and in commands, with `path:line`;

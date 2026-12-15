@@ -1,5 +1,6 @@
 # Handoff: llm_slop_rules adoption -> <TO> (<DATE>)
 
+Urgency: whenever
 Base: <BASE> (the standard's commit this file was written from).
 
 <!-- claude -->

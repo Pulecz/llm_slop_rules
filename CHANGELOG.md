@@ -3,6 +3,24 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.34.0] - 2026-12-15
+### Added
+- A handoff may carry its own line `Urgency: this week | this month | whenever` (absent means whenever); the
+  receiver's priority orders its queue, the sooner winning. The upgrade and adoption handoffs say `whenever`.
+### Changed
+- Rule 35, memory (D-027): the human starts the session inside one memory cap, so an ad-hoc command needs no cap
+  of its own; a data run, suite, build or benchmark still states its own, and only a data run measures its peak on
+  a small input first. The human asked whether the memory rules had grown "a bit crazily pedantic".
+- Rule 43: a blocker goes to the human as a question, its decisive line quoted with what the session knows of the
+  human's own tools; no diagnosis, fix or workaround runs unless asked.
+- Rule 40: the size report's hub is the file the most code commits touch, which may not be the largest;
+  `templates/REWRITE.md`'s metric row follows.
+- Rule 39's reason no longer says whose server it was.
+### Asked of adopters
+- `make upgrade` rewrites `docs/rules.md` with the new texts of rules 35, 39, 40 and 43. Rule 35: start each
+  session inside one memory cap, for example `alias claude='systemd-run --user --scope --quiet -p MemoryMax=40G -p
+  MemorySwapMax=0 claude'`, the size yours. A `REWRITE.md` in progress uses the new hub row at its next size report.
+
 ## [2.33.0] - 2026-12-15
 ### Added
 - Rule 43, on trial: a blocked task stops at the blocker, and a reported owner item stops the turn (D-026). Two

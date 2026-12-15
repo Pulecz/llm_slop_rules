@@ -1,5 +1,6 @@
 # Handoff from <source repo> (<YYYY-MM-DD>): <one-line subject; a benchmark ask or reply starts with its `<repo>:B-n`>
 
+<Optional line of its own: "Urgency: this week | this month | whenever"; absent means whenever.>
 Kind: apply | informational. Base: <sender's commit hash, so the receiver can tell whether
 these facts predate its own later commits>. Take its sha256 (`sha256sum <file>`), read it from disk (no copy
 in context counts), do what it says, commit the result (body `Reasoning:`), then remove it with `make handoff-done

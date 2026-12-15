@@ -1,5 +1,6 @@
 # Handoff: llm_slop_rules <FROM> -> <TO> (<DATE>)
 
+Urgency: whenever
 Base: <BASE> (the standard's commit this file was written from).
 
 From `<STANDARD>`. Take its sha256 and read it from disk (no copy in context counts), apply it to

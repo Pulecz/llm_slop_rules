@@ -76,7 +76,7 @@
 [memory]
 ## Rule 35: the memory cap a session puts on a process that can grow with its input
 ## (`systemd-run --user --scope -p MemoryMax=<cap> -p MemorySwapMax=0 <cmd>`), a size.
-## Probes and one-off runs:
+## Data runs, and probes in a session started without a cap of its own:
 # probe_cap = "2G"
 ## Test suites, builds, benchmarks, batch runs:
 # suite_cap = "8G"
