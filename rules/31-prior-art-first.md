@@ -1,12 +1,13 @@
 # Rule 31: the closest existing tool is searched for and read before the first spike
 
-Section 1 of `DESIGN.md` lists its searches on a line starting `Searches:`, each with its query
-and date: the web, the platform's package repository and the code hosts. Every tool a search names
-stays a row of the comparison table, marked (R) until read, never dropped by hand. The closest one
-is read from its own repository, and "why not <closest tool> plus a small extension" is answered,
-before the first spike or feature. Many unrelated hits (mods, clones) become cluster rows with the
-filter that formed them; where nothing comparable can exist, the line reads `Searches: none run
-(<reason>)`.
+Section 1 of `DESIGN.md` lists its searches on a line starting `Searches:`, each with its query and date:
+the web, the platform's package repository and the code hosts. Every tool a search names stays a row of the
+comparison table, marked (R) until read, never dropped by hand. The closest one is read from its own
+repository, and "why not <closest tool> plus a small extension" is answered in a research doc or a section
+1 line, before the first spike or tier 2/3 work. Many unrelated hits (mods, clones, bots) become cluster
+rows with the filter that formed them, the closest tools still a row each; where nothing comparable can
+exist (an icon, one machine's config), the line reads `Searches: none run (<reason>)`. `docs-check` notes a
+spike's `RUN.md` or `RESULTS.md` being added while section 1 has no `Searches:` line (check 17).
 
 ## Why
 An agent asked to build something builds it; it does not stop to ask whether it already exists.

@@ -1,12 +1,19 @@
 # Rule 36: how far the project is, is a measure the repo prints
 
-`make progress` (or `just progress`) reads `TASKS.md` and prints a line per `##` heading and a
-total: rows done of rows counted, by count and by size (S 1, M 4, L 8), how many are open, how
-many wait and on what kind of id. A status is one of `open`, `next`, `waits on <id>`, `parked`,
-`handed off to <repo>`, `superseded by <id>`, `dropped (<reason>)` or `done NNNN`; any other word
-is listed as unread, never guessed. It also lists what is not in `TASKS.md` yet: an open question
-no row cites, a milestone no tag reaches. When the human asks how far the project is, the agent
-runs it and quotes it.
+`make progress` (or `just progress`) reads `TASKS.md` and prints a line per `##` heading and a total: rows
+done of rows counted, by count and by size (S 1, M 4, L 8; any other size counts as M and is listed), how
+many are open, how many wait and on what kind of id. A status is one of `open`, `next`, `waits on <id>`,
+`parked`, `handed off to <repo>`, `superseded by <id>`, `dropped (<reason>)` or `done NNNN`; superseded and
+dropped rows leave the count, a wait whose every target is done counts as open, and any other word is listed
+as unread, never guessed. A heading that ends `(outside the total, D-nnn)` keeps its own line and stays out
+of the total. It also lists what is not in `TASKS.md` yet: an open `Q-n` or `O-n` that no row and no owner
+item cites, a milestone `vX.Y` no tag reaches; each is cleared by a row that cites it, an owner item that
+holds it, RESOLVED or CLOSED on its ledger line, or the step named in a heading. 100 % means no open row.
+A repo whose owner wants the figure in STATUS.md copies it there (rule 1); the standard writes none. When
+the owner asks how far the project is, the session runs it and quotes it as printed, never recounted from
+the docs; its last line is the close block's `Progress:` line, its first (`close: ...`) the repo's close
+settings. A status word it lists as unread is renamed to one it reads; an item it lists as not in TASKS yet
+gets a row, an owner item, or its step named in a heading.
 
 ## Why
 An agent asked for progress counts from memory, differently each time, and the human cannot tell

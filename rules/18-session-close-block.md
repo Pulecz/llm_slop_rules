@@ -1,25 +1,28 @@
 # Rule 18: every session closes with the summary block
 
-A session ends with this block, after the answer to any question of the human's, never above it.
-Each id on its lines carries a few words of what it is; a line with nothing to report is left out.
-
+The plan checklist (rule 26) is ticked through before this block. An `H-n` added or continued this session
+has its remaining steps printed in the final message, "step N of M". Every session ends with this block,
+verbatim headings, after the answer to any owner question, never above it; each id on its lines carries a
+few words of what it is. A line with nothing to report is left out, never written as "none". `[close]` in
+standard.toml turns lines off or shortens them, and `make progress` prints those settings on its first line
+(`close: ...`): open_questions "owner" names only the questions waiting on the owner and counts the rest,
+"count" gives numbers only; commits "count" gives how many and the hash range; estimates "total" gives one
+line (steps, work against the estimates, a step off by more than twice named). The block is not a plan
+step, and neither is the report above it, which is the project's own; no tool call follows them to tick a
+step, so a plan that carries the report anyway ticks it before the report is written. After a compaction the
+session re-reads the plan file first, not DESIGN; CLAUDE.md carries a `# Compact instructions` section saying
+what to keep.
 ```
 OPEN questions: Q-n (<what it asks>) ..., O-n (<what it asks>) ...
 TASKS delta: opened T-nnn (<title>) ..., done T-nnn (<title>) -> NNNN ...
 Progress: <the last line of make progress, as printed>
 TODO_human delta: added H-n (<what>) ..., parked H-n (<what>) ..., removed H-n (<what>) ...
 Docs touched: DESIGN X.Y (D-nnn), ...
-Next blocking spike: Sn <name>
+Next blocking spike: Sn <name>   (code profile only)
 Commits: <hash> tier N <subject> ...
 Failures: <POSTMORTEM entries written this session>
-Estimates: <step> ~E min, work W, wait V; ...
+Estimates: <step> ~E min, work W, wait V; ...   (one per plan step, the mod's numbers)
 ```
-
-`[close]` in `standard.toml` turns lines off or shortens them (open questions "owner" or "count",
-commits "count", estimates "total"), and `make progress` prints those settings on its first line.
-The block is not a plan step, and neither is the report above it, which is the project's own. No
-tool call follows them to tick a step, so a plan that carries the report anyway ticks it before the
-report is written.
 
 ## Why
 A session that ends in a wall of prose leaves the human to find what changed; a fixed block is read

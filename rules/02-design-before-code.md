@@ -1,13 +1,14 @@
 # Rule 2: no feature without a DESIGN section, no risky code without a spike that passed
 
-A feature (tier 2, rule 15) starts with its section in `DESIGN.md`. Risky work (tier 3: a new subsystem, a
-path through real data, a claim about speed or hardware, anything the risk register names) starts
-with a spike, a throwaway prototype run against the real thing, whose verdict is PASS. "Tests pass"
-is not done; "the real device or the real data changed state as designed" is done.
+A feature (tier 2, rule 15) starts with its section in `DESIGN.md`.
 
-The risk register in `DESIGN.md` names each risk, its spike (`S1`, `S2`, ...) and what it blocks,
-a milestone id or `-`. `spikes/README.md` lists the spikes; a spike that ran has `RUN.md` (what
-was run) and `RESULTS.md`, which opens with its verdict.
+Risky work (tier 3: a new subsystem, a path through real data, a claim about speed or hardware, anything
+the risk register names) starts with a spike, a throwaway prototype run against the real thing, whose
+verdict is PASS; no tier 3 code without one. "Tests pass" is not done; "the real device or the real data
+changed state as designed" is done. The risk register in `DESIGN.md` names each risk, its spike (`S1`,
+`S2`, ...) and what it blocks, a milestone id or `-`. `spikes/README.md` lists the spikes; a spike that ran
+has `RUN.md` (what was run) and `RESULTS.md`, which opens with its verdict (`docs-check` fails one
+without).
 
 ## Why
 An agent's definition of done is the test suite it wrote. A suite can pass for weeks while the

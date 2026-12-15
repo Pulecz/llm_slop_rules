@@ -1,10 +1,11 @@
 # Rule 19: plans and audits are grounded
 
-Every file, function, API or command a plan names is checked to exist before the work starts, or
-marked NEW. A code step's approach is read against the functions and lines it names before the
-plan is approved; one not read so is marked UNVERIFIED on its step. A check the agent asks the
-human to let it run (a browser, a device) is read first. Every defect an audit or review records
-cites its evidence (`path:line`, or a command and its output) or is marked UNVERIFIED.
+Every file, function, API or command a plan names is verified to exist before the work starts, or marked
+NEW. A code step's approach is read against the functions and lines it names before the plan is approved;
+one not read so is marked UNVERIFIED on its step line. A check the session asks the owner to let it run (a
+browser, a device) is read first, so a failed run of the session's own making does not cost the owner a
+second yes. Every defect an audit or review records cites its evidence (`path:line`, or a command and its
+output) or is marked UNVERIFIED.
 
 ## Why
 A plan written from memory of the code describes code that may not exist. The human approves it,

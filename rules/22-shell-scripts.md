@@ -1,13 +1,12 @@
 # Rule 22: shell scripts are `#!/bin/sh` or `#!/bin/bash`, and the agent's one-liners are written for bash
 
 No zsh-only syntax (`${=v}`, `${f:t}`, `=cmd`, a bare `**`); a glob that must not expand is quoted
-(`--include='*.rs'`); loops and anything with a glob go in a script file, not a one-liner. A command
-left running unattended (in the background, a long test suite) gets `</dev/null`, so a program that
-prompts fails at once instead of waiting forever.
-
-The agent's ad-hoc commands (probes, one-off checks) never delete: a probe is a script file in the
-session's scratch folder, each run in a fresh `mktemp -d` directory that it leaves there, and damage
-a probe needs is a `mv` aside. Deleting stays in project code that its tests cover.
+(`--include='*.rs'`); loops and anything with a glob go in a script file, not a one-liner. A command left
+running unattended (in the background, under `nohup`, a long test suite) gets `</dev/null`, so a program
+that prompts fails at once instead of waiting forever.
+The session's ad-hoc commands (probes, one-off checks, breakage runs) never delete: a probe is a script file
+in the session's scratchpad, run by its path, each run in a fresh `mktemp -d` directory that it leaves
+there, and damage a probe needs is a `mv` aside. Deleting stays in project code that its tests cover.
 
 ## Why
 The agent's shell is often not the human's, and a one-liner that works in bash aborts in zsh. A

@@ -277,9 +277,37 @@ settings() { # settings <sh|list|get> [section.key]
         if (oldgit) print "settings: git config standard.auditer is the old place: [auditer] path in " gpath
     }'
 }
+# --handoff-done FILE SHA (`make handoff-done`, rules 23 and 24, 2.32.0): removes an applied handoff only when
+# its sha256 is still the one taken at the read it was applied from. A compaction re-attaches file contents as
+# snapshots, and a sender rewrites its handoff without telling the receiver: an adopter's session applied a stale
+# copy of a rewritten handoff and removed the file, which held three asks nothing else held. FILE is a
+# `*_handoff.md` or `*_request.md` in this directory; a missing SHA, another name or a changed file is refused,
+# exit 1, and the file kept; a match prints the file's first line and removes it.
+handoff_done() {
+    f=${1:-}; want=${2:-}
+    [ -n "$f" ] && [ -n "$want" ] || {
+        echo "handoff-done: give the handoff's name and its sha256 taken at the read it was applied from" >&2
+        return 1; }
+    case $f in
+        */*) echo "handoff-done: $f is not a file in this directory; a handoff sits in the root" >&2; return 1 ;;
+        *_handoff.md | *_request.md) ;;
+        *) echo "handoff-done: $f is not a *_handoff.md or *_request.md" >&2; return 1 ;;
+    esac
+    [ -f "$f" ] || { echo "handoff-done: no $f here" >&2; return 1; }
+    if command -v sha256sum >/dev/null 2>&1; then now=$(sha256sum < "$f"); else now=$(shasum -a 256 < "$f"); fi
+    now=${now%% *}
+    [ "$now" = "$want" ] || {
+        printf 'handoff-done: %s changed since that read (sha256 now %s): read it again and apply what changed;' "$f" "$now" >&2
+        echo " it is kept" >&2
+        return 1; }
+    printf 'handoff-done: removed %s: ' "$f"
+    head -n 1 "$f"
+    rm -- "$f"
+}
 case "${1:-}" in
     --settings) settings list || exit 1; exit 0 ;;
     --setting) settings get "${2:-}" || exit 1; exit 0 ;;
+    --handoff-done) handoff_done "${2:-}" "${3:-}" || exit 1; exit 0 ;;
 esac
 settings=$(settings sh) || exit 1
 eval "$settings"

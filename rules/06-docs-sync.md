@@ -1,8 +1,8 @@
 # Rule 6: docs-sync
 
-A change that affects `DESIGN.md`, the README, `TASKS.md`, `spikes/README.md` or the journal
-updates them in the same commit. An older doc the change contradicts is amended in that commit:
-marked superseded and pointing to the new place, never left to drift.
+A change that affects `DESIGN.md`, the README, `TASKS.md`, `spikes/README.md` or the journal updates them
+in the same commit. An older doc the change contradicts is amended in that commit: marked superseded and
+pointing to the new place, never left to drift.
 
 ## Why
 A docs pass per feature keeps one section true while the rest of the record drifts false, and the

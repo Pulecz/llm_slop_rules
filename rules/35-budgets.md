@@ -1,20 +1,27 @@
 # Rule 35: a run has a budget in time, disk and memory, and all three are measured
 
-**Time.** A test suite's time is measured as a whole each time a part is added, and recorded.
+Memory: a process that can grow with its input (a probe, a batch run, a suite, a build, a benchmark, a
+container) runs inside a memory cap from its first run: `systemd-run --user --scope --quiet -p
+MemoryMax=<cap> -p MemorySwapMax=0 <cmd>`, the cap from `[memory] probe_cap` (default 2G) or `suite_cap`
+(default 8G) in standard.toml, never guessed. Peak RSS (`/usr/bin/time -f "peak RSS %M KB"`) is measured
+on a small input first and its growth explained before the full run; a kill at the cap fails the step,
+never a retry; a run that ends silent is looked up in `journalctl _TRANSPORT=kernel --since <start> -g
+oom-kill:` before it runs again, and an `oom-kill:` in the session's own scope stops the step and gets a
+POSTMORTEM entry; data too large spills to a disk, never a tmpfs. `docs-check` notes every kill of the last
+day in which the whole machine ran out of memory.
 
-**Disk.** A run that leaves files (container images, VM disks, build output, caches, downloads,
-dumps) has its footprint measured before and after the change that adds it, with a tool that sees
-all of it: `du -x -s -B1`, or `podman unshare du` for rootless containers, never a tool's own size
-report alone. What a run replaces, it removes in the same change, and a check fails when the
-leftovers grow. A leftover over `[leftovers] report_over` (default 1G) is reported with its path,
-its size and the command to remove it.
-
-**Memory.** A process that can grow with its input (a probe, a batch run, a suite, a build) runs
-inside a cap from its first run: `systemd-run --user --scope --quiet -p MemoryMax=<cap> -p
-MemorySwapMax=0 <cmd>`, the cap from `[memory] probe_cap` (2G) or `suite_cap` (8G). Peak RSS is
-measured on a small input first and its growth explained. A run that ends silent is looked up in
-the kernel log (`journalctl _TRANSPORT=kernel -g oom-kill:`) before it runs again; data too large
-spills to a disk, never to a tmpfs.
+Time and disk: a test suite's time is measured as a whole each time a part is added, and recorded with its
+disk footprint. A run that leaves files (container images, VM disks, build output, caches, downloads, dumps)
+has its footprint measured with `du -x -s -B1` (`podman unshare du` for rootless containers, never a tool's
+own size report alone) before and after the change that adds it; what a run replaces it removes in the same
+change, and a check fails when the leftovers grow. A leak found is removed if this session made it. Else,
+under `[leftovers] report_over` (standard.toml, default 1G) it is not mentioned; over it, the report names
+its path and size, and unless a project rule clears it (a build directory with a budget) the owner gets the
+command in chat that turn and an `H-n`. Free space below `[disk_free] note_below`, /tmp in memory past
+`[tmpfs] note_over` (both noted by `docs-check`), this session's scratchpad over `[tmpfs] scratchpad_over`,
+or "No space left on device" is said at once. A POSTMORTEM or journal line is never how the owner learns of
+space a project holds, and the fix for a leak is not done while the leaked bytes remain. A flag copied from
+elsewhere has its cost checked on this host and its reason in a comment beside it.
 
 ## Why
 A run that leaks is fixed only when its bytes are gone, and a probe without a cap can take the

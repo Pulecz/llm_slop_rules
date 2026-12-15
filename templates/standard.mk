@@ -16,9 +16,14 @@
 STANDARD_GOAL := $(.DEFAULT_GOAL)
 STANDARD_OLD_VARS := SKIP WIDTH TYPOGRAPHY CODE_UNICODE COMMIT_EMAIL FORK_BASE TIER1_FILES TIER1_LINES
 STANDARD_OLD = $(strip $(foreach v,$(STANDARD_OLD_VARS),$(if $(STANDARD_$(v)),STANDARD_$(v)='$(STANDARD_$(v))')))
-.PHONY: docs-check hook fast-pass progress settings
+.PHONY: docs-check hook fast-pass progress settings handoff-done
 docs-check: ## docs consistency per llm_slop_rules; docs only, fails loudly
 	@$(STANDARD_OLD) sh scripts/check-standard.sh
+
+handoff-done: export STANDARD_HANDOFF_FILE = $(FILE)
+handoff-done: export STANDARD_HANDOFF_SHA = $(SHA)
+handoff-done: ## remove an applied handoff: FILE=<name> SHA=<its sha256 at the read applied from>; a changed file is kept
+	@sh scripts/check-standard.sh --handoff-done "$$STANDARD_HANDOFF_FILE" "$$STANDARD_HANDOFF_SHA"
 
 progress: ## how far the project is: TASKS rows by heading and in total, what waits, what no row covers yet
 	@sh scripts/check-standard.sh --progress

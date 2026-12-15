@@ -1,14 +1,15 @@
-# Rule 29: a choice offered to the human argues against every option
+# Rule 29: a choice offered to the owner argues against every option
 
-When the agent asks the human to choose, every option states its case against, the recommended one
-included. The premises the options rest on are checked first, or marked UNVERIFIED in the
-question. Before asking, the agent looks for an option that combines the others. A decision a rule
-or a `D-nnn` already makes is never offered again; only the human reopens it.
-
-More than two question dialogs in a row are labelled "modal N of M". Before more than three
-dialogs or twelve questions, one line gives the counts and the human's time, and offers the bulk
-path first: the whole list with a recommendation and a case against on each, accepted whole, only
-the items the human argues go to dialogs.
+When the session asks the owner to choose, every option states its case against, the recommended one
+included. The premises the options rest on are checked first, or marked UNVERIFIED in the question. Before
+asking, the session looks for an option that combines the others. A decision a rule or a `D-nnn` already
+makes (a release cadence, a gate order) is never offered again; only the owner reopens it. A recommendation
+is a claim like any other (rule 19): the owner must not have to cross-examine it to find it does not hold. A
+workaround around another tool's gap is never the recommended option (rule 34).
+More than two question dialogs in a row are labelled "modal N of M", M known up front. Before more than three dialogs or
+twelve questions, one line gives the counts and the owner's time, and offers the bulk path first: the whole
+list with a recommendation and a case against on each, accepted whole, only the items the owner argues go
+to dialogs.
 
 ## Why
 A recommendation is a claim like any other (rule 19). The human should not have to cross-examine

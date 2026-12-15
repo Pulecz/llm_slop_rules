@@ -3,6 +3,21 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.32.0] - 2026-12-15
+### Added
+- `make handoff-done FILE=<name> SHA=<sha256>` (`just handoff-done <name> <sha256>`) removes an applied handoff
+  only while its sha256 is the one taken at the read it was applied from, and keeps it otherwise (D-025). Rule 24
+  says a handoff is applied only from a read of the file on disk made right before applying it: a session
+  continued after a compaction applied a stale copy of a rewritten handoff and removed the file.
+### Changed
+- Each rule's text is one block of `templates/rules.md`, merged from the old block and the page (D-025); a page's
+  text above `## Why` is written from it, and `docs/rules.md` in an adopting repo carries the same text. Rule 41's
+  title counts a call refused by an automated check too.
+### Asked of adopters
+- `make upgrade` rewrites `docs/rules.md` (an edited one is refused; `FORCE=1` overwrites). In CLAUDE.md, by hand
+  from `git diff v2.31.0 v2.32.0 -- templates/CLAUDE.md`: the new-session line, the Compact instructions'
+  snapshot sentence, rule 41's line. Remove a handoff with `make handoff-done` from now on.
+
 ## [2.31.0] - 2026-12-15
 ### Fixed
 - The kit runs on macOS's userland (D-024), from an outside contributor's patch series:

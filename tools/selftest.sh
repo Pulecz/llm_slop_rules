@@ -86,7 +86,34 @@ grep -q 'cols' "$T/out" && { echo "FAIL handoff file was width-checked"; bad=1; 
 touch -t "$(ago 259200)" "$T/a/foo_handoff.md"
 expect ok "a handoff three days old is a note, never a failure" -- chk "$T/a" X=1
 grep -q 'foo_handoff.md pending 3 days or more' "$T/out" || { echo "FAIL the note does not name the age"; bad=1; }
-rm "$T/a/foo_handoff.md"
+# 2b. 2.32.0, rules 23 and 24: `make handoff-done FILE= SHA=` removes a handoff only while its sha256 is the one taken
+# at the read it was applied from; a changed file, no SHA, or a name that is no root handoff is refused, the file kept.
+hd() { make -s -C "$T/a" -f standard.mk handoff-done "$@"; }
+sha=$(sha256sum < "$T/a/foo_handoff.md"); sha=${sha%% *}
+expect fail "handoff-done: no SHA is refused" -- hd FILE=foo_handoff.md
+[ -f "$T/a/foo_handoff.md" ] || { echo "FAIL handoff-done removed a handoff with no SHA given"; bad=1; }
+cp "$T/a/foo_handoff.md" "$T/a/notes.md"
+expect fail "handoff-done: a file that is no handoff is refused" -- hd FILE=notes.md "SHA=$sha"
+[ -f "$T/a/notes.md" ] || { echo "FAIL handoff-done removed a file that is no handoff"; bad=1; }
+mkdir -p "$T/a/sub" && cp "$T/a/foo_handoff.md" "$T/a/sub/foo_handoff.md"
+expect fail "handoff-done: a handoff outside the root is refused" -- hd FILE=sub/foo_handoff.md "SHA=$sha"
+[ -f "$T/a/sub/foo_handoff.md" ] || { echo "FAIL handoff-done removed a file outside the root"; bad=1; }
+rm -r "$T/a/notes.md" "$T/a/sub"
+printf 'an ask the sender added after the read\n' >> "$T/a/foo_handoff.md"
+expect fail "handoff-done: a handoff changed since the read is kept" -- hd FILE=foo_handoff.md "SHA=$sha"
+grep -q 'foo_handoff.md changed since that read' "$T/out" || { echo "FAIL the changed handoff not named"; bad=1; }
+grep -q 'an ask the sender added' "$T/a/foo_handoff.md" || { echo "FAIL handoff-done removed a changed handoff"; bad=1; }
+sha=$(sha256sum < "$T/a/foo_handoff.md"); sha=${sha%% *}
+expect ok "handoff-done: the sha256 of the read removes it" -- hd FILE=foo_handoff.md "SHA=$sha"
+grep -q '^handoff-done: removed foo_handoff.md: # h$' "$T/out" \
+    || { echo "FAIL the removed handoff's first line not printed"; bad=1; }
+[ -e "$T/a/foo_handoff.md" ] && { echo "FAIL handoff-done kept a handoff whose sha256 matched"; bad=1; }
+if command -v just >/dev/null 2>&1; then
+    printf '# r\n' > "$T/a/bar_request.md"; sha=$(sha256sum < "$T/a/bar_request.md"); sha=${sha%% *}
+    expect ok "handoff-done: the just recipe removes a request on its sha256" -- \
+        just --justfile "$HERE/templates/standard.just" --working-directory "$T/a" handoff-done bar_request.md "$sha"
+    [ -e "$T/a/bar_request.md" ] && { echo "FAIL just handoff-done kept a matching request"; bad=1; }
+fi
 
 # 3. width: 130-col prose (26 short words) fails at 128, passes at 0; table rows exempt
 awk 'BEGIN { for (i = 0; i < 26; i++) printf "word "; print "" }' > "$T/a/WIDE.md"
@@ -204,7 +231,7 @@ expect ok "handoff dry run writes nothing" -- sh -c "PLAYGROUND='$PG' sh '$HERE/
     && [ ! -e '$PG/new/standard_handoff.md' ] && grep -q '2.0.0' '$PG/stalerepo/standard_handoff.md'"
 hand > "$T/hand1" 2>&1
 expect ok "handoff writes a new file for a repo behind" -- head1 new 1.0.1
-std=$(sed -n 's/^From `\([^`]*\)`\. Read it.*/\1/p' "$PG/new/standard_handoff.md")
+std=$(sed -n 's/^From `\([^`]*\)`\. .*/\1/p' "$PG/new/standard_handoff.md")
 expect ok "a handoff names the standard by its real path (2.17.1)" -- [ "$std" = "$(realpath "$HERE")" ]
 expect ok "handoff rewrites its own stale file to the current version" -- head1 stalerepo 1.0.1
 expect ok "handoff leaves a file it did not write alone" -- grep -qx 'my notes' "$PG/foreign/standard_handoff.md"

@@ -1,20 +1,30 @@
 # Rule 4: real-data and real-device work is a conversation, never a copy-paste list
 
-When the data or the device is reachable from the session's machine, the agent runs the commands
-itself, dry-runs first where the tool allows, reads the logs, and asks the human only for what
-needs hands: plug, load, power cycle, judge a result, a root or account step. When it is not
-reachable, it writes a commented script that can be rerun and logs to a report the agent reads
-back.
+When the data or the device is reachable from the session's machine, the session runs the commands itself,
+dry-runs first where the tool allows, reads the logs, and asks the owner only for what needs hands: plug,
+load, power cycle, judge a result, a root or account step. When it is not reachable, it writes a commented
+script that can be rerun and logs to a report the session reads back. Tiny local smoke checks are fine; a
+full-scale run on the owner's data is the owner's call.
+The owner's part is an `H-n` item in `TODO_human.md` (rule 21), written as numbered steps and printed in
+chat the moment it is made; every later message on it says "step N of M" and lists what remains. Each step:
+- holds only what the owner's hands must do, never a pointer to RUN.md or another long document; building,
+  reading results, running summaries and comparing numbers stay with the session wherever it may read the
+  data, so "report back" shrinks to "say done, plus anything odd"; a check asks for normal use only, never
+  typing by rules or counting;
+- carries literal values, never a shell variable, alias or function from an earlier step or session, and
+  restates a value the owner already gave; a secret is said in chat only, never written to a tracked file;
+- puts each command in its own fenced block (one block, one `Enter`), a long one split between its
+  arguments with ` \` continuation lines; no "Then `Enter`" line, no note on an obvious prompt (a sudo or
+  ssh password, pacman's `y`), a prompt that is not obvious said;
+- names a step that suspends, reboots, unplugs or installs as such, agreed on its own, never as a tick in
+  a longer list;
+- gives a short value the owner types on a line of its own, nothing after its closing backtick; key names
+  and names shown on screen stay inline (`docs-check` fails a typed line followed by anything, check 19).
 
-The human's part is an `H-n` item in `TODO_human.md` (rule 21), written as numbered steps and
-printed in chat the moment it is made; every later message says "step N of M". Each step:
-- holds only what the human's hands must do; building, reading results and comparing numbers stay
-  with the agent;
-- carries literal values, never a shell variable or alias from an earlier step, and restates a
-  value the human already gave; a secret is said in chat only, never written to a tracked file;
-- puts each command in its own fenced block (one block, one Enter), a long one split with ` \`;
-- names a step that suspends, reboots, unplugs or installs as such, agreed on its own;
-- gives a short value the human types on a line of its own, nothing after its closing backtick.
+An item to listen to or watch gives each candidate its own file and its own play command, never one
+combined file with start times. `docs-check` notes an `H-n` that names RUN.md or uses a variable no step of
+its item sets, and a RUN.md with more than five lines in fences unless its spike's RESULTS.md holds a verdict
+(check 12).
 
 ## Why
 A list of forty commands to copy is work moved onto the human, and every copy is a chance to

@@ -1,10 +1,10 @@
 # Rule 10: commits carry their reasoning
 
-One logical change per commit; a conventional prefix (`feat:`, `fix:`, `docs:`, ...); a body with a
-`Reasoning:` section carrying the labels `What was wrong:`, `Evidence:` and `Ruled out:`, and a
-`Tier:` line (rule 15), so `git log --grep` finds them. Files are added by explicit path, never
-`git add -A`. The agent commits each finished change without being asked, and pushes only when the
-human asks.
+One logical change per commit, committed unasked once it is self-contained; a conventional prefix (`feat:`,
+`fix:`, `docs:`, ...); a body with a `Reasoning:` section carrying the labels `What was wrong:`,
+`Evidence:` and `Ruled out:`, and a `Tier: 1|2|3` line (rule 15), so `git log --grep` finds them; the
+commit-msg hook refuses `Reasoning:` without the three labels. Files are added by explicit path, never
+`git add -A`. Push only when the owner asks.
 
 ## Why
 The reason for a change is what the next session cannot get back from the diff. Fixed labels make

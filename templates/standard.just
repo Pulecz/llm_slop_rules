@@ -32,6 +32,10 @@ STANDARD_OLD := trim(replace_regex(_STANDARD_OLD, "STANDARD_[A-Z0-9_]+='' *", ""
 docs-check:
     {{STANDARD_OLD}} sh scripts/check-standard.sh
 
+# remove an applied handoff: just handoff-done <name> <its sha256 at the read applied from>; a changed file is kept
+handoff-done FILE="" SHA="":
+    sh scripts/check-standard.sh --handoff-done {{quote(FILE)}} {{quote(SHA)}}
+
 # how far the project is: TASKS rows by heading and in total, what waits, what no row covers yet
 progress:
     sh scripts/check-standard.sh --progress

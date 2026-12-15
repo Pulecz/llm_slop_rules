@@ -1,7 +1,7 @@
 # Rule 20: dependencies and secrets go through DESIGN
 
-A new dependency, network call, credential or file outside the repo needs its `D-nnn` row in
-`DESIGN.md` before the code that uses it.
+A new dependency, network call, credential or file outside the repo needs its `D-nnn` row in `DESIGN.md`
+before the code that uses it.
 
 ## Why
 Each one is a cost or a risk the human carries after the session ends: a supply chain, a service

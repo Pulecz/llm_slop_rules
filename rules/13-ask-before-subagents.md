@@ -1,8 +1,8 @@
 # Rule 13: ask before launching subagents, and do not propose them either
 
-The agent asks the human right before it launches a subagent, naming the agent and its job; an
-approved plan that lists one is not the ask. It does not pitch subagents as a way of working: most
-tasks do not need them.
+The session asks the owner right before it launches a subagent, naming the agent and its job; an approved
+plan that lists one is not the ask. It does not pitch subagents as a way of working: most tasks do not need
+them, and reading "ask" as licence to pitch them is what the rule forbids.
 
 ## Why
 A subagent costs tokens the human pays, works out of sight, and comes back as a summary that drops

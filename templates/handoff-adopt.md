@@ -12,9 +12,9 @@ From `<STANDARD>`. This repo has a DESIGN.md and no CLAUDE.md, which puts it pas
 `<STANDARD>/README.md` "Who adopts, and when" (a DESIGN.md, or 50 owner prompts with code in the
 tree); `make status` there read: <WHY>. `make adopt` below writes its CLAUDE.md.
 <!-- /noclaude -->
-Read it, adopt the standard as below, delete this file,
-commit the result (body `Reasoning:`, `Tier: 2`). Untracked on purpose; never block on it; never
-delete it unapplied.
+Take its sha256 and read it from disk (no copy in context counts), adopt the standard as below,
+commit the result (body `Reasoning:`, `Tier: 2`), remove this file as step 7 says. Untracked on purpose;
+never block on it; never delete it unapplied.
 Written by `make handoff` there. The owner may keep a repo bare on purpose: `standard = "none"` in
 its `reeve.toml` stops these handoffs (README "Who adopts, and when", Opt-out); only the owner sets it.
 
@@ -51,6 +51,7 @@ its `reeve.toml` stops these handoffs (README "Who adopts, and when", Opt-out); 
 5. Add `include standard.mk` (or `import 'standard.just'`) to the build file, as `make adopt`
    printed, then run `make docs-check` (or `just docs-check`) and fix what it reports.
 6. <CLASS>
-7. Delete this file, commit. Journal entry 0000 carries a `## Standard feedback` section
-   (template in `docs/journal/TEMPLATE.md`): which rule helped, hurt, was never applied. The
-   standard pulls it with `make feedback`; nothing to send.
+7. Commit, then remove this file with `make handoff-done FILE=<its name> SHA=<its sha256 taken at your read of
+   it>` (or `just handoff-done <name> <sha256>`), which keeps it if it changed since. Journal entry 0000
+   carries a `## Standard feedback` section (template in `docs/journal/TEMPLATE.md`): which rule helped,
+   hurt, was never applied. The standard pulls it with `make feedback`; nothing to send.

@@ -2,9 +2,10 @@
 
 Base: <BASE> (the standard's commit this file was written from).
 
-From `<STANDARD>`. Read it, apply it to this repo, delete this file, commit the result
-(body `Reasoning:`, `Tier: 1`). Untracked on purpose; `docs-check` notes it on every commit until
-it is applied, never blocks; never delete it unapplied.
+From `<STANDARD>`. Take its sha256 and read it from disk (no copy in context counts), apply it to
+this repo, commit the result (body `Reasoning:`, `Tier: 1`), remove this file as step 15 says. Untracked
+on purpose; `docs-check` notes it on every commit until it is applied, never blocks; never delete it
+unapplied.
 Written by `make handoff` there; the standard's `CHANGELOG.md` is the full record. The
 upgrade installs whatever version is current there, which may be newer than this file says;
 read the CHANGELOG entries above `<TO>` too.
@@ -152,9 +153,10 @@ backs included, call it that and never by its name (2.21.0).
    this rule, a `--dry-run` that lists stale files) goes on `[checks] skip` with its `D-nnn`.
    New owner commands go in their own fenced blocks (rule 4); an existing `H-n` changes when it
    is next touched.
-15. Delete this file, commit. The journal entry for this upgrade carries a `## Standard
-   feedback` section (template in `docs/journal/TEMPLATE.md`): which rule helped, hurt, was
-   never applied. The standard pulls it with `make feedback`; nothing to send. A template kit
+15. Commit, then remove this file with `make handoff-done FILE=<its name> SHA=<its sha256 taken at your read of
+   it>` (or `just handoff-done <name> <sha256>`), which keeps it if it changed since. The journal entry for
+   this upgrade carries a `## Standard feedback` section (template in `docs/journal/TEMPLATE.md`): which
+   rule helped, hurt, was never applied. The standard pulls it with `make feedback`; nothing to send. A template kit
    keeps no journal of its own: it sends that section to the standard as a handoff.
 
 ## What changed (CHANGELOG <FROM> -> <TO>)

@@ -3,10 +3,11 @@
 Standard: llm_slop_rules v<STANDARD_VERSION>
 
 Guidance for LLM sessions in this repo. **New session: if any `*_handoff.md` exists in the
-root (`ls *_handoff.md`; `git status` hides one a whitelist `.gitignore` ignores), apply it
-first, delete it, commit.** A priority the human names for the session goes before it, the
-reason written in the plan. Then read `DESIGN.md` sections 1-3 and the open questions ledger,
-`JOURNAL.md` (newest entries), `TASKS.md` (its `next` and `open` rows first) and `TODO_human.md`.
+root (`ls *_handoff.md`; `git status` hides one a whitelist `.gitignore` ignores), take its
+sha256, read it from disk, apply it, commit, `make handoff-done FILE= SHA=` (rule 24).** A
+priority the human names for the session goes before it, the reason written in the plan. Then
+read `DESIGN.md` sections 1-3 and the open questions ledger, `JOURNAL.md` (newest entries),
+`TASKS.md` (its `next` and `open` rows first) and `TODO_human.md`.
 
 ## Project
 One paragraph: what it is, who it is for, what it will never be.
@@ -31,7 +32,7 @@ before the work a rule names (`sed -n '/<!-- rule:N -->/,/<!-- \/rule -->/p' doc
 - **6.** Docs-sync.
 - **7.** RESEARCH docs carry findings, DESIGN carries verdicts.
 - **8.** Fail loudly.
-- **9.** Milestone tags only when the human confirms.
+- **9.** Milestone tags only when the owner confirms.
 - **10.** Commits carry their reasoning.
 - **11.** ASCII in code, checked; no invented abbreviations.
 - **12.** Hard rules in CLAUDE.md are prohibitions with the reason attached.
@@ -49,13 +50,13 @@ before the work a rule names (`sed -n '/<!-- rule:N -->/,/<!-- \/rule -->/p' doc
 - **24.** Work for another repo travels as `<source>_handoff.md`, nothing else.
 - **25.** Never kill a process by name or pattern.
 - **26.** Every plan step carries an estimate in minutes, and an overrun is said, never a stop. Calibration
-  (2026-12-15, 11944 steps): a step takes a median 0.14 of its estimate, a step dominated by host commands 0.26.
-- **27.** No first-person authorship for the human.
+  (2026-12-15, 11952 steps): a step takes a median 0.14 of its estimate, a step dominated by host commands 0.26.
+- **27.** No first-person authorship for the owner.
 - **28.** A failure that reached a person or did damage is written down.
-- **29.** A choice offered to the human argues against every option.
+- **29.** A choice offered to the owner argues against every option.
 - **30.** A TASKS row is one result, at most L, and a row that outgrows it is split.
 - **32.** A human-edited config file has a chosen format, and rules whatever it is.
-- **33.** What the human must read comes first and last, in plain sentences.
+- **33.** What the owner must read comes first and last, in plain sentences.
 - **34.** A gap another tool owns is closed in that tool, never patched around.
 - **35.** A run has a budget in time, disk and memory, and all three are measured.
 - **36.** How far the project is, is a measure the repo prints.
@@ -66,7 +67,7 @@ before the work a rule names (`sed -n '/<!-- rule:N -->/,/<!-- \/rule -->/p' doc
 <!-- profile:code -->
 - **3.** Spike code is never promoted.
 - **31.** The closest existing tool is searched for and read before the first spike.
-- **38.** The human walks the features by hand, in groups of about an hour.
+- **38.** The owner walks the features by hand, in groups of about an hour.
 - **40.** A rewrite starts at an entry gate.
 <!-- /profile -->
 
@@ -90,7 +91,9 @@ When the conversation is compacted, keep: the plan file path, its checklist stat
 Checkpoint block (the plan-progress mod's `/plan-checkpoint`) verbatim; the current step; the
 D-nnn ids and files touched this session; the OPEN Q-n and O-n; the last session-close block.
 Drop: tool outputs, file contents, exploration and dead ends. After a compaction, re-read the
-plan file first, then only the DESIGN sections the current step names.
+plan file first, then only the DESIGN sections the current step names. File contents a
+compaction re-attaches are snapshots: re-read a file before acting on it, a `*_handoff.md`
+above all.
 
 ## Layout
 - `DESIGN.md`, `POSTMORTEM.md`, `JOURNAL.md` + `docs/journal/`, `TASKS.md`,

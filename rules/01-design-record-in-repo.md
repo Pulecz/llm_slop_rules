@@ -1,8 +1,10 @@
 # Rule 1: the design record lives in the repo
 
-Plan files, chat transcripts and generated summaries are not records. What matters is in
-`DESIGN.md` (decisions, constraints, open questions) or in a journal entry (what was done and why);
-a session that starts cold finds it there and nowhere else.
+Plan files, chat transcripts and generated summaries are not records. What matters is in `DESIGN.md`
+(decisions, constraints, open questions) or in a journal entry (what was done and why); a session that
+starts cold finds it there and nowhere else. A generated `STATUS.md` (a dashboard's summary, written by a
+local model) is a hint, never the project's record; it is never committed and sits in `.gitignore`: its
+text can claim more than the repo backs, and a tracked copy keeps the tree dirty.
 
 ## Why
 A design kept in a chat or in a plan file outside the repo is gone when the session ends, and the

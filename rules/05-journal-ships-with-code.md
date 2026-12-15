@@ -1,10 +1,11 @@
 # Rule 5: the journal entry ships with the code, in the same commit
 
-Every feature and every risky change (tiers 2 and 3, rule 15) gets `docs/journal/NNNN-slug.md`,
-written from `docs/journal/TEMPLATE.md` and committed with the code it describes, plus its row in
-the `JOURNAL.md` index. The entry says what was done and why, the files walked, and its ledger:
-what it assumed, what would break it, which DESIGN bet it rests on. A spike's result gets an entry
-too. Entry 0000 records the adoption of this standard.
+Every feature and every risky change (tiers 2 and 3, rule 15) and every spike result gets
+`docs/journal/NNNN-slug.md`, written from `docs/journal/TEMPLATE.md` and committed with the code it
+describes, plus its row in the `JOURNAL.md` index; the commit-msg hook refuses a `Tier: 2` commit that
+stages code and no journal file. The entry says what was done and why, the files walked, and its ledger:
+what it assumed, what would break it, which DESIGN bet it rests on. It is teaching-style plain English if
+the owner does not read the language fluently. Entry 0000 records the adoption of this standard.
 
 ## Why
 An entry written later is rebuilt from memory and the diff; the ledger of assumptions, the part a

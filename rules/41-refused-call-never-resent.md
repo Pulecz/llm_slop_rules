@@ -1,15 +1,14 @@
 # Rule 41: a refused call is never sent again as it was, "stop" means no tool call, and a shell command carries no heredoc
 
-Trial. When the human rejects a tool call, or says no to one the agent's harness held for approval,
-the agent does not send it again unchanged: it says what it will change and waits for a go on that.
-A message from the human mid-turn that says stop means no tool call at all, reads included, until
-the human's next message. A shell command never carries a heredoc body: a file changes through the
-agent's edit or write tool; a commit message is written to a scratch file and committed with
-`git commit -F <path>`; a change in many places is a script written to a file and run by its path,
-checked like an editor edit: its old text copied from a fresh read, never typed from memory; the
-diff read back; the tests run before the commit. A call the harness held is never moved into a
-script, a patch or any other route to get past the approval prompt: the prompt goes, and the check
-with it.
+Trial. When the owner rejects a tool call, or says no to one the harness held for approval, the session
+does not send it again unchanged: it says what it will change and waits for a go on that. An owner message
+mid-turn that says stop means no tool call at all, reads included, until the owner's next message. A shell
+command never carries a heredoc body: a file changes through the edit or write tool; a commit message is
+written to a scratch file and committed with `git commit -F <path>`; a change in many places is a script
+written to a file and run by its path, checked like an edit: its old text copied from a fresh read, never
+typed from memory; the diff read back; the suite run before the commit. A call the harness held is never
+moved into a script, `git apply` or any other route to get past the approval prompt: the prompt goes, and
+the check with it.
 
 ## Why
 A refusal is the human's only brake on an agent at work. Sent again, routed around or ignored, it

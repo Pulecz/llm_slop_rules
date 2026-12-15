@@ -1,18 +1,21 @@
 # Rule 17: docs-sync is checked, not trusted
 
-`docs-check` (`make docs-check`, or `just docs-check`) runs before every commit that touches docs,
-and a failure blocks the commit. It reads docs only and finishes in under a second; the project's
-tests, lint and build are its own targets and never run inside it. `make hook` installs it as the
-pre-commit hook, with the commit-msg hook (rules 5, 10 and 15). In the hook a failure prints in full
-and the notes as one count line; `make docs-check` lists the notes.
-
-- A public project sets `[commits] email` in `standard.toml`; the hook then refuses a commit from
-  another address, or with a clock outside UTC.
-- With auditer (a security audit tool, released with this standard) named in the global settings
-  file's `[auditer] path`, the hook also runs its fast pass over the staged changes: secrets in the
-  diff, shellcheck on staged scripts, new dependencies in lock files against lists of malicious
-  packages. Without it the hook prints "fast pass skipped" and commits. A hit is fixed, or accepted
-  after a look; a pass that could not run is reported, never bypassed with `--no-verify`.
+`docs-check` (`make docs-check`, or `just docs-check`) runs before every commit that touches docs, and a
+failure blocks the commit. It reads docs only and finishes in under a second; the project's tests, lint
+and build are its own targets and never run inside it. `make hook` installs it as the pre-commit hook, with
+the commit-msg hook (rules 5, 10 and 15). The hooks run from the adopter's directory, so an adopter nested in
+a larger repository works, and pass on a branch that lacks the standard's files (a fork's pull-request
+branch). In the hook a failure prints in full and the notes as one count line; `make docs-check` lists the
+notes, and `STANDARD_NOTES=all` lists them in the hook too.
+- A public project sets `[commits] email` in `standard.toml`; the hook then refuses a commit from another
+  address, or with a clock outside UTC.
+- With auditer (a security audit tool, released with this standard) named in the global settings file's
+  `[auditer] path`, the hook also runs its fast pass over the staged changes: secrets in the diff,
+  shellcheck on staged scripts, new dependencies in lock files against lists of malicious packages; it reads
+  the staged index only and runs nothing of the project, and `make fast-pass` runs it by hand. Without it the
+  hook prints "fast pass skipped" and commits. A commit the fast pass blocks (exit 1) is fixed, or
+  its hit accepted after a look with `own fast accept ... --reason`; exit 2 (it could not run) is reported,
+  never bypassed with `--no-verify`.
 
 ## Why
 A docs-sync rule that is only trusted drifts, and a check that is slow or named like a full build

@@ -1,11 +1,13 @@
 # Rule 39: a command handed over deletes nothing at its destination
 
-No `rsync` with a deleting flag (`--delete`, `--del`, any `--delete-` form) or
-`--remove-source-files`, in any command, script, Makefile, doc or step handed to the human: one wrong
-destination and it wipes everything there that the source lacks. Copy without deleting, and list
-the stale files at the destination by name for the human to remove. A step that writes to a
-destination checks its write permission first (`ssh <host> test -w <dir>`), or says how to stage
-around it.
+No `rsync` with a deleting flag (`--delete`, `--del`, any `--delete-` form) or `--remove-source-files`, in
+any command, script, Makefile, doc or step handed to the owner: one wrong destination and it wipes
+everything there that the source lacks. Copy without deleting, and list the stale files at the destination
+by name for the owner to remove. A step that writes to a destination checks its write permission first
+(`ssh <host> test -w <dir>`), or says how to stage around it. A file that carries the flag has it removed in
+the upgrade that brings this check. `docs-check` fails the flag with `path:line` (check 22); POSTMORTEM,
+CHANGELOG, the journal, RESEARCH docs, handoffs and requests are history and exempt, and a file that must
+keep it (a test of this rule) goes on `[checks] skip` with its `D-nnn`.
 
 ## Why
 A deleting copy is safe only while its destination is exactly the one it was written for, and a

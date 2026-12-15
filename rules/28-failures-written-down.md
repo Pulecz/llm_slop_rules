@@ -1,10 +1,10 @@
 # Rule 28: a failure that reached a person or did damage is written down
 
-It gets a short entry in `POSTMORTEM.md` (what failed, who caught it, the cause, the fix commit, the
-lesson) in the commit that fixes it; a direction that failed keeps a full entry, naming the ledger
-lines that broke. Normal work gets none: a test that fails before the work is called done, a typo,
-a command that errored and was run again. The close block's `Failures:` line (rule 18) names the
-entries a session wrote.
+It gets a short entry in `POSTMORTEM.md` (what failed, who caught it, the cause, the fix commit, the lesson)
+in the commit that fixes it; a direction that failed keeps a full entry, naming the ledger lines that broke.
+Normal work gets none: a test that fails before the work is called done, a typo, a command that errored and
+was run again. The close block's `Failures:` line (rule 18) names the entries a session wrote, so every
+session answers whether anything failed.
 
 ## Why
 A failure fixed forward and never written down is failed again by the next session.

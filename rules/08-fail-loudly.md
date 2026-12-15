@@ -1,8 +1,7 @@
 # Rule 8: fail loudly
 
-Strict config, no silent fallbacks, no swallowed errors. A program that cannot do what it was asked
-stops and says why, with the file, the line or the value; a default stands in only where the design
-names it.
+Strict config, no silent fallbacks, no swallowed errors. A program that cannot do what it was asked stops
+and says why, with the file, the line or the value; a default stands in only where the design names it.
 
 ## Why
 A silent fallback turns a broken measurement into numbers that look right, and every decision made

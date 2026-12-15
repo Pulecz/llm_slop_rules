@@ -1,8 +1,8 @@
 # Rule 3: spike code is never promoted
 
-A spike (rule 2) is throwaway code that answers one question against the real thing. Its numbers
-and patterns are lifted into the app; its code is not. App code is written fresh, with its tests,
-against its DESIGN section.
+A spike (rule 2) is throwaway code that answers one question against the real thing. Its numbers and
+patterns are lifted into the app; its code is not. App code is written fresh, with its tests, against its
+DESIGN section.
 
 ## Why
 Spike code is written to get an answer fast: no error handling, paths written in, no tests.

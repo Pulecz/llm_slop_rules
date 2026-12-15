@@ -1,9 +1,11 @@
 # Rule 21: TODO_human.md is a queue, not a log
 
-`TASKS.md` is the agent's work; `TODO_human.md` is the human's, as `H-n` items. A done item is
-deleted in the commit that writes its result into the journal or `DESIGN.md`: history never piles
-up there. An item the human puts off moves to `## Parked` unchanged, steps and all; nothing waits
-on it and no session chases it until the human moves it back.
+`TASKS.md` is the session's work; `TODO_human.md` is the owner's, as `H-n` items. A done item is deleted in
+the commit that writes its result into the journal or `DESIGN.md`: history never piles up there. An item
+the owner puts off moves to `## Parked` unchanged, steps and all; nothing waits on it and no session chases
+it until the owner moves it back. The close block's TODO_human delta names parks beside adds and removes.
+The notes `docs-check` reads from `TODO_human.md` (checks 12 and 15) read only its queued sections:
+`[todo_human] queue` names them by title, by default every section but `## Parked`.
 
 ## Why
 A queue the human has to read through to find what is still open stops being read.

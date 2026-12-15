@@ -1,21 +1,22 @@
 # Rule 40: a rewrite starts at an entry gate
 
-Trial. When the human rules that a prototype the agent wrote is rewritten, the rewrite carries
-`REWRITE.md` (`templates/REWRITE.md`), and none of its code is written before the gate in it
-closes: the prototype tagged; a POSTMORTEM entry naming why it is rewritten; the
-rewrite-or-refactor questions answered in a `D-nnn` (does the structure provably block the
-features, is the prototype small, how many fixes its history holds, does the human use it daily,
-is DESIGN complete, more than six weeks of part-time work, is the cost of one more change rising,
-does one failure keep coming back); the language and where the rewrite lives each a `D-nnn`; the
-v1 feature list ruled by the human. The standard never picks the scope, and no gate may be one
-only a rewrite can pass. Every fix, bug, race, regression and revert commit of the prototype is a
-pitfall line, later covered by a test or ruled not applicable; a module is ported only on
-evidence (no field bugs, its own tests, a sane size). The first feature is the smallest slice
-through every layer that the human can run by hand. Each milestone appends a size report led by
-the largest functions and the hub files (dispatcher, event loop, renderer); a file past three
-times the prototype's median or a function past 100 lines gets a sentence of justification. A
-change is reviewed by a second session or the human, never by its writer; v1.0.0 waits for a
-feature freeze, the human's daily use and one other person's real task.
+Trial. When the owner rules that a prototype the session wrote is rewritten, the rewrite carries
+`REWRITE.md` (`templates/REWRITE.md` of llm_slop_rules), and none of its code is written before the
+gate in it closes: the prototype tagged `<name>-prototype-final`; a POSTMORTEM entry naming why it is rewritten; the
+rewrite-or-refactor questions answered in a `D-nnn` (does the structure provably block the features, is the
+prototype small, how many fixes its history holds, does the owner use it daily, is DESIGN complete, more
+than six weeks of part-time work, is the cost of one more change rising, does one failure keep coming back);
+the language and where the rewrite lives each a `D-nnn`; the v1 feature list ruled by the owner. The
+standard never picks the scope, and no gate may be one only a rewrite can pass. Every fix, bug, race,
+regression and revert commit of the prototype is a pitfall line, later covered by a test or ruled not
+applicable; a module is ported only on evidence (no field bugs, its own tests, a sane size), and the rest is
+written fresh. The first feature is the smallest slice through every layer that the owner can run by hand,
+before any foundation (plugins, undo, i18n). The prototype's docs stay behind and are read through its tag.
+Each milestone appends a size report led by the largest functions and the hub files (dispatcher, event loop,
+renderer); a file past three times the prototype's median or a function past 100 lines gets a sentence of
+justification, and a feature owns its dialogs while central files only route. A change
+is reviewed by a second session or the owner, never by its writer; v1.0.0 waits for a feature freeze, the
+owner's daily use and one other person's real task.
 
 ## Why
 An agent extends whatever pattern is already there, so a prototype's size gathers in a few hub

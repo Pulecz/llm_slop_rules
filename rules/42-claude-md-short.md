@@ -1,13 +1,13 @@
 # Rule 42: CLAUDE.md holds what every request needs, and stays small
 
-Trial. Claude Code sends CLAUDE.md with every request, so it carries only what each one needs: the
-read order, the self-test, the project's hard rules one line each with the reason as an id, one line
-per rule of this standard, the test command, the layout. Everything else lives in the doc that owns
-it (DESIGN for decisions, README for usage, a `docs/` file for procedures, `docs/rules.md` for this
-standard's rule texts), and CLAUDE.md points there in a line. Such a doc is never imported into
-CLAUDE.md with `@` and never put under `.claude/rules/` without a `paths` field: either loads it into
-every request. Size is bytes, what the tokens follow, never lines: CLAUDE.md's lines may run long, and
-the prose width does not apply to it.
+Trial. Claude Code sends CLAUDE.md with every request, so it carries only what each one needs: the read
+order, the self-test, the project's hard rules one line each with the reason as an id, one line per rule of
+the standard, the test command, the layout. Everything else lives in the doc that owns it (DESIGN for
+decisions, README for usage, a `docs/` file for procedures, `docs/rules.md` for the standard's rule texts),
+and CLAUDE.md points there in a line. Such a doc is never `@`-imported and never put under `.claude/rules/`
+without a `paths` field: either loads it into every request. Size is bytes, what the tokens follow, never
+lines: its lines may run long, and the prose width does not apply to it. `docs-check` notes a CLAUDE.md over
+`[docs] claude_bytes` (12000 by default) and fails one over twice that (check 23).
 
 ## Why
 What CLAUDE.md holds is paid for on every request, in tokens and in attention: a long file is

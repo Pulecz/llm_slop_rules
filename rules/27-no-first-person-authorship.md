@@ -1,8 +1,9 @@
-# Rule 27: no first-person authorship for the human
+# Rule 27: no first-person authorship for the owner
 
-No file, commit message or text meant for others says "I wrote", "I built", "I made" or "my code"
-for the human. They had it written by the models named in the `Co-Authored-By` trailers: "tools
-that <name> had made".
+No file, commit message or text meant for others says "I wrote", "I built", "I made" or "my code" for the
+owner. The owner had it written by the models named in the `Co-Authored-By` trailers: "tools that <name> had
+made". `docs-check` notes the obvious forms in docs (check 13), never a quotation of someone's words;
+public_release_standard refuses them at release.
 
 ## Why
 Code written by models and presented as one's own misleads every reader about who wrote it and how

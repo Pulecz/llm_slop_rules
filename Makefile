@@ -224,6 +224,8 @@ check: ## fail on non-ASCII, wide lines, bad shell syntax, shellcheck in shipped
 		cmp -s "$$r" docs/rules.md || { echo "check: docs/rules.md is not what templates/rules.md makes;" \
 			"sh tools/rules-doc.sh docs/rules.md code standard.toml rewrites it (D-016)" >&2; rc=1; }; \
 		rm -f "$$r"; fi; \
+	if [ -f tools/rules-mirror.py ]; then python -I -B tools/rules-mirror.py . \
+		|| { echo "check: a rule's title differs from its templates/rules.md block (above; D-022)" >&2; rc=1; }; fi; \
 	if command -v shellcheck >/dev/null; then \
 		shellcheck -s sh -S warning $(wildcard templates/*.sh) \
 			|| { echo "check: shellcheck findings above in a script adopters get" >&2; rc=1; }; \
