@@ -122,6 +122,19 @@ expect ok "width 0 turns the pass off" -- chk "$T/a" STANDARD_WIDTH=0
 printf '| %0130d |\n' 0 > "$T/a/WIDE.md"
 expect ok "table rows are exempt from width" -- chk "$T/a" X=1
 rm "$T/a/WIDE.md"
+# 3b. 2.33.0 (T-028): a doc whose name has a space is one file, read whole (an adopter's `my notes.md` was read as
+# `./my` and `notes.md`, and awk stopped on a file that does not exist).
+printf '# Notes\n\nShort prose.\n' > "$T/a/my notes.md"
+expect ok "a doc named with a space passes docs-check" -- chk "$T/a" X=1
+grep -qE "can't open|No such file" "$T/out" && { echo "FAIL a doc named with a space was split"; bad=1; }
+awk 'BEGIN { for (i = 0; i < 26; i++) printf "word "; print "" }' >> "$T/a/my notes.md"
+expect fail "a wide line in a doc named with a space fails, the name whole" -- chk "$T/a" X=1
+grep -q 'lines over 128 cols in ./my notes.md' "$T/out" || { echo "FAIL the spaced name not given whole"; bad=1; }
+rm "$T/a/my notes.md"
+printf '# 0099 - x\n\nCites D-999.\n' > "$T/a/docs/journal/0099 spaced.md"
+expect fail "a D-nnn cited in a journal entry named with a space is read" -- chk "$T/a" X=1
+grep -q 'D-999 cited but not in DESIGN' "$T/out" || { echo "FAIL a spaced journal name was not read"; bad=1; }
+rm "$T/a/docs/journal/0099 spaced.md"
 
 # 4. docs unicode allowed (note only); code non-ASCII fails; prefix skip; unmatched skip
 printf 'caf\303\251 \342\200\224 ok\n' >> "$T/a/DESIGN.md"
@@ -237,7 +250,12 @@ expect ok "handoff rewrites its own stale file to the current version" -- head1 
 expect ok "handoff leaves a file it did not write alone" -- grep -qx 'my notes' "$PG/foreign/standard_handoff.md"
 expect ok "pre-1.0 handoff carries no [Unreleased] slice" -- sh -c "head -n 1 '$PG/old/standard_handoff.md' \
     | grep -q 'pre-1.0 -> $cur' && ! grep -q '^## \[Unreleased' '$PG/old/standard_handoff.md' \
-    && ! grep -q '^## \[Unreleased' '$PG/new/standard_handoff.md' && grep -q '^## \[$cur\]' '$PG/new/standard_handoff.md'"
+    && ! grep -q '^## \[Unreleased' '$PG/new/standard_handoff.md'"
+# 2.33.0 (T-029): a stamped repo's handoff gives the CHANGELOG as a path, never its entries inline.
+grep -qF "\`$(realpath "$HERE")/CHANGELOG.md\`. What they ask" "$PG/new/standard_handoff.md" \
+    && grep -qF "its entries above \`## [1.0.1]\`, read there:" "$PG/new/standard_handoff.md" \
+    && ! grep -qE '^## \[[0-9]|^### (Added|Changed|Fixed)' "$PG/new/standard_handoff.md" \
+    || { echo "FAIL a stamped handoff inlines the CHANGELOG, or names no path to it"; bad=1; }
 expect ok "second handoff run keeps the current files" -- sh -c "PLAYGROUND='$PG' sh '$HERE/tools/handoff.sh' \
     | grep -q 'wrote 0 new, 0 rewritten (stale); kept 3 current, left 1 alone'"
 step7() { f="$PG/$1/standard_handoff.md"; [ "$(grep -c '^7\. ' "$f")" -eq 1 ] && grep -q "$2" "$f" \
@@ -252,6 +270,40 @@ expect ok "step 7: a repo without a map row keeps the session's pick" -- step7 o
 expect ok "a relabelled receiver is told its label; others are not (2.21.0)" -- sh -c \
     "grep -qF 'gives this repo the label \"a private repo\"' '$PG/stalerepo/standard_handoff.md' \
     && ! grep -q 'gives this repo the label' '$PG/new/standard_handoff.md' '$PG/old/standard_handoff.md'"
+# 9b. 2.33.0 (T-029, the owner's "File the task": a median handoff of 62 KB, 52.6 of them the inline CHANGELOG, and
+# 14 of 15 steps with nothing to do): each step a script can judge is checked against the repo and, with nothing to
+# do there, becomes one line saying why, its number kept. "lean" (under git at v2.30.0, nothing in it) gets ten such
+# lines; "full" (a check target, a manifest, STATUS.md, no class row, a bench file, an older hook recipe, a podman
+# build, TASKS.md, a STANDARD_ variable) only step 14's, by its version. --out renders every repo into a folder,
+# touching none, and prints the median size. handoff-verify passes the written files.
+PGT="$T/pgt"; mkdir -p "$PGT/lean" "$PGT/full"
+for r in lean full; do
+    git -C "$PGT/$r" init -q && printf '# x\nStandard: llm_slop_rules v2.30.0\n' > "$PGT/$r/CLAUDE.md"
+done
+printf '| D-001 | 2026-01-01 | the class is local | 1 | x |\n' > "$PGT/lean/DESIGN.md"
+printf 'STANDARD_WIDTH = 100\ncheck: test\n' > "$PGT/full/Makefile"; : > "$PGT/full/Cargo.toml"; : > "$PGT/full/STATUS.md"
+: > "$PGT/full/bench.md"; : > "$PGT/full/TASKS.md"; printf 'podman build -t x .\n' > "$PGT/full/build.sh"
+printf 'hook:\n\techo an older recipe\n' > "$PGT/full/standard.mk"
+git -C "$PGT/lean" add -A && git -C "$PGT/full" add -A
+ht() { PLAYGROUND="$PGT" sh "$HERE/tools/handoff.sh" "$@"; }
+ht > "$T/ht.log" 2>&1
+stubs() { grep -o '^[0-9]*\. Nothing to do here: ' "$PGT/$1/standard_handoff.md" | cut -d. -f1 | tr '\n' ' '; }
+expect ok "handoff: steps with nothing to do in a lean repo become one line each" -- \
+    [ "$(stubs lean)" = "3 5 6 7 8 9 10 11 13 14 " ]
+grep -qx '7\. Nothing to do here: DESIGN holds a class D-row already\.' "$PGT/lean/standard_handoff.md" \
+    && grep -q '^15\. Commit, then remove this file' "$PGT/lean/standard_handoff.md" \
+    && ! grep -q '^   VMs or caches outside' "$PGT/lean/standard_handoff.md" \
+    || { echo "FAIL the lean handoff: a stub's reason, step 15, or a dropped step's text"; bad=1; }
+expect ok "handoff: a repo where every judged step applies keeps them; 14 goes by version" -- \
+    [ "$(stubs full)" = "14 " ]
+grep -q 'nothing to do in steps 3 5 6 7 8 9 10 11 13 14' "$T/ht.log" \
+    || { echo "FAIL make handoff does not say which steps have nothing to do"; bad=1; }
+mkdir "$T/hto"; mv "$PGT/lean/standard_handoff.md" "$T/lean-handoff.aside"
+expect ok "handoff --out renders into a folder and prints the median" -- ht --out "$T/hto"
+[ "$(ls "$T/hto" | wc -l)" -eq 2 ] && [ ! -e "$PGT/lean/standard_handoff.md" ] \
+    && grep -qE '^handoff: rendered 2 files into .*; median [0-9]+ bytes, largest [0-9]+$' "$T/out" \
+    || { echo "FAIL handoff --out: two files in the folder, none in a repo, the median line"; bad=1; }
+expect fail "handoff --out refuses a folder that does not exist" -- ht --out "$T/nowhere"
 
 # 10. 2.6.0: narrower width spares the helpers; binary files skipped; numbered risk heading read
 git -C "$T/a" rm -q --cached bad.py && rm "$T/a/bad.py"   # left staged by the hook case above
@@ -486,6 +538,19 @@ printf '| B-2 | 2026-10-20 |\n' >> "$T/b/BENCHMARKS.md"
 expect ok "every cited B-n has its row: passes" -- chk "$T/b"
 printf '\nSee gamma:B-3, review:B-6 and PK-B-000.\n' >> "$T/b/docs/journal/0001-b.md"
 expect ok "<repo>:B-n, <prefix>:B-n and an embedded id are skipped" -- chk "$T/b"
+# 28b. 2.33.0 (T-027, D-024): `[checks] not_ids` names strings shaped like an id that are none; checks 5b and 21 skip
+# them, and only them.
+printf '\nFlew a B-52 to W-40 base.\n' >> "$T/b/docs/journal/0001-b.md"
+expect fail "a product name shaped like a B-n and a W-n fails without not_ids" -- chk "$T/b"
+grep -q 'B-52 cited' "$T/out" && grep -q 'W-40 cited' "$T/out" || { echo "FAIL B-52 or W-40 not named"; bad=1; }
+cp "$T/b/standard.toml" "$T/b-toml.keep"
+inplace "$T/b/standard.toml" sed 's/^# not_ids = \[\]$/not_ids = ["B-52", "W-40"]/'
+grep -q '^not_ids = \["B-52", "W-40"\]$' "$T/b/standard.toml" || { echo "FAIL the not_ids line was not set"; bad=1; }
+expect ok "not_ids: the listed strings are read as no id" -- chk "$T/b"
+printf 'And B-7.\n' >> "$T/b/docs/journal/0001-b.md"
+expect fail "not_ids: an id it does not list is still read" -- chk "$T/b"
+grep -q 'B-7 cited' "$T/out" || { echo "FAIL B-7 not named with not_ids set"; bad=1; }
+cp "$T/b-toml.keep" "$T/b/standard.toml"
 
 # 29. 2.16.0: a T-nnn in more than 3 JOURNAL.md index rows is a note (rule 30), once per row
 fresh "$T/r"
@@ -835,7 +900,8 @@ sed -e 's/^# \([a-z0-9_]* = \)/\1/' -e 's/^adopted = .*/adopted = "all"/' "$HERE
 grep -q '^# [a-z]' "$T/st.all" && { echo "FAIL a template setting stayed commented out"; bad=1; }
 sed '/^path = /d' "$T/st.all" > "$T/st/standard.toml"
 mkdir -p "$(dirname "$G")"
-sed -e '/^unicode_files = /d' -e '/^fork_base = /d' -e '/^skip = /d' "$T/st.all" > "$G"
+sed -e '/^unicode_files = /d' -e '/^fork_base = /d' -e '/^skip = /d' -e '/^not_ids = /d' -e '/^opt_in = /d' \
+    "$T/st.all" > "$G"
 expect ok "settings: the template with every setting on, in the repo and the global file" \
     -- sh -c "cd '$T/st' && sh scripts/check-standard.sh --settings"
 grep -q '^settings: every setting at its default' "$T/out" || { echo "FAIL the defaults differ"; bad=1; }
@@ -1039,6 +1105,11 @@ for r in adoptme fresh research_gamex finished dead old_discontinued/thing; do :
 printf 'state = "done"\n' > "$PG3/finished/reeve.toml"; printf 'state = "abandoned"\n' > "$PG3/dead/reeve.toml"
 printf '# x\nKit: a_kit v1.0.0\n' > "$PG3/kitted/CLAUDE.md"
 printf '# x\nStandard: llm_slop_rules v1.0.1\n' > "$PG3/stamped/CLAUDE.md"
+# 2.33.0 (T-025, a civic budgeting study's handoff): shaped like pre-1.0 (CLAUDE.md, DESIGN.md, JOURNAL.md) but under
+# another kit, by name, by a README `Kit:` line or by reeve.toml's `standard`: never called pre-1.0, never handed off.
+for r in research_x kitreadme kitreeve; do mkrepo "$r"; : > "$PG3/$r/DESIGN.md"; : > "$PG3/$r/JOURNAL.md"; done
+printf '# k\nKit: other_kit v1.0\n' > "$PG3/kitreadme/README.md"
+printf 'standard = "other_kit"\n' > "$PG3/kitreeve/reeve.toml"
 mkrepo slopclone; printf '# x\nStandard: llm_slop_rules v1.0.1\n' > "$PG3/slopclone/CLAUDE.md"   # a clone of the standard
 mkdir -p "$PG3/slopclone/templates" "$PG3/slopclone/tools" && echo 1.0.1 > "$PG3/slopclone/VERSION"
 : > "$PG3/slopclone/templates/CLAUDE.md"; : > "$PG3/slopclone/tools/handoff.sh"
@@ -1060,6 +1131,7 @@ for w in 'adoptme +due +DESIGN\.md, 0 prompts' 'fresh +due +DESIGN\.md, 0 prompt
     sed 's/ - / /g; s/ - / /g; s/ - / /g' "$T/st3" | grep -qE "^$w\$" || { echo "FAIL status row: $w"; bad=1; }
 done
 grep -qE '^(learn_x|research_y|kitted) ' "$T/st3" && { echo "FAIL status listed a kit's repo"; bad=1; }
+grep -qE '^(research_x|kitreadme|kitreeve) ' "$T/st3" && { echo "FAIL status called a repo under another kit pre-1.0"; bad=1; }
 grep -qE '^slopclone ' "$T/st3" && { echo "FAIL status listed a clone of the standard"; bad=1; }
 grep -qE '^not adopted: 4 due \(.*\), 2 due\? \(.*\), 2 seed, 1 done, 1 abandoned, 1 discontinued ' "$T/st3" \
     || { echo "FAIL the not-adopted line: $(grep "^not adopted" "$T/st3")"; bad=1; }
@@ -1114,7 +1186,7 @@ expect ok "adoption handoff: a second run keeps them" -- h3
 grep -qF 'wrote 0 new, 0 rewritten (stale); kept 5 current' "$T/out" || { echo "FAIL the second run"; bad=1; }
 printf '# x\nStandard: llm_slop_rules v1.0.1\n' > "$PG3/talker/CLAUDE.md"
 expect ok "adoption handoff: a stamped repo behind gets an upgrade in its place" -- h3
-grep -qF "rewrote $(hf talker) (was adoption -> $cur, now 1.0.1 -> $cur; step 7: pick)" "$T/out" \
+grep -qF "rewrote $(hf talker) (was adoption -> $cur, now 1.0.1 -> $cur; step 7: pick" "$T/out" \
     && head -n 1 "$(hf talker)" | grep -qF "llm_slop_rules 1.0.1 -> $cur (" \
     || { echo "FAIL the adoption handoff was not rewritten as an upgrade"; bad=1; }
 
@@ -1288,7 +1360,7 @@ grep -q 'stop.sh:1: kill by process name' "$T/out" || { echo "FAIL rule 25's che
 rm "$A3/standard.toml"
 expect fail "rules: all by default" -- chk "$A3" X=1
 grep -q 'not run' "$T/out" && { echo "FAIL a note of checks not run under all"; bad=1; }
-for v in '[43]' '"some"' '["25"]'; do
+for v in "[$(($(sed -n 's/^RULES_MAX=//p' "$HERE/templates/check-standard.sh") + 1))]" '"some"' '["25"]'; do
     printf '[rules]\nadopted = %s\n' "$v" > "$A3/standard.toml"
     expect fail "rules: adopted = $v is refused" -- chk "$A3" X=1
 done

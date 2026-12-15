@@ -27,15 +27,23 @@ toml=$3
 case $profile in code | research) ;; *) echo "rules-doc: profile is code or research, not $profile" >&2; exit 2 ;; esac
 rules=
 [ ! -f "$toml" ] || rules=$(sed -n 's/^adopted *= *\[\(.*\)\].*/\1/p' "$toml" | tr ',' ' ' | tr -s ' ')
+# An opt-in rule (2.33.0, D-025: its block inside `<!-- optin -->`) is written only when `[rules] opt_in` lists it,
+# or says "all"; the default adopt never carries one.
+optin=
+[ ! -f "$toml" ] || optin=$(sed -n -e 's/^opt_in *= *\[\(.*\)\].*/\1/p' -e 's/^opt_in *= *"\(all\)".*/\1/p' "$toml" \
+    | tr ',' ' ' | tr -s ' ')
 keep=1
 [ "$profile" = code ] || keep=0
 mkdir -p "$(dirname "$out")"
-awk -v keep="$keep" -v rules=" $rules " -v version="$(cat "$HERE/VERSION")" '
+awk -v keep="$keep" -v rules=" $rules " -v optin=" $optin " -v version="$(cat "$HERE/VERSION")" '
     { gsub(/<STANDARD_VERSION>/, version) }
     /^<!-- profile:code -->$/ { skip = !keep; next }
     /^<!-- \/profile -->$/ { skip = 0; next }
     skip { next }
-    /^<!-- rule:[0-9]+ -->$/ { n = substr($0, 11) + 0; drop = rules !~ /[0-9]/ ? 0 : index(rules, " " n " ") == 0 }
+    /^<!-- optin -->$/ { oin = 1; next }
+    /^<!-- \/optin -->$/ { oin = 0; next }
+    /^<!-- rule:[0-9]+ -->$/ { n = substr($0, 11) + 0; drop = rules !~ /[0-9]/ ? 0 : index(rules, " " n " ") == 0
+        if (oin && index(optin, " " n " ") == 0 && index(optin, " all ") == 0) drop = 1 }
     drop { if ($0 == "<!-- /rule -->") drop = 0; next }
     $0 == "" && blank { next }
     { blank = $0 == ""; print }' "$HERE/templates/rules.md" > "$out.tmp"

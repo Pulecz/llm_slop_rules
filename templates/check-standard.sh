@@ -76,7 +76,7 @@ STANDARD_GLOBAL=${XDG_CONFIG_HOME:-${HOME:-}/.config}/llm_slop_rules/config.toml
 STANDARD_GLOBAL_OLD=${XDG_CONFIG_HOME:-${HOME:-}/.config}/llm_vibecoding_standard/config.toml # before llm_slop_rules
 [ -f "$STANDARD_GLOBAL" ] || [ ! -f "$STANDARD_GLOBAL_OLD" ] || STANDARD_GLOBAL=$STANDARD_GLOBAL_OLD
 # The highest rule number of README (the selftest holds them equal); [rules] adopted takes 1 to it.
-RULES_MAX=42
+RULES_MAX=43
 settings() { # settings <sh|list|get> [section.key]
     r=; [ -f standard.toml ] && r=standard.toml
     g=; [ -f "$STANDARD_GLOBAL" ] && g=$STANDARD_GLOBAL
@@ -206,7 +206,7 @@ settings() { # settings <sh|list|get> [section.key]
     function shq(s) { gsub(/'"'"'/, "'"'"'\\'"'"''"'"'", s); return "'"'"'" s "'"'"'" }
     BEGIN {
         WANT["int"] = "a whole number"; WANT["bool"] = "true or false"; WANT["str"] = "a quoted string"
-        WANT["enum"] = "a quoted string"; WANT["list"] = "a one-line list of quoted paths, [\"a\", \"b\"]"
+        WANT["enum"] = "a quoted string"; WANT["list"] = "a one-line list of quoted paths or ids, [\"a\", \"b\"]"
         WANT["size"] = "a size, \"1G\" (K, M, G or T, 1024-based)"
         WANT["titles"] = "a one-line list of quoted section titles, [\"Run now\", \"Decide\"]"
         WANT["space"] = "a percent of the drive, \"10%\", or a size, \"20G\""
@@ -215,7 +215,8 @@ settings() { # settings <sh|list|get> [section.key]
         nk = split("docs.width int 128 both ~ STANDARD_WIDTH|docs.typography enum note both note,fail STANDARD_TYPOGRAPHY|" \
             "docs.claude_bytes int 12000 both ~ ~|" \
             "code.unicode_files list ~ repo ~ STANDARD_CODE_UNICODE|code.fork_base str ~ repo ~ STANDARD_FORK_BASE|" \
-            "checks.skip list ~ repo ~ STANDARD_SKIP|commits.email str ~ both ~ STANDARD_COMMIT_EMAIL|" \
+            "checks.skip list ~ repo ~ STANDARD_SKIP|checks.not_ids list ~ repo ~ ~|" \
+            "commits.email str ~ both ~ STANDARD_COMMIT_EMAIL|" \
             "commits.tier1_files int 3 both ~ STANDARD_TIER1_FILES|commits.tier1_lines int 50 both ~ STANDARD_TIER1_LINES|" \
             "close.open_questions enum all both all,owner,count,off ~|close.tasks_delta bool true both ~ ~|" \
             "close.progress bool true both ~ ~|close.todo_human bool true both ~ ~|close.docs_touched bool true both ~ ~|" \
@@ -224,7 +225,7 @@ settings() { # settings <sh|list|get> [section.key]
             "disk_free.note_below space 10% both ~ ~|leftovers.report_over size 1G both ~ ~|" \
             "tmpfs.note_over space 80% both ~ ~|tmpfs.scratchpad_over size 1G both ~ ~|auditer.path str ~ global ~ ~|" \
             "memory.probe_cap size 2G both ~ ~|memory.suite_cap size 8G both ~ ~|todo_human.queue titles ~ both ~ ~|" \
-            "rules.adopted rules all both ~ ~", row, "|")
+            "rules.adopted rules all both ~ ~|rules.opt_in rules ~ repo ~ ~", row, "|")
         for (i = 1; i <= nk; i++) {
             split(row[i], f, " "); k = f[1]; ORDER[i] = k; TYPE[k] = f[2]; DEF[k] = f[3] == "~" ? "" : f[3]
             SCOPE[k] = f[4]; ALLOW[k] = f[5]; OLD[k] = f[6] == "~" ? "" : f[6]
@@ -644,6 +645,14 @@ skip_entry() {
 ignored() { git check-ignore -q -- "$1" 2>/dev/null; }
 in_git=0
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 && in_git=1
+# The file lists below hold one path a line, read with IFS set to a newline and globbing off, so a doc whose name
+# has a space is one file (2.33.0; an adopter's `my notes.md` was read as `./my` and `notes.md`).
+nl='
+'
+grepin() { # grepin <list, a path a line> <grep arguments...>: grep over the list's files
+    gl=$1; shift
+    (IFS=$nl; set -f; exec grep "$@" $gl)
+}
 docs=""
 matched=$(mktemp)
 for f in ./*.md docs/journal/*.md spikes/README.md spikes/*/*.md standard.mk \
@@ -656,7 +665,7 @@ for f in ./*.md docs/journal/*.md spikes/README.md spikes/*/*.md standard.mk \
         skip_entry "$f" >> "$matched"; echo >> "$matched"
         continue
     fi
-    docs="$docs $f"
+    docs="$docs$f$nl"
 done
 
 # From here on a check's evidence and its verdict share one stream, stderr (2.28.0, a stranger's run: an agent's
@@ -670,7 +679,9 @@ exec 1>&2
 # the hook to hold it); lines inside fenced code blocks are exempt, a box-drawn mockup is
 # not prose. Width: two kinds of line cannot be wrapped and are exempt: markdown table
 # rows, and lines holding one unbreakable token of 60+ characters (URLs, `[path:line]`).
+IFS=$nl; set -f
 for f in $docs; do
+    unset IFS; set +f
     # Typography is rule 11's; the width is the standard's own, off with [docs] width = 0.
     if want '1 (typography)' 11; then
     if [ "$TYPO" = fail ]; then
@@ -703,6 +714,7 @@ for f in $docs; do
         END { exit bad }' \
         "$f" || fail "lines over $WIDTH cols in $f (above)"
 done
+unset IFS; set +f
 
 # 0. A pending handoff is applied first: a note with its age, never a failure (2.16.2). A
 # failure was cleared by moving or deleting the file (2.10.0, an adopter parked one outside
@@ -785,11 +797,10 @@ if want 5 16; then
 if [ -f DESIGN.md ]; then
     cited=""
     for f in docs/journal/[0-9]*.md POSTMORTEM.md TASKS.md spikes/*/RESULTS.md; do
-        [ -f "$f" ] && cited="$cited $f"
+        [ -f "$f" ] && cited="$cited$f$nl"
     done
     if [ -n "$cited" ]; then
-        # shellcheck disable=SC2086
-        for id in $(grep -ohE '(^|[^[:alnum:]_:])D-[0-9]{2,}' $cited \
+        for id in $(grepin "$cited" -ohE '(^|[^[:alnum:]_:])D-[0-9]{2,}' \
                     | grep -oE 'D-[0-9]+' | sort -u); do
             grep -q "^| $id |" DESIGN.md \
                 || fail "$id cited but not in DESIGN decisions ledger"
@@ -798,17 +809,24 @@ if [ -f DESIGN.md ]; then
 else skip "DESIGN.md absent"; fi
 fi # check 5
 
+# A string `[checks] not_ids` lists is no id, in checks 5b and 21: a product name shaped like one, `B-52`
+# (2.33.0, D-024, from an outside contributor's patch). nids <ids...>: the ids it does not list, one a line.
+nids() {
+    for id in "$@"; do case " $S_checks_not_ids " in *" $id "*) ;; *) printf '%s\n' "$id" ;; esac; done
+}
+
 # 5b. Every B-n (a benchmark, rule 16) cited in the same files has a `| B-n |` row in a doc
 # with a "Benchmarks by id" heading. `<repo>:B-n` and another document's `<prefix>:B-n`
 # are skipped, and so is a B-n inside a longer id (`PK-B-000`) (2.15.0, from an adopter's
-# request; owner, 2026-10-20).
+# request; owner, 2026-10-20), and so is a string `[checks] not_ids` lists.
 if want 5b 16; then
 bcited=""
 for f in docs/journal/[0-9]*.md POSTMORTEM.md TASKS.md spikes/*/RESULTS.md; do
-    [ -f "$f" ] && bcited="$bcited $f"
+    [ -f "$f" ] && bcited="$bcited$f$nl"
 done
+bids=$([ -n "$bcited" ] && grepin "$bcited" -ohE '(^|[^[:alnum:]_:-])B-[0-9]+' | grep -oE 'B-[0-9]+' | sort -u)
 # shellcheck disable=SC2086
-bids=$([ -n "$bcited" ] && grep -ohE '(^|[^[:alnum:]_:-])B-[0-9]+' $bcited | grep -oE 'B-[0-9]+' | sort -u)
+bids=$(nids $bids)
 if [ -n "$bids" ]; then
     bdocs=$(if [ "$in_git" -eq 1 ]; then git ls-files '*.md'; else find . -xdev -name '*.md' ! -path './.git/*' \
         | sed 's|^\./||'; fi | while IFS= read -r f; do
@@ -817,8 +835,7 @@ if [ -n "$bids" ]; then
         fail "$(echo $bids | tr ' ' ',') cited but no doc has a \"Benchmarks by id\" table (rule 16)"
     else
         for id in $bids; do
-            # shellcheck disable=SC2086
-            grep -qE "^\| *$id *\|" $bdocs || fail "$id cited but not in the Benchmarks by id table ($bdocs)"
+            grepin "$bdocs" -qE "^\| *$id *\|" || fail "$id cited but not in the Benchmarks by id table ($bdocs)"
         done
     fi
 fi
@@ -1075,7 +1092,9 @@ fi # check 12
 # authorship: an odd count of " before it, or more opening than closing curly quotes (2.25.0, an
 # adopter: the owner quoted verbatim in a journal, where rewording would falsify the record).
 if want 13 27; then
+IFS=$nl; set -f
 for f in $docs; do
+    unset IFS; set +f
     awk -v f="$f" '
         function quoted(b,    t, q, o, c) {
             t = b; q = gsub(/"/, "", t); t = b; o = gsub(/\342\200\234/, "", t); t = b; c = gsub(/\342\200\235/, "", t)
@@ -1089,6 +1108,7 @@ for f in $docs; do
                   break }
               off += RSTART + RLENGTH - 2; s = substr(s, RSTART + RLENGTH - 1) } }' "$f"
 done
+unset IFS; set +f
 fi # check 13
 
 # 14. A generated STATUS.md (a dashboard's) is never tracked: a note when git tracks it
@@ -1318,10 +1338,11 @@ fi # check 20
 if want 21 38; then
 wcited=""
 for f in DESIGN.md TASKS.md TODO_human.md POSTMORTEM.md docs/journal/[0-9]*.md; do
-    [ -f "$f" ] && wcited="$wcited $f"
+    [ -f "$f" ] && wcited="$wcited$f$nl"
 done
+wids=$([ -n "$wcited" ] && grepin "$wcited" -ohE '(^|[^[:alnum:]_:-])W-[0-9]+' | grep -oE 'W-[0-9]+' | sort -u)
 # shellcheck disable=SC2086
-wids=$([ -n "$wcited" ] && grep -ohE '(^|[^[:alnum:]_:-])W-[0-9]+' $wcited | grep -oE 'W-[0-9]+' | sort -u)
+wids=$(nids $wids)
 for id in $wids; do
     grep -qE "^\| *$id *\|" DESIGN.md 2>/dev/null \
         || fail "$id cited but DESIGN.md's Walkthroughs table has no row for it (rule 38)"

@@ -6,6 +6,7 @@ is in the private standard; this journal starts with the public cut.
 ## Index (newest first)
 | #    | date       | title | commits | decisions |
 |------|------------|-------|---------|-----------|
+| 0007 | 2026-12-15 | The eighth cut, 2.33.0: rule 43, the step format, a shorter upgrade handoff | this | D-026 |
 | 0006 | 2026-12-15 | The seventh cut, 2.32.0: one text per rule, a handoff removed at its hash | this | D-025 |
 | 0005 | 2026-12-15 | The sixth cut, 2.31.0: the kit on macOS | this | D-024 |
 | 0004 | 2026-12-08 | The fifth cut, 2.30.0: rule 42 in bytes, rule 41 without heredocs | this, 5636736, c4fe055 | D-023 |

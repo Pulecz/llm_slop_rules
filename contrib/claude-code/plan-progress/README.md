@@ -53,6 +53,15 @@ is the `standardDir` option, by default `llm_slop_rules` beside the project root
 Tick each step before the next step's commit: the time goes to the step whose tick moves, so
 a late tick inflates it.
 
+0.8.0. An unearned tick is refused before it runs: an `Edit` or `Write` of the plan file that
+ticks two or more steps at once, that follows the previous tick with no other tool call
+between, or that comes under a minute into the step's work. The refusal quotes the step's
+`done when` (or the whole step) and says how to tick. A step done already, its work gone in with
+another, gets `(early: <why>)` on its ticked line, which passes. The handoff asked to refuse "a
+second tick in one turn"; an unattended plan runs in one turn, so the call count stands for it.
+A tick by `sed -i` through Bash is seen only after it ran and is never refused: tick with Edit
+(rule 26).
+
 `/plan-checkpoint` writes a `## Checkpoint (<date>)` block under the plan's title: done N of M,
 the current step, the last commit and the count of uncommitted files, the steps done. It is
 what a session needs after a compaction, so the re-read is the plan file (about a hundred

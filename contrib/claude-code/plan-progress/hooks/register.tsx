@@ -37,6 +37,7 @@ const planEst = atom({ plugin: 'plan-progress', key: 'planEst' } as const, 0)
 const planWork = atom({ plugin: 'plan-progress', key: 'planWork' } as const, 0)
 const behind = atom({ plugin: 'plan-progress', key: 'behind' } as const, null)
 const median = atom({ plugin: 'plan-progress', key: 'median' } as const, null)
+const callsSinceTick = atom({ plugin: 'plan-progress', key: 'callsSinceTick' } as const, null)
 
 const OWNER_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode'])
 const RECORDS_KEY = 'steps'
@@ -179,6 +180,47 @@ export const tickNote = (workMin: number, waitMin: number, est: number | null, p
 }
 
 export type StepRecord = { at: string; model: string; n: number; est: number | null; work: number; wait: number; host: number }
+
+// An unearned tick is refused (0.8.0; mediadb's handoff of 2026-12-09 ask 1: steps were ticked
+// in a row, each ahead of its work). A tick is a plan-file Edit or Write that turns open steps
+// into done ones. Refused: two or more steps in one edit; a tick with no other tool call since
+// the previous tick; a tick under a minute of work on the step. "A second tick in one turn", as
+// asked, would refuse every tick after the first of an unattended plan, which runs in one turn:
+// the call count stands for it. A ticked line carrying `(early: <why>)` passes every test.
+export const EARLY = /\(early: [^)\s][^)]*\)/
+export const MIN_WORK_MS = 60000
+
+// The items `after` shows done that `before` showed open, matched by their checkbox line's text.
+export const tickedBy = (before: string, after: string): Item[] => {
+  const was = new Set(itemsOf(before).filter(i => !i.done).map(i => i.head))
+  return itemsOf(after).filter(i => i.done && was.has(i.head))
+}
+
+// The text the refusal quotes: the step's `done when` when it has one, else the whole item.
+export const doneWhenOf = (text: string): string => {
+  const m = /done[ -]when:?\s*(.+)$/i.exec(text)
+  const t = (m ? m[1] : text).trim()
+  return t.length > 240 ? `${t.slice(0, 237)}...` : t
+}
+
+// The refusal for a tick, or null when it is earned (or carries a reason).
+export const tickRefusal = (ticked: Item[], workMs: number | null, callsSince: number | null): string | null => {
+  if (ticked.length === 0 || ticked.every(i => EARLY.test(i.text))) return null
+  const why: string[] = []
+  if (ticked.length > 1) why.push(`ticks ${ticked.length} steps in one edit`)
+  if (callsSince === 0) why.push('follows the previous tick with no other tool call between')
+  if (workMs !== null && workMs < MIN_WORK_MS) why.push(`comes ${Math.round(workMs / 1000)} s into the step`)
+  if (why.length === 0) return null
+  return `plan-progress: tick refused: it ${why.join(', and ')}. The step reads: "${doneWhenOf(ticked[0].text)}". ` +
+    'Tick it when that is true, one step per edit; a step already done gets `(early: <why>)` on its line.'
+}
+
+// The plan file's text after an Edit (`old_string` -> `new_string`, once or every time) or a
+// Write; null when the edit would not apply, which the tool itself then reports.
+export const afterEdit = (text: string, old: string, neu: string, all: boolean): string | null => {
+  if (old.length === 0 || !text.includes(old)) return null
+  return all ? text.split(old).join(neu) : text.replace(old, () => neu)
+}
 
 // `(~20 min, 7 in)`: the current step's estimate and how long it has been current.
 export const timing = (estimate: number | null, sinceMs: number | null, nowMs: number): string => {
@@ -349,12 +391,36 @@ const refresh = async ($: Engine): Promise<string | null> => {
   }
 }
 
+const isPlanPath = (filePath: string | undefined, target: string | null): boolean =>
+  !!filePath && !!target && (filePath === target || filePath.endsWith(`/${target.split('/').pop()}`))
+
 const onWrite = async ($: Engine, filePath: string | undefined): Promise<string | null> => {
-  const target = await planFile($)
-  if (filePath && target && (filePath === target || filePath.endsWith(`/${target.split('/').pop()}`))) {
-    return refresh($)
-  }
+  if (isPlanPath(filePath, await planFile($))) return refresh($)
   return null
+}
+
+// Before a plan-file Edit or Write: the refusal when it ticks unearned, else null. Counts the
+// call: a tick resets the count, any other call adds one.
+const checkTick = async ($: Engine, filePath: string | undefined, next: (text: string) => string | null):
+  Promise<string | null> => {
+  const target = await planFile($)
+  if (!isPlanPath(filePath, target) || target === null) {
+    await update($, callsSinceTick, v => (v === null ? null : v + 1))
+    return null
+  }
+  const before = await $.fs.read(target)
+  const after = next(before)
+  const ticked = after === null ? [] : tickedBy(before, after)
+  if (ticked.length === 0) {
+    await update($, callsSinceTick, v => (v === null ? null : v + 1))
+    return null
+  }
+  const t = await nowMs($)
+  const start = await read($, nowSince)
+  const work = t === null || start === null ? null : t - start - (await read($, waitMs))
+  const refusal = tickRefusal(ticked, work, await read($, callsSinceTick))
+  if (refusal === null) await update($, callsSinceTick, () => 0)
+  return refusal
 }
 
 const writeCheckpoint = async ($: Engine, compact: boolean): Promise<string> => {
@@ -476,6 +542,7 @@ export const register: Register = (on, options) => {
       await update($, planPath, () => path)
       await update($, planSession, () => id)
       await update($, doneAtLastCommit, () => null)
+      await update($, callsSinceTick, () => null)
       await update($, openSteps, () => null)
       await update($, planEst, () => 0)
       await update($, planWork, () => 0)
@@ -496,14 +563,19 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // Never in the way of an edit: a failure in the bookkeeping passes the call through.
+  // Never in the way of an edit: a failure in the bookkeeping passes the call through. An
+  // unearned tick is refused before it runs (0.8.0).
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
+    const refusal = await checkTick($, e.file_path, text => afterEdit(text, e.old_string, e.new_string, e.replace_all === true))
+    if (refusal !== null) return { deny: refusal }
     const ran = await next(e)
     const note = await onWrite($, e.file_path)
     if (note === null || 'deny' in ran || ran.isError) return ran
     return { ...ran, context: [...(ran.context ?? []), note] }
   }).catch(($, e, next) => next(e))
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
+    const refusal = await checkTick($, e.file_path, () => e.content)
+    if (refusal !== null) return { deny: refusal }
     const ran = await next(e)
     const note = await onWrite($, e.file_path)
     if (note === null || 'deny' in ran || ran.isError) return ran
@@ -513,6 +585,7 @@ export const register: Register = (on, options) => {
   // band stuck at its start count for a whole turn (2026-10-07). One read of a small file.
   // Bash time counts as host time for the step under way.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    await update($, callsSinceTick, v => (v === null ? null : v + 1))
     const t0 = await nowMs($)
     const ran = await next(e)
     const t1 = await nowMs($)

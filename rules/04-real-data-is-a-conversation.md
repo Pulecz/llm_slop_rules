@@ -7,7 +7,9 @@ script that can be rerun and logs to a report the session reads back. Tiny local
 full-scale run on the owner's data is the owner's call.
 The owner's part is an `H-n` item in `TODO_human.md` (rule 21), written as numbered steps and printed in
 chat the moment it is made; every later message on it says "step N of M" and lists what remains. Each step:
-- holds only what the owner's hands must do, never a pointer to RUN.md or another long document; building,
+- is printed in chat as `Step N of M`, the action first, the literal text to type or paste alone in its
+  fenced block, then `you should see:` and what shows; a step that needs an earlier one's result says which;
+- holds only what the owner's hands must do, never a pointer into a file, RUN.md or another document; building,
   reading results, running summaries and comparing numbers stay with the session wherever it may read the
   data, so "report back" shrinks to "say done, plus anything odd"; a check asks for normal use only, never
   typing by rules or counting;
@@ -38,6 +40,8 @@ break something. A conversation lets the agent see the output and fix the next s
 - 2026-10-13: a variable set in a step two days earlier was empty in a new terminal; a copy went
   to the wrong account, and the owner concluded a password was forgotten.
 - 2026-10-29 and 2026-11-30: a comma after a typed value was copied with it, twice.
+- 2026-12-09: an adopter's owner asked for one format for every step they run: `Step N of M`, the action first,
+  the text alone in its fence, `you should see:`, the earlier step named, never a pointer into a file.
 
 ## How it is checked
 `docs-check` check 12 notes an `H-n` that points to a RUN.md or uses a variable no step of it

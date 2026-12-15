@@ -27,6 +27,8 @@ declare module 'claude-code' {
       planWork: number
       behind: string | null
       median: number | null
+      // Tool calls since the last tick; null before the first (0.8.0).
+      callsSinceTick: number | null
     }
   }
 }

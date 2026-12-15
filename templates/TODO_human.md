@@ -8,9 +8,11 @@ item once it is done. Results go to the journal or DESIGN, never back into this 
 `git log` is the history.
 
 Item shape: id `H-n` | date added | what it unblocks (`T-nnn`, `Q-n`, `O-n`, `Sn`) | one
-line of what and why | numbered steps, each with its command inline and how to do it (a line to
-type or paste alone on its own line, nothing after its closing backtick; key names inline), only
-what the owner's hands must do, never a pointer to RUN.md, literal values only (no variable
+line of what and why | numbered steps, each printed in chat as `Step N of M`: the action first,
+the literal text to type or paste alone in its fenced block (a short value alone on its line,
+nothing after its closing backtick; key names inline), then `you should see:` and what shows, an
+earlier step it needs named; only what the owner's hands must do, never a pointer into a file or
+RUN.md, literal values only (no variable
 set in an earlier step or session), never a secret (a password is restated in chat, never
 written here), an item to listen to or watch giving each candidate its own file and its own
 play command (never one combined file with start times) | what to report back, only for what
@@ -19,8 +21,8 @@ another session asks the owner for itself (a bench service's plan) is not an ite
 
 ## Run now
 - **H-1** (YYYY-MM-DD, unblocks <T-nnn>) <what and why, one line>
-  1. <step: the command inline, or the physical action, and how to do it>
-  2. <step>
+  1. <step 1 of M: the action first; the text to type alone in a fenced block; you should see: what shows>
+  2. <step 2 of M, naming the earlier step it needs>
   Report back: <say done, plus anything odd; a number only when the LLM cannot read it>
 
 ## Parked

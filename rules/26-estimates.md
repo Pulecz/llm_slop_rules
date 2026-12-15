@@ -12,25 +12,28 @@ and the new estimate; under: the ratio, the rest re-estimated), never a separate
 owner stops a plan, the session never does, and a complaint about time is a demand for estimates and
 reports. Approval covers the steps written: a step that yields more steps or a question sitting states
 their count and time on its line, hands the list back when it runs, and none of them runs before the
-owner's yes. Questions are settled before approval: every unclear point of every step is asked, and a yes
-a step will need (a browser or device run, a system action, a release) is written into the plan. A step
+owner's yes. Questions are settled before approval: every unclear point of every step is asked, and a yes a
+step will need (a browser or device run, a system action, a release) is written into the plan. A step
 Claude Code can hold or refuse (an edit to its own mods, hooks or settings; a write outside the repo; a
 history rewrite; a subagent) is named with what happens then; a hold never stops the plan, and the held
-action goes to the end summary with its command. A choice made while building that keeps a step's stated
-outcome is the session's call, logged with its reason, never asked. Mid-plan only a serious question is
-asked (a step cannot reach its outcome; a change the owner could not see to a key, a default, a file the
-program writes or a documented behaviour), said to be a planning miss: at once when its answer could change
-what the other steps build, else after the steps that do not depend on it. Nothing is asked at the plan's
-end: grown scope, a problem found or a choice left open is never added by the session; it goes into the end
-summary, and the next session's planning asks it. No answer adds a step; the work it implies is a TASKS row
-for the next plan. A defect a written step's own test finds is that step's work, not grown scope. A ruling
-on cost, size, cadence or measurement says what to record, never when to stop: work the owner asked for is
-never pushed to "a fresh session"; the measurement is the deltas around the work, "continue" means in this
-session, and a worry about context cost is one line in the reply at most. The session-close block, and the
-report above it, are not plan steps (the checklist covers the work, they tell it); no tool call follows
-them, so a plan that carries the report anyway ticks it before the report is written. Tick with the Edit
-tool, never a shell edit the harness's file tracking cannot see; the plan-approval call goes after a
-confirmed successful plan write, never in the same parallel batch.
+action goes to the end summary with its command. A choice that changes what a user sees, types or receives
+(a message, a command, a default, an output) is asked before approval, with a recommendation; a rule the
+owner states for the program is restated in plain words and confirmed before its edge cases are planned. A
+choice made while building that keeps a step's stated outcome and that no user sees is the session's call,
+logged with its reason, never asked. Mid-plan only a serious question is asked (a step cannot reach its
+outcome; a change the owner could not see to a key, a default, a file the program writes or a documented
+behaviour), said to be a planning miss: at once when its answer could change what the other steps build,
+else after the steps that do not depend on it. Nothing is asked at the plan's end: grown scope, a problem
+found or a choice left open is never added by the session; it goes into the end summary, and the next
+session's planning asks it. No answer adds a step; the work it implies is a TASKS row for the next plan. A
+defect a written step's own test finds is that step's work, not grown scope. A ruling on cost, size,
+cadence or measurement says what to record, never when to stop: work the owner asked for is never pushed to
+"a fresh session"; the measurement is the deltas around the work, "continue" means in this session, and a
+worry about context cost is one line in the reply at most. The session-close block, and the report above
+it, are not plan steps (the checklist covers the work, they tell it); no tool call follows them, so a plan
+that carries the report anyway ticks it before the report is written. Tick with the Edit tool, never a
+shell edit the harness's file tracking cannot see; the plan-approval call goes after a confirmed successful
+plan write, never in the same parallel batch.
 
 ## Why
 Without estimates the human learns the size of the work only by asking, and a plan approved as
@@ -46,6 +49,8 @@ five steps can quietly become forty-five.
   history rewrite, a subagent); the human came back to a plan stopped short ("that decision should
   have come in the plan"). Edits to the harness's own extensions went unjudged by its auto mode in
   43% of cases, against 0.1% of other calls.
+- 2026-12-09: choices users would see (a new behavior and its edge rules) were taken as the session's call, and
+  the owner's rule was built on before it was restated.
 - Calibration across 10,716 steps (2026-12-08): a step takes a median 0.14 of its estimate, a step
   dominated by host commands 0.26. `tools/research/plan_timing.py` measures your own transcripts.
 

@@ -27,6 +27,9 @@
 ## Repo file only, forks: upstream-owned docs and vendored code the check never reads; a
 ## trailing slash is a directory prefix, "vendor/x/". README "Adopting in a FORK".
 # skip = []
+## Repo file only: strings shaped like a benchmark or walkthrough id that are none, a product
+## name such as "B-52"; checks 5b and 21 do not read them as ids.
+# not_ids = []
 
 [commits]
 ## Public projects: their commit address; the pre-commit hook then refuses a commit from
@@ -90,6 +93,9 @@
 ## placeholder, settings and width checks belong to no rule and always run. The commit-msg
 ## hook's checks are rules 15 (the tier 1 bound), 5 (the journal entry), 10 (the labels).
 # adopted = "all"
+## Repo file only: the opt-in rules this repo carries, by number; docs/rules.md holds one only
+## when it is listed here.
+# opt_in = []
 
 [auditer]
 ## Global file only: the audit tool's checkout, whose fast pass the pre-commit hook runs

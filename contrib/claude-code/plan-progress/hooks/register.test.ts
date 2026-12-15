@@ -2,8 +2,9 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import {
-  applyCheckpoint, asEntry, bar, behindText, checkpointBlock, composeText, estimateOf, isGitCommit, medianOf, nudgeText,
-  openStepsOf, parse, planKey, semverLt, stampOf, standardDirOf, tickNote, timing,
+  afterEdit, applyCheckpoint, asEntry, bar, behindText, checkpointBlock, composeText, doneWhenOf, estimateOf, isGitCommit,
+  itemsOf, medianOf, nudgeText, openStepsOf, parse, planKey, semverLt, stampOf, standardDirOf, tickedBy, tickNote,
+  tickRefusal, timing,
 } from './register'
 
 test('parse counts ticked and open steps and names the next one', async () => {
@@ -311,4 +312,78 @@ test('a tick after a dialog counts the dialog as owner wait and the rest as work
   const note = ctx === undefined ? '' : ctx.join(' ')
   expect(note.includes('3.0 min of work against ~10 (0.30x)')).toBe(true)
   expect(note.includes('2.0 min waiting on the owner')).toBe(true)
+})
+
+test('tickedBy names the steps an edit ticks; afterEdit applies once or every time', async () => {
+  const before = '# p\n- [x] 1. a\n- [ ] 2. b\n- [ ] 3. c\n'
+  expect(tickedBy(before, before.replace('- [ ] 2', '- [x] 2')).map(i => i.head)).toEqual(['2. b'])
+  expect(tickedBy(before, before.replace('- [ ] 2', '- [x] 2').replace('- [ ] 3', '- [x] 3')).length).toBe(2)
+  expect(tickedBy(before, before.replace('- [x] 1', '- [ ] 1')).length).toBe(0)
+  expect(afterEdit('a b a', 'a', 'x', false)).toBe('x b a')
+  expect(afterEdit('a b a', 'a', 'x', true)).toBe('x b x')
+  expect(afterEdit('a $& a', '$&', '$1', false)).toBe('a $1 a')
+  expect(afterEdit('a b', 'z', 'x', false)).toBe(null)
+})
+
+test('tickRefusal names each reason and quotes the done-when; (early: why) passes', async () => {
+  const one = itemsOf('- [x] 2. b (~10 min)\n  - done when: the suite is green\n')
+  expect(doneWhenOf(one[0].text)).toBe('the suite is green')
+  expect(tickRefusal(one, 120000, 3)).toBe(null)
+  const fast = tickRefusal(one, 20000, 3) ?? ''
+  expect(fast.includes('comes 20 s into the step')).toBe(true)
+  expect(fast.includes('"the suite is green"')).toBe(true)
+  expect((tickRefusal(one, 120000, 0) ?? '').includes('no other tool call between')).toBe(true)
+  const two = itemsOf('- [x] 2. b\n- [x] 3. c\n')
+  expect((tickRefusal(two, 120000, 3) ?? '').includes('ticks 2 steps in one edit')).toBe(true)
+  expect(tickRefusal(itemsOf('- [x] 2. b (early: done in step 1)\n'), 1000, 0)).toBe(null)
+  expect(tickRefusal(itemsOf('- [x] 2. b (early: )\n'), 1000, 0) === null).toBe(false)
+  expect(tickRefusal([], 0, 0)).toBe(null)
+})
+
+const EDIT_OK = (old: string, neu: string) => ({
+  result: { filePath: '/plans/p.md', oldString: old, newString: neu, originalFile: null, structuredPatch: [],
+    userModified: false, replaceAll: false },
+})
+
+test('an Edit that ticks unearned is refused before it runs; an earned one passes', async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  let text = '# plan\n- [ ] 1. one (~10 min)\n- [ ] 2. two (~10 min)\n- [ ] 3. three (~10 min)\n'
+  let edits = 0
+  mock.store(on, { 'plan:/proj': { path: '/plans/p.md', session: 'S1' } })
+  on('session.root', async () => ({ value: '/proj' }))
+  on('session.id', async () => ({ value: 'S1' }))
+  on('session.model', async () => ({ value: 'claude-test' }))
+  on('fs.read', async () => ({ value: text }))
+  on('ui.status', async () => ({ value: undefined }))
+  on('tool.call', { tool: 'Bash' }, async () => BASH_OK)
+  on('tool.call', { tool: 'Edit' }, async ($, e) => {
+    const ed = e as { old_string: string; new_string: string }
+    text = text.replace(ed.old_string, () => ed.new_string)
+    edits++
+    return EDIT_OK(ed.old_string, ed.new_string)
+  })
+  const tick = (n: string) => $.tool.call({ tool: 'Edit', file_path: '/plans/p.md', old_string: `- [ ] ${n}.`,
+    new_string: `- [x] ${n}.` })
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await clock.advance(20000)
+  const early = await tick('1')
+  expect('deny' in early && early.deny.includes('comes 20 s into the step')).toBe(true)
+  expect(edits).toBe(0)
+  await clock.advance(60000)
+  const ok = await tick('1')
+  expect('deny' in ok).toBe(false)
+  expect(edits).toBe(1)
+  await clock.advance(120000)
+  const again = await tick('2')
+  expect('deny' in again && again.deny.includes('no other tool call between')).toBe(true)
+  await $.tool.call({ tool: 'Bash', command: 'make check' })
+  const both = await $.tool.call({ tool: 'Edit', file_path: '/plans/p.md',
+    old_string: '- [ ] 2. two (~10 min)\n- [ ] 3.', new_string: '- [x] 2. two (~10 min)\n- [x] 3.' })
+  expect('deny' in both && both.deny.includes('ticks 2 steps in one edit')).toBe(true)
+  const reasoned = await $.tool.call({ tool: 'Edit', file_path: '/plans/p.md', old_string: '- [ ] 2. two (~10 min)',
+    new_string: '- [x] 2. two (~10 min) (early: its work went in with step 1)' })
+  expect('deny' in reasoned).toBe(false)
+  expect(edits).toBe(2)
+  const other = await $.tool.call({ tool: 'Edit', file_path: '/proj/README.md', old_string: 'a', new_string: 'b' })
+  expect('deny' in other).toBe(false)
 })

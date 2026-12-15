@@ -158,6 +158,17 @@ seed_state() {
     else printf 'seed\t%s prompts\t%s' "$n" "$kind"; fi
 }
 is_clone() { [ -f "$1/VERSION" ] && [ -f "$1/templates/CLAUDE.md" ] && [ -f "$1/tools/handoff.sh" ]; }
+# kitted <dir>: the repo follows another kit: a `Kit:` line in its CLAUDE.md or README.md, a learn_ or research_ name
+# that is not research_game, or a reeve.toml `standard` naming a kit other than this standard. Read before the pre-1.0
+# match (2.33.0, a civic budgeting study's handoff: a research kit's repo with DESIGN.md and JOURNAL.md was called
+# pre-1.0 and handed an upgrade).
+kitted() {
+    grep -q '^Kit: ' "$1/CLAUDE.md" "$1/README.md" 2>/dev/null && return 0
+    case "$(basename "$1")" in research_game*) ;; learn_*|research_*) return 0 ;; esac
+    ks=$(sed -n 's/^standard *= *"\([^"]*\)".*/\1/p' "$1/reeve.toml" 2>/dev/null | head -n 1)
+    case $ks in "" | llm_vibecoding_standard | llm_slop_rules | none) return 1 ;; esac
+    return 0
+}
 roots | while IFS= read -r d; do
     f=$d/CLAUDE.md
     # A DESIGN.md without a CLAUDE.md counts at a git root only (2.25.0: nine such repos were due unseen).
@@ -175,12 +186,11 @@ $(basename "$d")
     v=$(grep -o '^Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v[0-9.]*' "$f" 2>/dev/null | grep -o '[0-9][0-9.]*$')
     ss=
     if [ -z "$v" ]; then
+        kitted "$d" && continue   # kits keep their own repos
         if [ -f "$f" ] && [ -f "$d/DESIGN.md" ] && [ -f "$d/JOURNAL.md" ]; then v=pre-1.0
         else
-            # Not adopted: only the table and --due read the trigger; kits keep their own repos.
+            # Not adopted: only the table and --due read the trigger.
             { [ "$table" -eq 1 ] || [ "$only_due" -eq 1 ]; } || continue
-            grep -q '^Kit: ' "$f" 2>/dev/null && continue
-            case "$(basename "$d")" in research_game*) ;; learn_*|research_*) continue ;; esac
             ss=$(seed_state "$d")
             v=$(printf '%s' "$ss" | cut -f1)
         fi

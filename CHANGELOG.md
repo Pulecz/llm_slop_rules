@@ -3,6 +3,29 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.33.0] - 2026-12-15
+### Added
+- Rule 43, on trial: a blocked task stops at the blocker, and a reported owner item stops the turn (D-026). Two
+  adopters' sessions went on alone: one cloned and rebuilt a tool the human was fixing, one edited eight files
+  right after a walkthrough.
+- `[checks] not_ids` in standard.toml: strings shaped like a benchmark or walkthrough id that are none, such as a
+  product name; docs-check does not read them as ids.
+### Changed
+- Rule 4: a step handed to the human has one format: `Step N of M`, the action first, the literal text alone in a
+  fenced block, `you should see:`, the steps it depends on named, never a pointer into a file.
+- Rule 19: a write an approved plan's step names is that write's yes; it is asked again only when it changed.
+- Rule 22: a session with no scratchpad makes one with `mktemp -d` outside the repo.
+- Rule 26: a choice that changes what a user sees, types or receives is asked before approval, with a
+  recommendation; the human's rule is restated before its edge cases.
+- Upgrade step 2: a rule line in CLAUDE.md that `docs/rules.md` does not carry is the project's own and stays.
+- The upgrade handoff names the CHANGELOG by path, copies only what it asks, and cuts each step with nothing to do
+  in the repo to one line saying why.
+### Fixed
+- docs-check reads a markdown file whose name has a space as one file.
+### Asked of adopters
+- `make upgrade` rewrites `docs/rules.md`. In CLAUDE.md, by hand from `git diff v2.32.0 v2.33.0 --
+  templates/CLAUDE.md`: rule 43's line. A product name docs-check reads as an id goes into `[checks] not_ids`.
+
 ## [2.32.0] - 2026-12-15
 ### Added
 - `make handoff-done FILE=<name> SHA=<sha256>` (`just handoff-done <name> <sha256>`) removes an applied handoff

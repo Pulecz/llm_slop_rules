@@ -26,7 +26,8 @@ backs included, call it that and never by its name (2.21.0).
    only the tooling is done: start at step 2.
 2. Template text that lives in project-filled files (CLAUDE.md rules, DESIGN sections,
    journal TEMPLATE): `git -C <STANDARD> diff v<FROM> "v$(cat <STANDARD>/VERSION)" -- templates/` and apply the
-   hunks that apply.
+   hunks that apply. Before dropping a rule line of `CLAUDE.md` the diff merged or removed, find its text in
+   `docs/rules.md`: what is not there is this project's own, and stays.
 3. If the project Makefile or justfile referenced the old `check` target, rename it to
    `docs-check`; never chain code checks into it.
 <!-- /stamped -->

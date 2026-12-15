@@ -21,9 +21,8 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   into each one that is behind (`make handoff DRY=1` shows who would get one). The project's own session
   applies it first thing: `make upgrade DEST=<repo>` from the checkout refreshes the tooling and bumps the
   stamp, the handoff's steps walk the doc changes, and the session commits and removes the file with `make
-  handoff-done` (rule 24). `docs-check`
-  notes a pending handoff with its age and never fails on it. A project someone else owns is named in
-  `.status-exclude` and upgraded by its owner, from their own checkout.
+  handoff-done` (rule 24). `docs-check` notes a pending handoff with its age and never fails on it. A project
+  someone else owns is named in `.status-exclude` and upgraded by its owner, from their own checkout.
   Reason: 2026-10-06, 32 of 43 adopters were behind and four tags had never reached them.
 <!-- /rule -->
 <!-- rule:15 -->
@@ -131,10 +130,13 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   NEW. A code step's approach is read against the functions and lines it names before the plan is approved;
   one not read so is marked UNVERIFIED on its step line. A check the session asks the owner to let it run (a
   browser, a device) is read first, so a failed run of the session's own making does not cost the owner a
-  second yes. Every defect an audit or review records cites its evidence (`path:line`, or a command and its
-  output) or is marked UNVERIFIED.
+  second yes. A write an approved plan's step names (a file outside the repo, a handoff, a release, a
+  command handed over) has its yes in that approval: the step says what it writes and where, never that it
+  will be "asked alone", and the write is asked again only when it changed from what the step said. Every
+  defect an audit or review records cites its evidence (`path:line`, or a command and its output) or is
+  marked UNVERIFIED.
   Reason: 2026-09-06, an audit called failures silent where the scripts already exited nonzero; 2026-12-04,
-  a step said where to move code it had not read.
+  a step said where to move code it had not read; 2026-12-09, a write an approved plan named was asked again.
 <!-- /rule -->
 <!-- rule:26 -->
 - **Rule 26: Every plan step carries an estimate in minutes, and an overrun is said, never a stop.**
@@ -150,28 +152,31 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   owner stops a plan, the session never does, and a complaint about time is a demand for estimates and
   reports. Approval covers the steps written: a step that yields more steps or a question sitting states
   their count and time on its line, hands the list back when it runs, and none of them runs before the
-  owner's yes. Questions are settled before approval: every unclear point of every step is asked, and a yes
-  a step will need (a browser or device run, a system action, a release) is written into the plan. A step
+  owner's yes. Questions are settled before approval: every unclear point of every step is asked, and a yes a
+  step will need (a browser or device run, a system action, a release) is written into the plan. A step
   Claude Code can hold or refuse (an edit to its own mods, hooks or settings; a write outside the repo; a
   history rewrite; a subagent) is named with what happens then; a hold never stops the plan, and the held
-  action goes to the end summary with its command. A choice made while building that keeps a step's stated
-  outcome is the session's call, logged with its reason, never asked. Mid-plan only a serious question is
-  asked (a step cannot reach its outcome; a change the owner could not see to a key, a default, a file the
-  program writes or a documented behaviour), said to be a planning miss: at once when its answer could change
-  what the other steps build, else after the steps that do not depend on it. Nothing is asked at the plan's
-  end: grown scope, a problem found or a choice left open is never added by the session; it goes into the end
-  summary, and the next session's planning asks it. No answer adds a step; the work it implies is a TASKS row
-  for the next plan. A defect a written step's own test finds is that step's work, not grown scope. A ruling
-  on cost, size, cadence or measurement says what to record, never when to stop: work the owner asked for is
-  never pushed to "a fresh session"; the measurement is the deltas around the work, "continue" means in this
-  session, and a worry about context cost is one line in the reply at most. The session-close block, and the
-  report above it, are not plan steps (the checklist covers the work, they tell it); no tool call follows
-  them, so a plan that carries the report anyway ticks it before the report is written. Tick with the Edit
-  tool, never a shell edit the harness's file tracking cannot see; the plan-approval call goes after a
-  confirmed successful plan write, never in the same parallel batch.
+  action goes to the end summary with its command. A choice that changes what a user sees, types or receives
+  (a message, a command, a default, an output) is asked before approval, with a recommendation; a rule the
+  owner states for the program is restated in plain words and confirmed before its edge cases are planned. A
+  choice made while building that keeps a step's stated outcome and that no user sees is the session's call,
+  logged with its reason, never asked. Mid-plan only a serious question is asked (a step cannot reach its
+  outcome; a change the owner could not see to a key, a default, a file the program writes or a documented
+  behaviour), said to be a planning miss: at once when its answer could change what the other steps build,
+  else after the steps that do not depend on it. Nothing is asked at the plan's end: grown scope, a problem
+  found or a choice left open is never added by the session; it goes into the end summary, and the next
+  session's planning asks it. No answer adds a step; the work it implies is a TASKS row for the next plan. A
+  defect a written step's own test finds is that step's work, not grown scope. A ruling on cost, size,
+  cadence or measurement says what to record, never when to stop: work the owner asked for is never pushed to
+  "a fresh session"; the measurement is the deltas around the work, "continue" means in this session, and a
+  worry about context cost is one line in the reply at most. The session-close block, and the report above
+  it, are not plan steps (the checklist covers the work, they tell it); no tool call follows them, so a plan
+  that carries the report anyway ticks it before the report is written. Tick with the Edit tool, never a
+  shell edit the harness's file tracking cannot see; the plan-approval call goes after a confirmed successful
+  plan write, never in the same parallel batch.
   Reason: 2026-10-11, four "small tasks" and an 8-step plan ran two hours with no estimate, and the session
   then read the complaint as a stop; 2026-11-22, a plan approved as 5 steps grew to 45; 2026-12-03, a 5-step
-  plan asked three questions mid-run.
+  plan asked three questions mid-run; 2026-12-09, choices users would see were taken as the session's call.
 <!-- /rule -->
 <!-- rule:4 -->
 - **Rule 4: Real-data and real-device work is a conversation, never a copy-paste list.**
@@ -182,7 +187,9 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   full-scale run on the owner's data is the owner's call.
   The owner's part is an `H-n` item in `TODO_human.md` (rule 21), written as numbered steps and printed in
   chat the moment it is made; every later message on it says "step N of M" and lists what remains. Each step:
-  - holds only what the owner's hands must do, never a pointer to RUN.md or another long document; building,
+  - is printed in chat as `Step N of M`, the action first, the literal text to type or paste alone in its
+    fenced block, then `you should see:` and what shows; a step that needs an earlier one's result says which;
+  - holds only what the owner's hands must do, never a pointer into a file, RUN.md or another document; building,
     reading results, running summaries and comparing numbers stay with the session wherever it may read the
     data, so "report back" shrinks to "say done, plus anything odd"; a check asks for normal use only, never
     typing by rules or counting;
@@ -200,7 +207,8 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   its item sets, and a RUN.md with more than five lines in fences unless its spike's RESULTS.md holds a verdict
   (check 12).
   Reason: 2026-10-10, a long script of commands to paste failed twice and the spike then passed in 20 minutes
-  as a conversation; 2026-10-13, a variable set two days earlier was empty in a new terminal.
+  as a conversation; 2026-10-13, a variable set two days earlier was empty in a new terminal; 2026-12-09, an
+  adopter's owner asked for one format for every step.
 <!-- /rule -->
 <!-- rule:21 -->
 - **Rule 21: TODO_human.md is a queue, not a log.**
@@ -360,7 +368,9 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   that prompts fails at once instead of waiting forever.
   The session's ad-hoc commands (probes, one-off checks, breakage runs) never delete: a probe is a script file
   in the session's scratchpad, run by its path, each run in a fresh `mktemp -d` directory that it leaves
-  there, and damage a probe needs is a `mv` aside. Deleting stays in project code that its tests cover.
+  there, and damage a probe needs is a `mv` aside. Deleting stays in project code that its tests cover. A
+  session the harness gives no scratchpad makes one with `mktemp -d` outside the repo at its first probe, says
+  its path, and uses it the same way.
   Reason: 3,061 "no matches found" aborts from unquoted globs (2026-09..10); a background test waited 1 h
   50 min on a prompt (2026-10-20); a probe ending in `rm -rf` the owner had to confirm (2026-11-26).
 <!-- /rule -->
@@ -514,6 +524,21 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   the check with it.
   Reason: a refused Makefile edit was sent again, re-routed through a script, and three edits ran while the
   owner said stop; a heredoc that deleted nothing was denied by Claude Code's removal check (2026-12-08).
+<!-- /rule -->
+<!-- rule:43 -->
+- **Rule 43: A blocked task stops at the blocker, and a reported owner item stops the turn.**
+  Trial. When the asked work cannot go on (a tool missing or broken, a missing dependency, a permission, a
+  service down), the session names the blocker, quotes the decisive line, names the fix it would suggest, and
+  stops. It does not fix, rebuild, clone, download, install or route around the blocker unless the owner asks:
+  the owner's own fix is often one command, and may already be running. After the owner reports the result of
+  an `H-n` or `W-n` item (a walk, a device check, a real-data run), the next message says what it showed (passed
+  or not, what worked, the problems found, the session's own mistakes in the steps), proposes the next work as
+  choices (rule 29), and stops: no edit, commit, test run or real run until the owner picks. The owner's verdict
+  on a walk is input for a proposal, never a go. Both hold with or without auto mode or an approved plan; a
+  failure in the session's own work is not a blocker, and a plan step that names the fix is the owner's ask.
+  Reason: 2026-12-10, a session found a modelling tool broken by a library upgrade and cloned its build recipe
+  instead of saying so, while the owner rebuilt it with one command; 2026-12-09, a session edited eight files
+  for a new behavior right after the owner's walk, none shown first.
 <!-- /rule -->
 <!-- rule:42 -->
 - **Rule 42: CLAUDE.md holds what every request needs, and stays small.**

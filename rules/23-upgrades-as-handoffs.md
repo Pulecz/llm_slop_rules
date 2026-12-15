@@ -6,9 +6,8 @@ llm_slop_rules, `make status` lists the projects (the stamped repos under `PLAYG
 into each one that is behind (`make handoff DRY=1` shows who would get one). The project's own session
 applies it first thing: `make upgrade DEST=<repo>` from the checkout refreshes the tooling and bumps the
 stamp, the handoff's steps walk the doc changes, and the session commits and removes the file with `make
-handoff-done` (rule 24). `docs-check`
-notes a pending handoff with its age and never fails on it. A project someone else owns is named in
-`.status-exclude` and upgraded by its owner, from their own checkout.
+handoff-done` (rule 24). `docs-check` notes a pending handoff with its age and never fails on it. A project
+someone else owns is named in `.status-exclude` and upgraded by its owner, from their own checkout.
 
 ## Why
 A standard that projects copy once drifts: each project stays on the version it was adopted at.

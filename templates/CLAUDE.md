@@ -50,7 +50,7 @@ before the work a rule names (`sed -n '/<!-- rule:N -->/,/<!-- \/rule -->/p' doc
 - **24.** Work for another repo travels as `<source>_handoff.md`, nothing else.
 - **25.** Never kill a process by name or pattern.
 - **26.** Every plan step carries an estimate in minutes, and an overrun is said, never a stop. Calibration
-  (2026-12-15, 11952 steps): a step takes a median 0.14 of its estimate, a step dominated by host commands 0.26.
+  (2026-12-15, 11964 steps): a step takes a median 0.14 of its estimate, a step dominated by host commands 0.26.
 - **27.** No first-person authorship for the owner.
 - **28.** A failure that reached a person or did damage is written down.
 - **29.** A choice offered to the owner argues against every option.
@@ -64,6 +64,7 @@ before the work a rule names (`sed -n '/<!-- rule:N -->/,/<!-- \/rule -->/p' doc
 - **39.** A command handed over deletes nothing at its destination.
 - **41.** A refused call is never sent again as it was, "stop" means no tool call, and a shell command carries no heredoc.
 - **42.** CLAUDE.md holds what every request needs, and stays small.
+- **43.** A blocked task stops at the blocker, and a reported owner item stops the turn.
 <!-- profile:code -->
 - **3.** Spike code is never promoted.
 - **31.** The closest existing tool is searched for and read before the first spike.
