@@ -25,11 +25,23 @@ msg=$1
 rc=0
 adopted=$(sh scripts/check-standard.sh --setting rules.adopted) || exit 1
 want() { [ "$adopted" = all ] || case " $adopted " in *" $1 "*) ;; *) return 1 ;; esac; }
-stat=$(git diff --cached --numstat \
-    | awk '$3 ~ /\.md$/ { next }
-           $3 ~ /(^|\/)(standard\.mk|standard\.just|scripts\/(check-standard|commit-msg)\.sh)$/ { next }
-           $3 ~ /(^|\/)(reeve|standard)\.toml$/ || $3 ~ /\.svg$/ { next }
-           { f++; if ($1 != "-") n += $1 + $2 } END { printf "%d %d", f + 0, n + 0 }')
+# Paths are read whole (2.31.0, an adopter's handoff): `--numstat -z` gives "added<TAB>deleted<TAB>path" per
+# record, and for a rename or copy an empty path followed by the source and the destination records; the
+# destination is the one counted. Plain --numstat wrote a rename as `docs/{a.md => b.md}` and awk cut a path at
+# its first space, so a renamed or spaced *.md counted as code. Bytes, not characters: LC_ALL=C (BSD tr).
+stat=$(git diff --cached --numstat -z | LC_ALL=C tr '\000' '\n' \
+    | LC_ALL=C awk 'BEGIN { FS = "\t" }
+           function tally(p) {
+               if (p ~ /\.md$/) return
+               if (p ~ /(^|\/)(standard\.mk|standard\.just|scripts\/(check-standard|commit-msg)\.sh)$/) return
+               if (p ~ /(^|\/)(reeve|standard)\.toml$/ || p ~ /\.svg$/) return
+               f++; if (a != "-") n += a + d
+           }
+           pend == 2 { pend = 1; next }
+           pend == 1 { pend = 0; tally($0); next }
+           { a = $1; d = $2; p = substr($0, length($1) + length($2) + 3)
+             if (p == "") pend = 2; else tally(p) }
+           END { printf "%d %d", f + 0, n + 0 }')
 f=${stat% *}; n=${stat#* }
 if want 15 && grep -qE '^Tier: *1([^0-9]|$)' "$msg" && [ -n "$(git diff --cached -w --ignore-blank-lines)" ]; then
     FILES=$(sh scripts/check-standard.sh --setting commits.tier1_files) || exit 1

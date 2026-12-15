@@ -63,6 +63,9 @@ fi
 if [ -n "$rules" ]; then
     list=$(printf '%s' "$rules" | sed 's/ $//; s/ /, /g')
     grep -q '^# adopted = "all"$' "$toml" || { echo "adopt: $toml has no '# adopted = \"all\"' line to set" >&2; exit 1; }
-    sed -i "s/^# adopted = \"all\"\$/adopted = [$list]/" "$toml"
+    # No sed -i: BSD sed reads the script as a backup suffix (2.31.0, an adopter on macOS); cat keeps the inode.
+    sed "s/^# adopted = \"all\"\$/adopted = [$list]/" "$toml" > "$toml.tmp" && cat "$toml.tmp" > "$toml"
+    rm -f "$toml.tmp"
+    grep -q '^adopted = \[' "$toml" || { echo "adopt: the adopted list was not written to $toml" >&2; exit 1; }
     echo "adopt: rules $list adopted: CLAUDE.md keeps their lines, docs/rules.md their text, $toml lists them"
 fi

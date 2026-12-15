@@ -3,6 +3,24 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.31.0] - 2026-12-15
+### Fixed
+- The kit runs on macOS's userland (D-024), from an outside contributor's patch series:
+  - docs-check's awk programs parse under the one-true-awk, macOS's `/usr/bin/awk`; byte reads run under
+    `LC_ALL=C`, since BSD `tr` stopped at "Illegal byte sequence".
+  - adopt and upgrade edit through a temp file, not `sed -i`; upgrade says the stamp is bumped only once it reads
+    so.
+  - commit-msg reads `git diff --numstat -z`, so a renamed markdown file, or one with a space in its path, no
+    longer counts as code.
+  - migrate-settings reads `Makefile` and `makefile` once on a case-insensitive disk; status takes BSD `stat` and
+    `wc`, and a folder reached through a symlink.
+- `make upgrade` passes a tooling file byte-equal to the current template, whatever the stamp says.
+### Added
+- Selftest: a case under a one-true-awk (`nawk` on Arch), a case that lists GNU-only calls in the scripts and
+  Makefiles; the suite itself runs on BSD tools.
+### Asked of adopters
+- Nothing. On a Mac the kit now runs as on Linux.
+
 ## [2.30.0] - 2026-12-08
 ### Changed
 - Rule 42 measures bytes, not lines (D-023): check 23 notes a CLAUDE.md over `[docs] claude_bytes` (default

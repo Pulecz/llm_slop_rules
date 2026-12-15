@@ -127,7 +127,9 @@ seed_state() {
     case "$par" in */*_discontinued/*) printf 'discontinued\t-\t-'; return ;; esac
     commits=0; since=0; code=
     set -f
-    if [ "$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" = "$1" ]; then
+    # git prints the physical path; a PLAYGROUND reached through a symlink (/var on macOS) compared unequal and
+    # every repo read as having no commits (2.31.0).
+    if [ "$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$1" && pwd -P)" ]; then
         commits=$(git -C "$1" rev-list --count HEAD 2>/dev/null) || commits=0
         # shellcheck disable=SC2086
         since=$(git -C "$1" log --reverse --diff-filter=A --format=%ct -- $CODE 2>/dev/null | head -n 1)
@@ -204,7 +206,8 @@ $(basename "$d")
     h=-
     for hf in "$d"/*_handoff.md; do
         [ -f "$hf" ] || continue
-        age=$(( ($(date +%s) - $(stat -c %Y "$hf")) / 86400 ))
+        # GNU stat -c, else BSD stat -f (macOS, 2.31.0).
+        mt=$(stat -c %Y "$hf" 2>/dev/null || stat -f %m "$hf"); age=$(( ($(date +%s) - mt) / 86400 ))
         [ "$age" -gt 14 ] && age="${age}d!" || age="${age}d"
         # "~": an upgrade handoff written for an older version than the current one.
         [ "${hf##*/}" = standard_handoff.md ] && ! head -n 1 "$hf" | grep -qF -- "-> $CUR (" && age="$age~"
@@ -230,7 +233,7 @@ else
     ad=$(mktemp)
     awk -F '\t' '$2 !~ /^(seed|due\??|done|abandoned|discontinued)$/' "$tmp" > "$ad"
     printf 'current %s: %s repos, %s behind, %s pre-1.0, %s tooling absent, %s modified, %s with handoff\n' \
-        "$CUR" "$(wc -l < "$ad")" "$(grep -c "	behind	" "$ad")" "$(grep -c "	pre-1.0	" "$ad")" \
+        "$CUR" "$(($(wc -l < "$ad")))" "$(grep -c "	behind	" "$ad")" "$(grep -c "	pre-1.0	" "$ad")" \
         "$(grep -c "	absent	" "$ad")" "$(grep -c "	modified	" "$ad")" "$(grep -cE "	[0-9]+d" "$ad")"
     w() { cut -f2 "$tmp" | grep -cxF "$1"; }
     printf 'not adopted: %s due (make handoff writes them an adoption handoff), %s due? (transcripts short; read them),' \
@@ -256,8 +259,8 @@ else
         live=""; [ "$ln" -gt 0 ] && live=", $ln in a live session, kept ($(hs "$lk"))"
         [ "$un" -gt 0 ] && live="$live, $un of no known session, kept ($(hs "$uk"); read them before removing any)"
         printf 'scratchpads: %s in %s hold %s; over [tmpfs] scratchpad_over (%s): %s idle an hour or more (%s)%s\n' \
-            "$(wc -l < "$scr")" "$SCR" "$(hs "$(awk '{ s += $1 } END { print s + 0 }' "$scr")")" "$lim" "$on" "$(hs "$ok")" \
-            "$live"
+            "$(($(wc -l < "$scr")))" "$SCR" "$(hs "$(awk '{ s += $1 } END { print s + 0 }' "$scr")")" "$lim" \
+            "$on" "$(hs "$ok")" "$live"
         if [ "$on" -gt 0 ]; then
             echo "to free the idle ones, run:"
             printf 'rm -rf --'; for p in $old; do printf ' \\\n    %s' "$p"; done; printf '\n'

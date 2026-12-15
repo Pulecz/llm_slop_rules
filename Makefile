@@ -112,10 +112,12 @@ ifeq ($(ONLY),spikes)
 else
 	@c="$(DEST)/CLAUDE.md"; { [ "$(MERGE)" = 1 ] && [ -e "$$c.standard" ]; } && c="$$c.standard"; \
 	if [ "$(ONLY)" != tooling ]; then \
-		sed -i 's/<STANDARD_VERSION>/$(VERSION)$(if $(filter research,$(PROFILE)), (profile: research))/' "$$c" \
-		&& awk -v keep=$(if $(filter research,$(PROFILE)),0,1) \
+		sed 's/<STANDARD_VERSION>/$(VERSION)$(if $(filter research,$(PROFILE)), (profile: research))/' "$$c" \
+		| awk -v keep=$(if $(filter research,$(PROFILE)),0,1) \
 		'/^<!-- profile:code -->$$/ { skip = !keep; next } /^<!-- \/profile -->$$/ { skip = 0; next } !skip' \
-		"$$c" > "$$c.tmp" && mv "$$c.tmp" "$$c"; fi
+		> "$$c.tmp" && cat "$$c.tmp" > "$$c"; rm -f "$$c.tmp"; \
+		grep -qxF 'Standard: llm_slop_rules v$(VERSION)$(if $(filter research,$(PROFILE)), (profile: research))' "$$c" \
+		|| { echo "adopt: the stamp in $$c was not written" >&2; exit 1; }; fi
 	@if [ -e "$(DEST)/justfile" ] || [ -e "$(DEST)/Justfile" ]; then \
 		j="$(DEST)/standard.just"; { [ "$(MERGE)" = 1 ] && [ -e "$$j" ]; } && j="$$j.standard"; \
 		test ! -e "$$j" || { echo "adopt: refusing to overwrite $$j" >&2; exit 1; }; \
@@ -138,7 +140,9 @@ else
 		cp templates/Makefile "$(DEST)/Makefile" && echo "templates/Makefile -> $(DEST)/Makefile"; \
 	fi
 	@t="$(DEST)/standard.toml"; { [ "$(MERGE)" = 1 ] && [ -e "$$t.standard" ]; } && t="$$t.standard"; \
-	test "$(PROFILE)" != research || sed -i 's/^# width = 128$$/width = 0/' "$$t"; \
+	test "$(PROFILE)" != research || { sed 's/^# width = 128$$/width = 0/' "$$t" > "$$t.tmp" \
+		&& cat "$$t.tmp" > "$$t"; rm -f "$$t.tmp"; grep -qx 'width = 0' "$$t"; } \
+		|| { echo "adopt: width = 0 was not written to $$t" >&2; exit 1; }; \
 	c="$(DEST)/CLAUDE.md"; { [ "$(MERGE)" = 1 ] && [ -e "$$c.standard" ]; } && c="$$c.standard"; \
 	sh tools/adopt-rules.sh "$(if $(filter tooling,$(ONLY)),,$$c)" "$$t" $(RULES); \
 	r="$(DEST)/docs/rules.md"; { [ "$(MERGE)" = 1 ] && [ -e "$$r.standard" ]; } && r="$$r.standard"; \
@@ -155,6 +159,7 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 	for pair in standard.mk:standard.mk scripts/check-standard.sh:check-standard.sh scripts/commit-msg.sh:commit-msg.sh standard.just:standard.just; do \
 		dst="$(DEST)/$${pair%%:*}"; tpl="templates/$${pair#*:}"; \
 		[ -f "$$dst" ] || continue; \
+		! cmp -s "$$tpl" "$$dst" || continue; \
 		k=0; sh tools/known-tooling.sh "$$v" "$${pair#*:}" "$$dst" || k=$$?; \
 		[ $$k -ne 2 ] || [ "$(FORCE)" = 1 ] || { echo "upgrade: cannot tell whether $$dst was edited:" \
 			"v$$v has no tag or sum for $${pair#*:} in this checkout; FORCE=1 overwrites it" >&2; rc=1; continue; }; \
@@ -183,7 +188,11 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 	if [ -f "$(DEST)/standard.mk" ] || { [ ! -e "$(DEST)/justfile" ] && [ ! -e "$(DEST)/Justfile" ]; }; then \
 		cp templates/standard.mk "$(DEST)/standard.mk"; fi; \
 	if [ -f "$(DEST)/standard.just" ] || [ -e "$(DEST)/justfile" ] || [ -e "$(DEST)/Justfile" ]; then cp templates/standard.just "$(DEST)/standard.just"; fi; \
-	sed -i 's/^\(Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v\)[0-9.]*/\1$(VERSION)/' "$(DEST)/CLAUDE.md"; \
+	c="$(DEST)/CLAUDE.md"; sed -E 's/^(Standard: (llm_vibecoding_standard|llm_slop_rules) v)[0-9.]*/\1$(VERSION)/' "$$c" \
+		> "$$c.tmp" && cat "$$c.tmp" > "$$c"; rm -f "$$c.tmp"; \
+	grep -qE '^Standard: (llm_vibecoding_standard|llm_slop_rules) v$(subst .,\.,$(VERSION))([^0-9.]|$$)' "$$c" \
+		|| { echo "upgrade: tooling refreshed, but the stamp in $$c does not read v$(VERSION); set it by hand" >&2; \
+			exit 1; }; \
 	if [ -f "$(DEST)/standard_handoff.md" ]; then \
 		printf '\nStep 1 ran on %s (UTC) (`make upgrade`): tooling refreshed, stamp v%s -> v%s, hook recipe %s.\n%s\n%s\n' \
 			"$$(date -u +%F)" "$$v" '$(VERSION)' "$$hk" "$$mig" \
@@ -218,8 +227,10 @@ check: ## fail on non-ASCII, wide lines, bad shell syntax, shellcheck in shipped
 	if command -v shellcheck >/dev/null; then \
 		shellcheck -s sh -S warning $(wildcard templates/*.sh) \
 			|| { echo "check: shellcheck findings above in a script adopters get" >&2; rc=1; }; \
-	else echo "check: shellcheck is not installed (pacman -S shellcheck)" >&2; rc=1; fi; \
-	just -f templates/standard.just --list >/dev/null || { echo "check: templates/standard.just does not parse" >&2; rc=1; }; \
+	else echo "check: shellcheck is not installed (its package is shellcheck)" >&2; rc=1; fi; \
+	if command -v just >/dev/null; then \
+		just -f templates/standard.just --list >/dev/null || { echo "check: templates/standard.just does not parse" >&2; rc=1; }; \
+	else echo "check: just is not installed (its package is just); templates/standard.just not parsed" >&2; rc=1; fi; \
 	grep -q '^Version: $(VERSION) ' README.md \
 		|| { echo "check: README header is not 'Version: $(VERSION)'" >&2; rc=1; }; \
 	grep -q '^## \[$(VERSION)\] - [0-9]' CHANGELOG.md \

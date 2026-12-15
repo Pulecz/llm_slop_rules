@@ -144,11 +144,15 @@ settings() { # settings <sh|list|get> [section.key]
         perr = "not a value read here: " t " (a quoted string, a whole number, true or false, or a one-line [list])"
     }
     # Does v (parsed as kind) suit key k? Reports at where and returns 0 when not.
-    function typed(k, where, kind, v, raw,    w, a) {
+    # No `?:` chain in a condition or an argument list: the one-true-awk (macOS /usr/bin/awk) refuses forms gawk
+    # takes, and docs-check stopped on a Mac (2.31.0, an adopter on macOS).
+    function typed(k, where, kind, v, raw,    w, a, bad) {
         w = TYPE[k]
-        if (w == "rules" ? !(kind == "list" || (kind == "str" && v == "all")) :
-                (w == "int" || w == "bool" || w == "list") ? kind != w : w == "titles" ? kind != "list" : kind != "str") {
-            err(where, k " wants " WANT[w] ", not " raw); return 0 }
+        if (w == "rules") bad = !(kind == "list" || (kind == "str" && v == "all"))
+        else if (w == "int" || w == "bool" || w == "list") bad = (kind != w)
+        else if (w == "titles") bad = (kind != "list")
+        else bad = (kind != "str")
+        if (bad) { err(where, k " wants " WANT[w] ", not " raw); return 0 }
         if (w == "enum" && index("," ALLOW[k] ",", "," v ",") == 0) {
             a = ALLOW[k]; gsub(/,/, ", ", a); err(where, k " takes one of " a ", not " raw); return 0 }
         if (w == "size" && v !~ /^[0-9]+[KMGT]$/) { err(where, k " wants " WANT[w] ", not " raw); return 0 }
@@ -260,8 +264,8 @@ settings() { # settings <sh|list|get> [section.key]
             for (i = 1; i <= nk; i++) { k = ORDER[i]; n = k; gsub(/\./, "_", n); print "S_" n "=" shq(FIN[k]) }
             print "S_old_used=" shq(oldused); print "S_old_git=" (oldgit ? 1 : 0); exit 0
         }
-        printf "settings: %s; %s\n", repo == "" ? "no standard.toml here" : "read standard.toml", \
-            global == "" ? "no global file (" gpath ")" : "read " global
+        printf "settings: %s; %s\n", (repo == "" ? "no standard.toml here" : "read standard.toml"), \
+            (global == "" ? "no global file (" gpath ")" : "read " global)
         for (i = 1; i <= nk; i++) {
             k = ORDER[i]
             if (FSRC[k] != "" && FIN[k] != DEF[k]) { print "settings: " k " = " show(k, FIN[k]) " (" FSRC[k] ")"; c++ }
@@ -498,9 +502,10 @@ space_note() { # space_note <dir> <threshold> <free|used> <what> <setting>
             : k >= 1048576 ? sprintf("%.1fG", k / 1048576) : sprintf("%.0fM", k / 1024) }
         NR == 2 && $2 > 0 {
             v = m == "free" ? $4 : $3; lim = t ~ /%$/ ? $2 * (t + 0) / 100 : kb(t)
-            if (m == "free" ? v < lim : v > lim)
+            if ((m == "free" && v < lim) || (m != "free" && v > lim))
                 printf "check: note: %s: %s %s of %s (%d%%), %s %s \"%s\"\n", what, hs(v), m, hs($2), \
-                    100 * v / $2, m == "free" ? "below" : "over", key, t }'
+                    100 * v / $2, (m == "free" ? "below" : "over"), key, t }' \
+        || fail "the space note's awk failed on $1 (above); the note was not given"
 }
 if want 'the space and memory notes' 35; then
 space_note . "$S_disk_free_note_below" free "the drive of this repo" "[disk_free] note_below"
@@ -512,9 +517,14 @@ if [ -r /proc/mounts ] && awk '$2 == "/tmp" && $3 == "tmpfs" { f = 1 } END { exi
     if [ -n "$tn" ]; then
         printf '%s\n' "$tn"
         ct=${STANDARD_CLAUDE_TMP:-/tmp/claude-$(id -u)}
-        [ -d "$ct" ] && du -x -s -k "$ct" 2>/dev/null | awk -v d="$ct" '{ k = $1
-            printf "check: note: of it, %s (Claude Code'"'"'s sessions: scratchpads, tool output) holds %s\n", d, \
-                k >= 1048576 ? sprintf("%.1fG", k / 1048576) : sprintf("%.0fM", k / 1024) }'
+        # The `?:` in parentheses: unparenthesized, the one-true-awk reads `>` in a printf's arguments as a
+        # redirection and stops on a syntax error (2.31.0, found by the whole selftest run under it).
+        if [ -d "$ct" ]; then
+            du -x -s -k "$ct" 2>/dev/null | awk -v d="$ct" '{ k = $1
+                printf "check: note: of it, %s (Claude Code'"'"'s sessions: scratchpads, tool output) holds %s\n", \
+                    d, (k >= 1048576 ? sprintf("%.1fG", k / 1048576) : sprintf("%.0fM", k / 1024)) }' \
+                || fail "the temp root note's awk failed on $ct (above); the note was not given"
+        fi
     fi
 fi
 
@@ -897,8 +907,10 @@ if [ "$in_git" -eq 1 ]; then git ls-files; else find . -xdev -type f ! -path './
     if skipped "$f"; then skip_entry "$f" >> "$matched"; echo >> "$matched"; continue; fi
     if listed_unicode "$f"; then printf '%s\n' "$f" >> "$umatched"; continue; fi
     # Binary files are not code: a NUL byte in the first KiB skips the file (an adopter's MPEG-TS
-    # fixtures end in .ts and read as TypeScript, 1,258 "non-ASCII lines").
-    if [ "$(head -c 1024 "$f" | tr -d '\000' | wc -c)" -ne "$(head -c 1024 "$f" | wc -c)" ]; then continue; fi
+    # fixtures end in .ts and read as TypeScript, 1,258 "non-ASCII lines"). Bytes, never characters: in a
+    # UTF-8 locale BSD tr stops at a byte that is not UTF-8, and a Latin-1 text file read as binary (2.31.0).
+    if [ "$(head -c 1024 "$f" | LC_ALL=C tr -d '\000' | LC_ALL=C wc -c)" -ne "$(head -c 1024 "$f" | LC_ALL=C wc -c)" ]
+    then continue; fi
     b=${f##*/}
     if printf '%s' "$f" | sed -E 's/\.(example|sample|in|dist)$//' | grep -qE "$code_ext"; then printf '%s\n' "$f"
     elif [ "$b" = Makefile ] || [ "$b" = justfile ] || [ "$b" = Justfile ]; then printf '%s\n' "$f"
@@ -943,7 +955,7 @@ rm -f "$umatched"
 # and the Claude session with them (an adopter's handoff). The standard's own checker is exempt.
 if want 11 25; then
 if [ -s "$list" ]; then
-    grep -vx 'scripts/check-standard.sh' "$list" | tr '\n' '\0' | xargs -0 -r awk '
+    grep -vx 'scripts/check-standard.sh' "$list" | tr '\n' '\0' | xargs -0 -r env LC_ALL=C awk '
         function bad() { printf "%s:%d: kill by process name or pattern\n", FILENAME, FNR }
         { line = $0 }
         FILENAME ~ /\.(rs|go|c|h|cc|cpp|hpp|cs|java|kt|zig|js|ts|gd)$/ { sub(/\/\/.*/, "", line) }
@@ -1306,7 +1318,7 @@ else grep -rlIF --exclude-dir=.git rsync . 2>/dev/null | sed 's|^\./||'; fi | wh
     # A fixture that holds the flag on purpose goes on checks.skip; the entry counts as used.
     if skipped "$f"; then skip_entry "$f" >> "$matched"; echo >> "$matched"; continue; fi
     printf '%s\n' "$f"
-done | tr '\n' '\0' | xargs -0 -r awk '
+done | tr '\n' '\0' | xargs -0 -r env LC_ALL=C awk '
     function flagged(s) {
         return s ~ /(^|[^A-Za-z0-9_.-])rsync([^A-Za-z0-9_.-]|$)/ \
             && s ~ /(^|[ \t"\047=,])--(delete[a-z-]*|del|remove-source-files|remove-sent-files)([^A-Za-z0-9_-]|$)/

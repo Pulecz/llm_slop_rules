@@ -15,8 +15,16 @@
 set -u
 DEST=$1; TPL=$2
 [ -d "$DEST" ] && [ -f "$TPL" ] || { echo "migrate-settings: usage: migrate-settings.sh <repo> <template>" >&2; exit 1; }
-files=""
-for b in Makefile makefile GNUmakefile justfile Justfile; do [ -f "$DEST/$b" ] && files="$files $b"; done
+# A build file counts once, under the name the directory lists: on a case-insensitive disk (macOS's APFS and HFS+
+# by default) `Makefile` and `makefile` both test true for one file, which was counted twice, "set 2 times", and
+# left for the session (2.31.0, two adopters on macOS). A second name for a file already taken (a link) is
+# skipped too.
+files=""; listed=$(ls -a "$DEST")
+for b in Makefile makefile GNUmakefile justfile Justfile; do
+    [ -f "$DEST/$b" ] && printf '%s\n' "$listed" | grep -qxF "$b" || continue
+    for t in $files; do [ "$DEST/$b" -ef "$DEST/$t" ] && continue 2; done
+    files="$files $b"
+done
 found=$( [ -n "$files" ] && cd "$DEST" && awk '
     function odd(v, w, why) { ODD[v] = ODD[v] (ODD[v] == "" ? "" : "; ") w " (" why ")" }
     BEGIN {

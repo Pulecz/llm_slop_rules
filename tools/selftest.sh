@@ -26,18 +26,22 @@ expect() { # expect <ok|fail> <label> -- <command...>
     fi
 }
 allrules() { # allrules <dir>: every check under test, whatever rules the template adopts (the public cut lists some, 2.26.0)
-    [ ! -f "$1/standard.toml" ] || sed -i 's/^adopted = .*/# adopted = "all"/' "$1/standard.toml"
+    [ ! -f "$1/standard.toml" ] || inplace "$1/standard.toml" sed 's/^adopted = .*/# adopted = "all"/'
+}
+unplace() { # unplace <CLAUDE.md>: drop the template's placeholder lines, as a session filling it does (one sed -E:
+    # `\|` alternation is GNU-only in a basic regex, 2.31.0)
+    inplace "$1" sed -E -e '/<Project>|<test command>|Reason: <|<the dead direction|<Project-specific invariant>|<\.\.\.>/d' \
+        -e '/One paragraph: what it is, who it is for|\*\*Status \(YYYY-MM-DD\):\*\*|<question whose answer is/d' \
+        -e '/<its time, measured as a whole>/d'
 }
 unfill() { # unfill <dir>: the template placeholders check 8 names, removed from CLAUDE.md and the docs (2.27.0)
-    sed -i '/<Project>\|<test command>\|Reason: <\|<the dead direction\|<Project-specific invariant>\|<\.\.\.>/d' "$1/CLAUDE.md"
-    sed -i '/One paragraph: what it is, who it is for\|\*\*Status (YYYY-MM-DD):\*\*\|<question whose answer is/d' "$1/CLAUDE.md"
-    sed -i '/<its time, measured as a whole>/d' "$1/CLAUDE.md"
+    unplace "$1/CLAUDE.md"
     for f in DESIGN TASKS TODO_human JOURNAL POSTMORTEM; do
-        [ ! -f "$1/$f.md" ] || sed -i -e '/^# <Project> /d' -e '/^| D-001 | YYYY-MM-DD | | | |$/d' \
+        [ ! -f "$1/$f.md" ] || inplace "$1/$f.md" sed -e '/^# <Project> /d' -e '/^| D-001 | YYYY-MM-DD | | | |$/d' \
             -e 's/^| | S1 | owner \/ LLM | v0.1 |$/| demo risk | S1 | owner \/ LLM | v0.1 |/' \
             -e '/^## 5\. <Domain model> /d' -e '/^## <Area or milestone>$/d' -e '/^| T-001 | open | S | | | |$/d' \
             -e '/^- \*\*H-[12]\*\* (YYYY-MM-DD, /d' -e '/^| 0000 | YYYY-MM-DD | Spike phase /d' \
-            -e '/^  1\. <step: /d' -e '/^  2\. <step>$/d' -e '/^  Report back: <say done, /d' "$1/$f.md"
+            -e '/^  1\. <step: /d' -e '/^  2\. <step>$/d' -e '/^  Report back: <say done, /d'
     done
 }
 entry0() { # entry0 <dir>: the adoption's journal entry 0000 and its row (check 4 fails a repo with none, 2.29.0)
@@ -54,6 +58,17 @@ fresh() { # fresh <dir> [adopt args]: adopted repo with placeholders removed, gi
     git -C "$d" init -q && git -C "$d" config user.email t@t && git -C "$d" config user.name t
 }
 chk() { (cd "$1" && shift && env "$@" sh scripts/check-standard.sh); }
+inplace() { # inplace <file> <command...>: run the command on the file and write its output back (mode and inode kept)
+    ip_f=$1; shift; "$@" "$ip_f" > "$ip_f.inplace" && cat "$ip_f.inplace" > "$ip_f" && rm -f "$ip_f.inplace"
+}
+ago() { # ago <seconds>: that long before now, as `touch -t` takes it (GNU date -d @s, else BSD date -r s; 2.31.0)
+    ago_s=$(($(date +%s) - $1))
+    date -d "@$ago_s" +%Y%m%d%H%M.%S 2>/dev/null || date -r "$ago_s" +%Y%m%d%H%M.%S
+}
+cpp() { # cpp <from> <to> <path...>: copy each path under <to> with its folders (`cp --parents` is GNU-only, 2.31.0)
+    cpp_f=$1; cpp_t=$2; shift 2
+    for p in "$@"; do mkdir -p "$cpp_t/$(dirname "$p")" && cp "$cpp_f/$p" "$cpp_t/$p" || return 1; done
+}
 
 # 1. fresh adopt is green; research profile too; placeholders left -> red
 fresh "$T/a"; expect ok "fresh adopt passes docs-check" -- chk "$T/a" X=1
@@ -68,7 +83,7 @@ printf '# h\n%0200d\n' 0 > "$T/a/foo_handoff.md"
 expect ok "a handoff younger than two days is a note" -- chk "$T/a" X=1
 grep -q 'foo_handoff.md pending' "$T/out" || { echo "FAIL fresh handoff not noted"; bad=1; }
 grep -q 'cols' "$T/out" && { echo "FAIL handoff file was width-checked"; bad=1; }
-touch -d '3 days ago' "$T/a/foo_handoff.md"
+touch -t "$(ago 259200)" "$T/a/foo_handoff.md"
 expect ok "a handoff three days old is a note, never a failure" -- chk "$T/a" X=1
 grep -q 'foo_handoff.md pending 3 days or more' "$T/out" || { echo "FAIL the note does not name the age"; bad=1; }
 rm "$T/a/foo_handoff.md"
@@ -112,10 +127,10 @@ expect fail "STANDARD_FORK_BASE bogus ref fails" -- chk "$T/f" STANDARD_FORK_BAS
 printf '| T-001 | done 0003 | S | x | D-099 | y |\n' >> "$T/a/TASKS.md"
 expect fail "TASKS done NNNN without journal file fails" -- chk "$T/a" X=1
 grep -q 'D-099' "$T/out" || { echo "FAIL D-099 not reported"; bad=1; }
-git -C "$T/a" checkout -q TASKS.md 2>/dev/null || sed -i '/T-001 | done 0003/d' "$T/a/TASKS.md"
-sed -i 's/^| S1 | not started | v0.1 | |$/| S1 | running | v0.1 | |/' "$T/a/spikes/README.md"
+git -C "$T/a" checkout -q TASKS.md 2>/dev/null || inplace "$T/a/TASKS.md" sed '/T-001 | done 0003/d'
+inplace "$T/a/spikes/README.md" sed 's/^| S1 | not started | v0.1 | |$/| S1 | running | v0.1 | |/'
 expect fail "started spike without RUN.md fails" -- chk "$T/a" X=1
-sed -i 's/^| S1 | running | v0.1 | |$/| S1 | not started | v0.1 | |/' "$T/a/spikes/README.md"
+inplace "$T/a/spikes/README.md" sed 's/^| S1 | running | v0.1 | |$/| S1 | not started | v0.1 | |/'
 mkdir -p "$T/a/spikes/s2" && cp "$HERE/templates/spike-RESULTS.md" "$T/a/spikes/s2/RESULTS.md"
 expect fail "unfilled Verdict line fails" -- chk "$T/a" X=1
 rm -rf "$T/a/spikes/s2"
@@ -144,6 +159,17 @@ expect ok "Tier: 1 with a 64-line reeve.toml and a 141-line SVG passes (2.18.0)"
 for i in 1 2 3 4 5 6 7 8 9 10; do echo "# $i" > "$T/a/d$i.md"; done
 git -C "$T/a" add d1.md d2.md d3.md d4.md d5.md d6.md d7.md d8.md d9.md d10.md
 expect ok "Tier: 1 with 10 markdown files passes" -- git -C "$T/a" commit -qm docs -m 'Tier: 1'
+# 2.31.0 (an outside macOS series, patch 6 of 8; an adopter's handoff): numstat paths are read whole. A rename read
+# as `{d1.md => ...}` and a path cut at its first space made a markdown file count as code (here: rule 5 asks a
+# journal entry). The hook runs alone on the staged index: docs-check does not read a markdown name with a space
+# (T-028).
+mkdir -p "$T/a/notes" && git -C "$T/a" mv d1.md "notes/d1 renamed.md" && printf '# n\n' > "$T/a/my notes.md"
+git -C "$T/a" add "my notes.md" && printf 'mv\n\nTier: 2\n' > "$T/msg-mv"
+cm() { (cd "$T/a" && sh scripts/commit-msg.sh "$T/msg-mv"); }
+expect ok "commit-msg: a .md rename and a .md path with a space count no code (Tier: 2, no journal)" -- cm
+printf 'x=1\n' > "$T/a/my tool.py" && git -C "$T/a" add "my tool.py"
+expect fail "commit-msg: a code path with a space still counts as code" -- cm
+git -C "$T/a" reset -q && rm -r "$T/a/my notes.md" "$T/a/my tool.py" "$T/a/notes" && git -C "$T/a" checkout -q -- d1.md
 echo 'y = 2' > "$T/a/code.py" && git -C "$T/a" add code.py
 expect fail "Tier: 2 with code and no journal file staged is refused (rule 5)" \
     -- git -C "$T/a" commit -qm code -m 'Tier: 2'
@@ -208,13 +234,21 @@ printf 'G\000\000\303\251\n' > "$T/a/fixture.ts" && git -C "$T/a" add fixture.ts
 expect ok "binary files (NUL byte) are skipped by the code-ASCII pass" -- chk "$T/a" X=1
 printf 'const a = "\303\251"\n' > "$T/a/fixture.ts" && git -C "$T/a" add fixture.ts
 expect fail "text .ts with non-ASCII still fails" -- chk "$T/a" X=1
+# 2.31.0 (an outside macOS series, patch 3 of 8): the NUL test counts bytes in any locale. BSD tr in a UTF-8 locale
+# stopped at a byte that is not UTF-8 ("Illegal byte sequence"), so a Latin-1 text file counted as binary.
+u8=$(locale -a 2>/dev/null | grep -iE '^(C|en_US)\.utf-?8$' | head -n 1)
+printf 'const a = "caf\351"\n' > "$T/a/fixture.ts" && git -C "$T/a" add fixture.ts
+expect fail "a Latin-1 text .ts is read in a UTF-8 locale (${u8:-none here}), its byte fails" -- \
+    chk "$T/a" LC_ALL="${u8:-C}"
+grep -q 'fixture.ts:1' "$T/out" && ! grep -qE 'Illegal byte|multibyte' "$T/out" \
+    || { echo "FAIL the Latin-1 line was not named, or tr or awk complained"; bad=1; }
 git -C "$T/a" rm -q --cached fixture.ts && rm "$T/a/fixture.ts"
-sed -i 's/^## Risk register -> spike targets$/## 12. Risk register -> prototype targets/' "$T/a/DESIGN.md"
-sed -i 's/^| demo risk | S1 | owner \/ LLM | v0.1 |$/&\n| r | S9 | owner | - |/' "$T/a/DESIGN.md"
+inplace "$T/a/DESIGN.md" sed 's/^## Risk register -> spike targets$/## 12. Risk register -> prototype targets/'
+inplace "$T/a/DESIGN.md" awk '{ print } $0 == "| demo risk | S1 | owner / LLM | v0.1 |" { print "| r | S9 | owner | - |" }'
 expect fail "a numbered risk-register heading is still read (S9 absent from spikes)" -- chk "$T/a" X=1
 grep -q 'S9' "$T/out" || { echo "FAIL S9 not reported"; bad=1; }
 git -C "$T/a" checkout -q DESIGN.md
-sed -i '/^## .*Risk register/d' "$T/a/DESIGN.md"
+inplace "$T/a/DESIGN.md" sed '/^## .*Risk register/d'
 expect ok "DESIGN without a risk register heading skips check 6 with a notice" -- chk "$T/a" X=1
 grep -q 'no .*Risk register' "$T/out" || { echo "FAIL missing risk-register notice"; bad=1; }
 git -C "$T/a" checkout -q DESIGN.md
@@ -223,16 +257,16 @@ git -C "$T/a" checkout -q DESIGN.md
 mkdir -p "$T/a/spikes/s4" && printf '# S4 - x: how to run\n' > "$T/a/spikes/s4/RUN.md"
 printf '| S4 | ready | - | |\n' >> "$T/a/spikes/README.md"
 expect ok "RUN.md with status ready and no RESULTS.md passes (owner runs it)" -- chk "$T/a" X=1
-sed -i 's/^| S4 | ready | - | |$/| S4 | running | - | |/' "$T/a/spikes/README.md"
+inplace "$T/a/spikes/README.md" sed 's/^| S4 | ready | - | |$/| S4 | running | - | |/'
 expect ok "RUN.md with status running and no RESULTS.md passes with a note (2.17.0)" -- chk "$T/a" X=1
 grep -q 'S4 running, RUN.md not committed yet' "$T/out" || { echo "FAIL the running note is missing"; bad=1; }
-rm -rf "$T/a/spikes/s4" && sed -i '/^| S4 |/d' "$T/a/spikes/README.md"
-cp "$HERE/templates/request.md" "$T/a/x_request.md" && sed -i 's/^Kind: .*/Kind: one-shot/' "$T/a/x_request.md"
+rm -rf "$T/a/spikes/s4" && inplace "$T/a/spikes/README.md" sed '/^| S4 |/d'
+cp "$HERE/templates/request.md" "$T/a/x_request.md" && inplace "$T/a/x_request.md" sed 's/^Kind: .*/Kind: one-shot/'
 expect ok "one-shot request with empty Reciprocal notes passes" -- chk "$T/a" X=1
 printf 'Ruled: yes, in abc1234.\n' >> "$T/a/x_request.md"
 expect fail "answered one-shot request still present fails (check 10)" -- chk "$T/a" X=1
 grep -q 'x_request.md' "$T/out" || { echo "FAIL request file not named"; bad=1; }
-sed -i 's/^Kind: .*/Kind: contract/' "$T/a/x_request.md"
+inplace "$T/a/x_request.md" sed 's/^Kind: .*/Kind: contract/'
 expect ok "a standing contract request with notes passes" -- chk "$T/a" X=1
 rm "$T/a/x_request.md"
 
@@ -348,7 +382,7 @@ cp "$T/a/TODO_human.md" "$T/todo.bak"; printf '%s\n' '- **H-1** (2026-10-15, unb
 expect ok "a done task citing an open H-n is a note, not a failure" -- chk "$T/a" X=1
 grep -q 'TASKS T-009 is done but cites H-1' "$T/out" || { echo "FAIL done-with-open-H-n not noted"; bad=1; }
 cp "$T/todo.bak" "$T/a/TODO_human.md"
-sed -i '/^| T-009 |/d' "$T/a/TASKS.md"
+inplace "$T/a/TASKS.md" sed '/^| T-009 |/d'
 expect fail "adopt refuses an unknown ONLY" -- make -s -C "$HERE" adopt ONLY=bogus DEST="$T/r"
 find "$T/r" -type f ! -path '*/.git/*' | sort > "$T/r.before"
 expect ok "adopt ONLY=spikes creates spikes/README.md in a research repo" \
@@ -388,7 +422,7 @@ expect ok "the right address in UTC commits" \
 
 # 26. 2.14.0: make check lints the scripts adopters get; an unbraced "$h[" (SC1087) in a copy fails it
 mkdir -p "$T/std"
-git -C "$HERE" ls-files -z | (cd "$HERE" && xargs -0 cp --parents -t "$T/std")
+git -C "$HERE" ls-files | while IFS= read -r f; do cpp "$HERE" "$T/std" "$f" || exit 1; done
 expect ok "make check passes on a copy of this tree" -- make -s -C "$T/std" check
 # 2.27.1: make tag cuts its tag in UTC whatever the shell's clock (v2.27.0 and v2.27.1 were cut at +0100).
 git -C "$T/std" init -q && git -C "$T/std" add -A \
@@ -460,7 +494,8 @@ expect ok "a spike already in HEAD is quiet" -- chk "$T/s"
 grep -q 'no Searches: line' "$T/out" && { echo "FAIL a committed spike was noted"; bad=1; }
 mkdir -p "$T/s/spikes/s2" && printf '# S2 - y: how to run\n' > "$T/s/spikes/s2/RUN.md"
 printf '# S2 - y: RESULTS\n\n**Verdict: FAIL.**\n' > "$T/s/spikes/s2/RESULTS.md"
-sed -i '/^## 2\./i Searches: "x alternatives" (web, 2026-10-23), aur.archlinux.org "x" (2026-10-23)\n' "$T/s/DESIGN.md"
+inplace "$T/s/DESIGN.md" awk '/^## 2\./ {
+    print "Searches: \"x alternatives\" (web, 2026-10-23), aur.archlinux.org \"x\" (2026-10-23)"; print "" } { print }'
 expect ok "a Searches: line in section 1 silences it" -- chk "$T/s"
 grep -q 'no Searches: line' "$T/out" && { echo "FAIL Searches: line not seen"; bad=1; }
 
@@ -494,18 +529,18 @@ fresh "$T/sp"
 mkdir -p "$T/sp/spikes/s3a" && printf '# S3a - x: how to run\n' > "$T/sp/spikes/s3a/RUN.md"
 printf '| S3a | ready | v0.1 | |\n' >> "$T/sp/spikes/README.md"
 expect ok "a ready S3a with RUN.md and no RESULTS.md passes" -- chk "$T/sp"
-sed -i 's/^| S3a | ready |/| S3a | running |/' "$T/sp/spikes/README.md"
+inplace "$T/sp/spikes/README.md" sed 's/^| S3a | ready |/| S3a | running |/'
 expect ok "a running S3a with RUN.md and no RESULTS.md passes with a note" -- chk "$T/sp"
 git -C "$T/sp" add spikes && GIT_COMMITTER_DATE=2026-10-01T00:00:00Z git -C "$T/sp" commit -qm s3a
 expect ok "a running S3a committed earlier passes, its note counts the days" -- chk "$T/sp"
 grep -q 'S3a running, [0-9]* days since RUN.md was first committed' "$T/out" \
     || { echo "FAIL the running note does not count days"; bad=1; }
-sed -i 's/^| S3a | running |/| S3a | ready |/' "$T/sp/spikes/README.md"
+inplace "$T/sp/spikes/README.md" sed 's/^| S3a | running |/| S3a | ready |/'
 printf '| S3b | running | v0.2 | |\n' >> "$T/sp/spikes/README.md"
 expect fail "a started S3b without a RUN.md fails" -- chk "$T/sp"
 grep -q 'S3b started' "$T/out" || { echo "FAIL the started S3b is not named"; bad=1; }
-sed -i '/^| S3b |/d' "$T/sp/spikes/README.md"
-sed -i 's/^| demo risk | S1 | owner \/ LLM | v0.1 |$/&\n| r | S3c | owner | - |/' "$T/sp/DESIGN.md"
+inplace "$T/sp/spikes/README.md" sed '/^| S3b |/d'
+inplace "$T/sp/DESIGN.md" awk '{ print } $0 == "| demo risk | S1 | owner / LLM | v0.1 |" { print "| r | S3c | owner | - |" }'
 expect fail "a risk-register S3c missing from spikes/README.md fails" -- chk "$T/sp"
 grep -q 'names S3c' "$T/out" || { echo "FAIL the risk-register S3c is not named"; bad=1; }
 
@@ -533,18 +568,18 @@ grep -q 'T-006 waits on gamma:T-001; ../gamma/TASKS.md is not here' "$T/out" \
     || { echo "FAIL the absent sibling not noted"; bad=1; }
 printf -- '- **H-2** (2026-11-08, unblocks T-007) x\n' >> "$T/kb/TODO_human.md"
 git -C "$T/kb" add TODO_human.md && git -C "$T/kb" commit -qm h2
-sed -i '/H-2/d' "$T/kb/TODO_human.md" && git -C "$T/kb" commit -qam 'h2 done'
+inplace "$T/kb/TODO_human.md" sed '/H-2/d' && git -C "$T/kb" commit -qam 'h2 done'
 printf '| T-007 | waits on H-2 | S | g | owner | g |\n' >> "$T/kb/TASKS.md"
 expect ok "waits on an H-n deleted in a later commit passes (done, rule 21)" -- chk "$T/kb"
 grep -q 'T-007 waits on what is all done' "$T/out" || { echo "FAIL the deleted H-2 not read as done"; bad=1; }
 printf '| T-008 | waits on H-9 | S | h | owner | h |\n' >> "$T/kb/TASKS.md"
 expect fail "waits on an H-n TODO_human.md never held fails" -- chk "$T/kb"
 grep -q 'T-008 waits on H-9, which TODO_human.md never held' "$T/out" || { echo "FAIL H-9 not named"; bad=1; }
-sed -i '/^| T-008 /d' "$T/kb/TASKS.md"
+inplace "$T/kb/TASKS.md" sed '/^| T-008 /d'
 printf '| T-009 | waits on T-999 | S | i | owner | i |\n' >> "$T/kb/TASKS.md"
 expect fail "waits on a T-nnn that is no row fails" -- chk "$T/kb"
 grep -q 'T-009 waits on T-999, which is no row' "$T/out" || { echo "FAIL T-999 not named"; bad=1; }
-sed -i '/^| T-009 /d' "$T/kb/TASKS.md"
+inplace "$T/kb/TASKS.md" sed '/^| T-009 /d'
 printf '%s\n' '| T-010 | waits on T-011 | S | j | owner | j |' \
     '| T-011 | waits on T-010 | S | k | owner | k |' >> "$T/kb/TASKS.md"
 expect fail "a two-row cycle of waits on fails" -- chk "$T/kb"
@@ -553,7 +588,7 @@ grep -q 'T-010 is in a cycle' "$T/out" || { echo "FAIL the cycle not named"; bad
 
 # 36. 2.18.0: check 18 reads `### H-n` headings, Q-n and O-n ids (RESOLVED or CLOSED is done), a
 # reason after the ids, and `<repo>:Q-n`
-sed -i '/^| T-01[01] /d' "$T/kb/TASKS.md"
+inplace "$T/kb/TASKS.md" sed '/^| T-01[01] /d'
 printf '### H-6 install the thing\n' >> "$T/kb/TODO_human.md"
 printf '%s\n' '- Q-3 (OPEN): which port' '- **Q-4** RESOLVED 2026-11-20: port 80' '| O-2 | CLOSED by D-001 |' \
     >> "$T/kb/DESIGN.md"
@@ -571,7 +606,7 @@ grep -q 'T-017 waits on beta:Q-1; ../beta/DESIGN.md is not here' "$T/out" \
 printf '| T-018 | waits on Q-99 | S | r | owner | r |\n' >> "$T/kb/TASKS.md"
 expect fail "waits on a Q-n DESIGN.md never held fails" -- chk "$T/kb"
 grep -q 'T-018 waits on Q-99, which DESIGN.md never held' "$T/out" || { echo "FAIL Q-99 not named"; bad=1; }
-sed -i '/^| T-018 /d' "$T/kb/TASKS.md"
+inplace "$T/kb/TASKS.md" sed '/^| T-018 /d'
 # 37. 2.20.0: `waits on upstream <ref>` is read (no unread note) and never reported ready
 printf '%s\n' '| T-019 | waits on upstream #1283 | S | s | owner | s |' \
     '| T-020 | waits on upstream https://example.org/pkg 0.21, T-001 (the release) | S | t | owner | t |' >> "$T/kb/TASKS.md"
@@ -792,7 +827,7 @@ set_is() { # set_is <want> <label> [env...]: --setting docs.width under the give
     if [ "$got" = "$1" ]; then printf 'OK   %s\n' "$2"; else printf 'FAIL %s (got %s)\n' "$2" "$got"; bad=1; fi
 }
 set_is 92 "settings: the repo file wins over an old variable and the global file" STANDARD_WIDTH=70
-sed -i '/^width = /d' "$T/st/standard.toml"
+inplace "$T/st/standard.toml" sed '/^width = /d'
 set_is 70 "settings: an old variable wins over the global file" STANDARD_WIDTH=70
 set_is 70 "settings: blanks around an old variable's value are trimmed, as make leaves them" "STANDARD_WIDTH= 70  "
 set_is 130 "settings: the global file wins over the default" X=1
@@ -802,7 +837,7 @@ mv "$G.aside" "$G"
 expect ok "settings: an old variable is noted in docs-check" -- chk "$T/st" STANDARD_TYPOGRAPHY=note
 grep -q 'old variables set: STANDARD_TYPOGRAPHY (docs.typography)' "$T/out" || { echo "FAIL old note"; bad=1; }
 git config --file "$GIT_CONFIG_GLOBAL" standard.auditer "$T/aud"
-sed -i '/^\[auditer\]/,$d' "$G"
+inplace "$G" sed '/^\[auditer\]/,$d'
 expect ok "settings: git config standard.auditer still counts, noted" -- chk "$T/st" X=1
 grep -q 'git config standard.auditer is the old place' "$T/out" || { echo "FAIL git config note"; bad=1; }
 git config --file "$GIT_CONFIG_GLOBAL" --unset standard.auditer
@@ -901,9 +936,9 @@ grep -q 'below \[disk_free\] note_below "9999T"' "$T/out" || { echo "FAIL the si
 SR="$T/scr"; enc=$(printf '%s' "$PG2/plain" | sed 's/[^A-Za-z0-9]/-/g')
 for s in idle1 idle2 live1 small; do mkdir -p "$SR/$enc/$s/scratchpad"; done
 for s in idle1 idle2 live1; do head -c 20480 /dev/zero > "$SR/$enc/$s/scratchpad/f"; done
-for s in idle1 idle2; do touch -d '2 hours ago' "$SR/$enc/$s/scratchpad/f" "$SR/$enc/$s/scratchpad"; done
+for s in idle1 idle2; do touch -t "$(ago 7200)" "$SR/$enc/$s/scratchpad/f" "$SR/$enc/$s/scratchpad"; done
 mkdir -p "$T/tr/$enc" "$T/cfg46/llm_slop_rules"
-: > "$T/tr/$enc/live1.jsonl"; : > "$T/tr/$enc/idle2.jsonl"; touch -d '2 hours ago' "$T/tr/$enc/idle2.jsonl"
+: > "$T/tr/$enc/live1.jsonl"; : > "$T/tr/$enc/idle2.jsonl"; touch -t "$(ago 7200)" "$T/tr/$enc/idle2.jsonl"
 printf '[tmpfs]\nscratchpad_over = "8K"\n' > "$T/cfg46/llm_slop_rules/config.toml"
 expect ok "status: the scratch column and the clear command over a fixture" -- sh -c "PLAYGROUND='$PG2' \
     STATUS_SCRATCH='$SR' STATUS_TRANSCRIPTS='$T/tr' XDG_CONFIG_HOME='$T/cfg46' sh '$HERE/tools/status.sh'"
@@ -1003,6 +1038,13 @@ grep -qE '^not adopted: 4 due \(.*\), 2 due\? \(.*\), 2 seed, 1 done, 1 abandone
     || { echo "FAIL the not-adopted line: $(grep "^not adopted" "$T/st3")"; bad=1; }
 grep -qE '^current [0-9.]+: 1 repos, 1 behind' "$T/st3" \
     || { echo "FAIL the adopters line counted a repo that has not adopted"; bad=1; }
+# 2.31.0 (an outside macOS series, patch 7 of 8): git prints a repo's physical path, so a PLAYGROUND reached through
+# a symlink (/var on macOS, where mktemp puts this suite) read every repo as having no commits.
+ln -s "$PG3" "$T/pg3link"
+expect ok "status: a PLAYGROUND reached through a symlink" -- sh -c "PLAYGROUND='$T/pg3link' STATUS_TRANSCRIPTS='$TR3' \
+    STATUS_SCRATCH='$T/missing' sh '$HERE/tools/status.sh'"
+sed 's/ - / /g; s/ - / /g; s/ - / /g' "$T/out" | grep -qE '^gone +due\? +0 prompts, 2 commits$' \
+    || { echo "FAIL status through a symlink: the commits of gone not read"; bad=1; }
 expect ok "status --due lists only the due repos, with their kind" -- sh -c "[ \"\$(PLAYGROUND='$PG3' \
     STATUS_TRANSCRIPTS='$TR3' sh '$HERE/tools/status.sh' --due | tr '\t' ' ' | sed 's|^$PG3/||' | tr '\n' ';')\" \
     = 'adoptme existing DESIGN.md;fresh new DESIGN.md;research_gamex new DESIGN.md;talker existing 50 prompts;' ]"
@@ -1182,11 +1224,11 @@ grep -qF 'This repo has a DESIGN.md and no CLAUDE.md' "$PG5/design1/standard_han
     && [ ! -e "$PG5/hub/a/dist/copy/standard_handoff.md" ] || { echo "FAIL the upgrade handoffs of 52"; bad=1; }
 enc5=$(printf '%s' "$PG5/plain5" | sed 's/[^A-Za-z0-9]/-/g'); mkdir -p "$TR5/$enc5"
 for i in 111 222 333 444; do mkdir -p "$SR5/s/$i/scratchpad"; head -c 20480 /dev/zero > "$SR5/s/$i/scratchpad/f"; done
-for i in 222 333; do touch -d '2 hours ago' "$SR5/s/$i/scratchpad/f" "$SR5/s/$i/scratchpad"; done
-for i in 111 222 333 444; do touch -d '3 hours ago' "$SR5/s/$i"; done
+for i in 222 333; do touch -t "$(ago 7200)" "$SR5/s/$i/scratchpad/f" "$SR5/s/$i/scratchpad"; done
+for i in 111 222 333 444; do touch -t "$(ago 10800)" "$SR5/s/$i"; done
 printf '{"cwd":"x","content":"Scratchpad directory: %s/s/111/scratchpad"}\n' "$SR5" > "$TR5/$enc5/live.jsonl"
 printf '{"content":"ls %s/s/222/scratchpad"}\n' "$SR5" > "$TR5/$enc5/idle.jsonl"
-touch -d '2 hours ago' "$TR5/$enc5/idle.jsonl"
+touch -t "$(ago 7200)" "$TR5/$enc5/idle.jsonl"
 expect ok "status: scratchpads in the new layout" -- sh -c "PLAYGROUND='$PG5' STATUS_SCRATCH='$SR5' \
     STATUS_TRANSCRIPTS='$TR5' XDG_CONFIG_HOME='$T/cfg46' sh '$HERE/tools/status.sh'"
 grep -qE '^plain5( +[^ ]+){3} +4[0-9]K +behind$' "$T/out" || { echo "FAIL the new layout's scratch column"; bad=1; }
@@ -1284,9 +1326,9 @@ grep -q 'wrote .*docs/rules.md' "$T/out" && sh "$HERE/tools/rules-doc.sh" --veri
 # file is read from llm_slop_rules/config.toml, else from llm_vibecoding_standard/config.toml. The names sit on one
 # line together: public-sync renames a line that names the old one only.
 fresh "$T/s57"
-sed -i 's/^Standard: [a-z_]* v/Standard: llm_slop_rules v/' "$T/s57/CLAUDE.md"
+inplace "$T/s57/CLAUDE.md" sed 's/^Standard: [a-z_]* v/Standard: llm_slop_rules v/'
 expect ok "the public stamp passes docs-check" -- chk "$T/s57" X=1
-sed -i 's/^Standard: [a-z_]* v/Standard: another_standard v/' "$T/s57/CLAUDE.md"
+inplace "$T/s57/CLAUDE.md" sed 's/^Standard: [a-z_]* v/Standard: another_standard v/'
 expect fail "a stamp of another name fails docs-check" -- chk "$T/s57" X=1
 old=llm_vibecoding_standard; new=llm_slop_rules; mkdir -p "$T/cfg57/$old" "$T/cfg57/$new"
 set57() { (cd "$T/s57" && XDG_CONFIG_HOME="$T/cfg57" sh scripts/check-standard.sh --setting tmpfs.scratchpad_over); }
@@ -1313,7 +1355,7 @@ fresh "$T/s59"
 printf '| T-001 | open | S | | | |\n' >> "$T/s59/TASKS.md"
 expect fail "a template row left in TASKS.md fails docs-check" -- chk "$T/s59" X=1
 grep -q '^TASKS.md:[0-9]*:| T-001 | open | S | | | |$' "$T/out" || { echo "FAIL the placeholder line not named"; bad=1; }
-sed -i '$d' "$T/s59/TASKS.md"; printf '# <Project> postmortems\n' >> "$T/s59/POSTMORTEM.md"
+inplace "$T/s59/TASKS.md" sed '$d'; printf '# <Project> postmortems\n' >> "$T/s59/POSTMORTEM.md"
 expect fail "the template title left in POSTMORTEM.md fails docs-check" -- chk "$T/s59" X=1
 # 60. 2.27.0, a stranger's dry run: standard.mk included before the project's help leaves help the default; adopt
 # beside an existing Makefile says where the include goes and what its help must read; release-check is listed only
@@ -1343,18 +1385,15 @@ expect ok "README flow: make adopt" -- in62 make -s -C "$HERE" adopt DEST="$p62"
 in62 git -C "$p62" config user.name demo && in62 git -C "$p62" config user.email demo@example.org
 expect fail "README flow: docs-check is red on the placeholders" -- in62 make -s -C "$p62" docs-check
 [ "$(grep -c 'still carries template placeholders' "$T/out")" -eq 6 ] || { echo "FAIL README flow: six docs named"; bad=1; }
-sed -i '/<Project>\|<test command>\|Reason: <\|<the dead direction\|<Project-specific invariant>\|<\.\.\.>/d' "$p62/CLAUDE.md"
-sed -i '/One paragraph: what it is, who it is for\|\*\*Status (YYYY-MM-DD):\*\*\|<question whose answer is/d' "$p62/CLAUDE.md"
-sed -i '/<its time, measured as a whole>/d' "$p62/CLAUDE.md"
-sed -i -e 's/^# <Project> - Design$/# demo - Design/' -e '/^| D-001 | YYYY-MM-DD | | | |$/d' -e '/^## 5\. <Domain model> /d' \
-    -e 's/^| | S1 | owner \/ LLM | v0.1 |$/| demo risk | S1 | owner \/ LLM | v0.1 |/' "$p62/DESIGN.md"
-sed -i -e '/^## <Area or milestone>$/d' -e '/^| T-001 | open | S | | | |$/d' "$p62/TASKS.md"
-sed -i -e '/^- \*\*H-[12]\*\* (YYYY-MM-DD, /d' -e '/^  1\. <step: /d' -e '/^  2\. <step>$/d' \
-    -e '/^  Report back: <say done, /d' "$p62/TODO_human.md"
-sed -i -e 's/^# <Project> - implementation journal$/# demo - implementation journal/' \
-    -e 's/^| 0000 | YYYY-MM-DD | Spike phase recap \/ prototype review | | |$/| 0000 | 2026-12-08 | Adopted | | |/' \
-    "$p62/JOURNAL.md"
-sed -i 's/^# <Project> postmortems$/# demo postmortems/' "$p62/POSTMORTEM.md"
+unplace "$p62/CLAUDE.md"
+inplace "$p62/DESIGN.md" sed -e 's/^# <Project> - Design$/# demo - Design/' -e '/^| D-001 | YYYY-MM-DD | | | |$/d' \
+    -e '/^## 5\. <Domain model> /d' -e 's/^| | S1 | owner \/ LLM | v0.1 |$/| demo risk | S1 | owner \/ LLM | v0.1 |/'
+inplace "$p62/TASKS.md" sed -e '/^## <Area or milestone>$/d' -e '/^| T-001 | open | S | | | |$/d'
+inplace "$p62/TODO_human.md" sed -e '/^- \*\*H-[12]\*\* (YYYY-MM-DD, /d' -e '/^  1\. <step: /d' -e '/^  2\. <step>$/d' \
+    -e '/^  Report back: <say done, /d'
+inplace "$p62/JOURNAL.md" sed -e 's/^# <Project> - implementation journal$/# demo - implementation journal/' \
+    -e 's/^| 0000 | YYYY-MM-DD | Spike phase recap \/ prototype review | | |$/| 0000 | 2026-12-08 | Adopted | | |/'
+inplace "$p62/POSTMORTEM.md" sed 's/^# <Project> postmortems$/# demo postmortems/'
 sed -e 's/^# NNNN - .*/# 0000 - Adopted the standard/' -e 's/^- \*\*Date:\*\* YYYY-MM-DD$/- **Date:** 2026-12-08/' \
     "$p62/docs/journal/TEMPLATE.md" > "$p62/docs/journal/0000-adopted.md"
 expect ok "README flow: docs-check passes once filled, with journal 0000" -- in62 make -s -C "$p62" docs-check
@@ -1371,7 +1410,8 @@ expect ok "README flow: MERGE=1 beside an existing project" -- in62 make -s -C "
 mkdir -p "$H62/projects/some"
 expect ok "README flow: adopt RULES=\"2 4 16\"" -- in62 make -s -C "$HERE" adopt DEST="$H62/projects/some" RULES="2 4 16"
 grep -qx 'adopted = \[2, 4, 16\]' "$H62/projects/some/standard.toml" || { echo "FAIL README flow: RULES"; bad=1; }
-sed -i 's/^\(Standard: [a-z_]* v\)[0-9.]*/\12.0.0/' "$p62/CLAUDE.md"; printf '# my edit\n' >> "$p62/scripts/check-standard.sh"
+inplace "$p62/CLAUDE.md" sed 's/^\(Standard: [a-z_]* v\)[0-9.]*/\12.0.0/'
+printf '# my edit\n' >> "$p62/scripts/check-standard.sh"
 expect fail "README flow: upgrade refuses edited tooling" -- in62 make -s -C "$HERE" upgrade DEST="$p62"
 grep -q "upgrade: $p62/scripts/check-standard.sh differs\|upgrade: cannot tell whether $p62/scripts/check-standard.sh" \
     "$T/out" && [ "$(tail -n 1 "$p62/scripts/check-standard.sh")" = '# my edit' ] \
@@ -1390,16 +1430,16 @@ grep 'lacks its stamp line' "$HERE/templates/check-standard.sh" \
     && { echo "FAIL the stamp message names both standards; the public cut must say only its own"; bad=1; }
 (cd "$T/s63" && sh scripts/check-standard.sh 2>/dev/null) | grep -q 'One paragraph' \
     && { echo "FAIL check 8: its evidence went to stdout, its verdict to stderr"; bad=1; }
-sed -i '$d' "$T/s63/CLAUDE.md"; printf '  2. <step>\n' >> "$T/s63/TODO_human.md"
+inplace "$T/s63/CLAUDE.md" sed '$d'; printf '  2. <step>\n' >> "$T/s63/TODO_human.md"
 expect fail "check 8: an H-1 step left in TODO_human.md fails" -- chk "$T/s63" X=1
-sed -i '$d' "$T/s63/TODO_human.md"; mkdir -p "$T/s63/docs/journal"
+inplace "$T/s63/TODO_human.md" sed '$d'; mkdir -p "$T/s63/docs/journal"
 printf '# NNNN - <short title>\n\n- **Date:** YYYY-MM-DD\n' > "$T/s63/docs/journal/0001-x.md"
 expect fail "check 8: a journal entry left unfilled fails" -- chk "$T/s63" X=1
 grep -q '^docs/journal/0001-x.md:3:- \*\*Date:\*\* YYYY-MM-DD$' "$T/out" || { echo "FAIL the journal date not named"; bad=1; }
-rm "$T/s63/docs/journal/0001-x.md"; sed -i 's/^| demo risk | S1 |/| | S1 |/' "$T/s63/DESIGN.md"
+rm "$T/s63/docs/journal/0001-x.md"; inplace "$T/s63/DESIGN.md" sed 's/^| demo risk | S1 |/| | S1 |/'
 expect fail "check 8: the risk register's example row left fails" -- chk "$T/s63" X=1
 grep -q '^DESIGN.md:[0-9]*:| | S1 | owner / LLM | v0.1 |$' "$T/out" || { echo "FAIL the risk register row not named"; bad=1; }
-sed -i 's/^| | S1 |/| demo risk | S1 |/' "$T/s63/DESIGN.md"
+inplace "$T/s63/DESIGN.md" sed 's/^| | S1 |/| demo risk | S1 |/'
 expect fail "status: a missing PLAYGROUND fails loudly" -- env PLAYGROUND="$T/nowhere" sh "$HERE/tools/status.sh"
 grep -q "PLAYGROUND $T/nowhere is not a directory" "$T/out" || { echo "FAIL status: the missing folder not named"; bad=1; }
 make -s -C "$HERE" help | grep -q '^  Options: adopt RULES=' || { echo "FAIL help names no adopt options"; bad=1; }
@@ -1444,7 +1484,7 @@ grep -q "bare make here runs 'build', not help" "$T/out66" || { echo "FAIL adopt
 printf 'x := 1\nhelp:\n\t@echo h\nbuild:\n\techo built\n' > "$T/s66d/Makefile"
 make -s -C "$HERE" adopt DEST="$T/s66d" > "$T/out66" 2>&1
 grep -q 'bare make here runs' "$T/out66" && { echo "FAIL adopt: a note on a help default"; bad=1; }
-fresh "$T/s66e"; mv "$T/s66e/docs/journal/0000-adopt.md" "$T/s66e/entry.aside"; sed -i '/^| 0000 /d' "$T/s66e/JOURNAL.md"
+fresh "$T/s66e"; mv "$T/s66e/docs/journal/0000-adopt.md" "$T/s66e/entry.aside"; inplace "$T/s66e/JOURNAL.md" sed '/^| 0000 /d'
 expect fail "check 4: a repo with no journal entry fails" -- chk "$T/s66e" X=1
 grep -q 'docs/journal holds no entry' "$T/out" || { echo "FAIL check 4: the missing entry not named"; bad=1; }
 # 67. 2.30.0: plan_timing.py caches each transcript's result; a warm run gives the cold run's output, a changed file
@@ -1468,7 +1508,7 @@ pt > "$T/pt.warm"; grep -q 'cache: 1 files read from it, 0 parsed' "$T/pt.err" \
     || { echo "FAIL plan_timing: the warm run parsed an unchanged file"; bad=1; }
 grep -q 'units 1 ' "$T/pt.cold" && cmp -s "$T/pt.cold" "$T/pt.fill" && cmp -s "$T/pt.cold" "$T/pt.warm" \
     || { echo "FAIL plan_timing: the cached output differs from the cold one"; bad=1; }
-touch -d '2026-12-02 00:00' "$T/pt/p/a.jsonl"; pt > /dev/null
+touch -t 202612020000 "$T/pt/p/a.jsonl"; pt > /dev/null
 grep -q 'cache: 0 files read from it, 1 parsed' "$T/pt.err" \
     || { echo "FAIL plan_timing: a changed file was not parsed"; bad=1; }
 # A copy with a cache entry of its own (both files cached, whatever the directory order): the ids already seen from
@@ -1479,6 +1519,79 @@ json.dump(d, open(sys.argv[1], "w"))' "$T/pt.cache" "$T/pt/p/a.jsonl" "$T/pt/p/b
 pt --no-cache > "$T/pt.cold"; pt > "$T/pt.warm"
 grep -q 'cache: 1 files read from it, 1 parsed' "$T/pt.err" && grep -q 'units 1 ' "$T/pt.cold" \
     && cmp -s "$T/pt.cold" "$T/pt.warm" || { echo "FAIL plan_timing: a copied transcript counted twice"; bad=1; }
+
+# 71. 2.31.0 (D-020; an outside macOS series, patch 2 of 8; an adopter's docs-check stopped on a Mac): the awk
+# programs the tooling ships parse under the one-true-awk, macOS's /usr/bin/awk, which refuses forms gawk takes
+# (a `?:` chain in an `if` condition or a print argument list). Where awk is that one, every case above ran
+# under it. Elsewhere one installed as nawk, original-awk or bwk-awk runs docs-check, settings, progress and both
+# hooks on a fresh adopt, first on PATH as awk; none found is a note, which `make release` refuses.
+ota_is() { "$1" --version 2>&1 | head -n 1 | grep -q '^awk version [0-9]'; }
+ota=
+if ota_is awk; then ota=$(command -v awk)
+else
+    for c in nawk original-awk bwk-awk; do
+        p=$(command -v "$c" 2>/dev/null) && ota_is "$p" && { ota=$p; break; }
+    done
+fi
+if [ -z "$ota" ]; then echo "selftest: note: no one-true-awk (nawk, original-awk, bwk-awk) here; macOS's awk not tested"
+else
+    mkdir -p "$T/ota/bin" && printf '#!/bin/sh\nexec "%s" "$@"\n' "$ota" > "$T/ota/bin/awk" && chmod +x "$T/ota/bin/awk"
+    fresh "$T/ota/r"
+    oa() { (cd "$T/ota/r" && PATH="$T/ota/bin:$PATH" "$@"); }
+    tm=$T/ota/r/standard.toml
+    cp "$tm" "$T/ota/toml.orig"
+    sed 's/^# width = 128$/width = 200/' "$T/ota/toml.orig" > "$tm"
+    expect ok "one-true-awk ($ota): docs-check, settings and progress run" -- \
+        oa sh -c 'make -s docs-check && make -s settings && make -s progress'
+    grep -q 'settings: read standard.toml' "$T/out" && grep -q 'width = 200' "$T/out" \
+        && ! grep -q 'syntax error' "$T/out" || { echo "FAIL one-true-awk: the settings lines, or a syntax error"; bad=1; }
+    sed 's/^# width = 128$/width = "wide"/' "$T/ota/toml.orig" > "$tm"
+    expect fail "one-true-awk: a mistyped setting is named, not a syntax error" -- oa make -s settings
+    grep -q 'wants' "$T/out" && ! grep -q 'syntax error' "$T/out" \
+        || { echo "FAIL one-true-awk: the typed() check did not run"; bad=1; }
+    # The space notes (2.31.0: the temp root note's printf stopped there, found by the whole suite run under it).
+    # The drive's note always (free below 100%); the /tmp one and its temp root share where /tmp is tmpfs.
+    mkdir -p "$T/ota/ct/s/1" && head -c 2097152 /dev/zero > "$T/ota/ct/s/1/blob"
+    printf '[disk_free]\nnote_below = "100%%"\n[tmpfs]\nnote_over = "1K"\n' > "$tm"
+    expect ok "one-true-awk: the space notes" -- \
+        oa env STANDARD_CLAUDE_TMP="$T/ota/ct" STANDARD_KERNEL_LOG=/dev/null sh scripts/check-standard.sh
+    grep -q '^check: note: the drive of this repo: ' "$T/out" && ! grep -q 'syntax error' "$T/out" \
+        || { echo "FAIL one-true-awk: the drive's space note"; bad=1; }
+    if awk '$2 == "/tmp" && $3 == "tmpfs" { f = 1 } END { exit !f }' /proc/mounts 2>/dev/null; then
+        grep -q "of it, $T/ota/ct (Claude Code's sessions: scratchpads, tool output) holds 2M" "$T/out" \
+            || { echo "FAIL one-true-awk: the temp root share"; bad=1; }
+    fi
+    cp "$T/ota/toml.orig" "$tm"
+    oa make -s hook >/dev/null || { echo "FAIL hook install (case 71)"; bad=1; }
+    printf 'x=1\n' > "$T/ota/r/a.py" && git -C "$T/ota/r" add -A
+    expect ok "one-true-awk: both hooks pass a tier 1 commit" -- oa git commit -qm init -m 'Tier: 1'
+    printf 'x=2\n' > "$T/ota/r/b.py" && printf 'x=3\n' > "$T/ota/r/c.py" && printf 'x=4\n' > "$T/ota/r/d.py"
+    printf 'x=5\n' > "$T/ota/r/e.py" && git -C "$T/ota/r" add b.py c.py d.py e.py
+    expect fail "one-true-awk: commit-msg still refuses 4 code files as tier 1" -- oa git commit -qm four -m 'Tier: 1'
+fi
+
+# 72. 2.31.0 (D-020): no GNU-only call in the scripts and Makefiles, so a Mac runs what Linux runs: in-place sed,
+# touch's date option, cp's parents option, stat's GNU format option or date's GNU date option without a BSD
+# fallback on the line, `\|` in a sed script. Comments are skipped; each regex brackets its space so its own line
+# never matches. A fixture with each call fails.
+gnu_only() { # gnu_only <file...>: one line per GNU-only call
+    for g in "$@"; do [ -f "$g" ] && printf '%s\n' "$g"; done | while IFS= read -r g; do
+        awk -v f="$g" '{ line = $0; sub(/^[ \t]*#.*/, "", line); sub(/[ \t]#[ \t].*/, "", line) }
+            line ~ /sed[ ](-[a-zA-Z]+[ ])*-i/ { print f ":" FNR ": in-place sed" }
+            line ~ /touch[ ]-d/ { print f ":" FNR ": touch with a GNU date string" }
+            line ~ /cp[ ]--parents/ { print f ":" FNR ": cp keeping parents" }
+            line ~ /stat[ ]-c/ && line !~ /stat[ ]-f/ { print f ":" FNR ": GNU stat format, no BSD one" }
+            line ~ /date[ ]-d/ && line !~ /[|][|]/ { print f ":" FNR ": GNU date string, no fallback" }
+            line ~ /sed[ ][^|]*\047[^\047]*\\[|]/ { print f ":" FNR ": alternation in a basic sed regex" }' "$g"
+    done | grep . && return 1 || return 0
+}
+gnu_here() { (cd "$HERE" && gnu_only Makefile release-steps.mk fleet.mk templates/*.sh templates/standard.mk \
+    templates/standard.just templates/Makefile tools/*.sh); }
+expect ok "no GNU-only call in the scripts and Makefiles" -- gnu_here
+{ printf 'sed -%s s/a/b/ f\n' i; printf 'touch -%s now f\n' d; printf 'cp --%s a b\n' parents
+  printf 'x=$(stat -%s %%Y f)\n' c; printf 'date -%s @1\n' d; printf "sed 's/a\\134|b/c/' f\n"; } > "$T/gnu.sh"
+gnu_only "$T/gnu.sh" > "$T/gnu.out"
+[ "$(wc -l < "$T/gnu.out")" -eq 6 ] || { echo "FAIL gnu_only: the fixture's six calls not each named"; bad=1; }
 
 echo "selftest: $n cases, $([ "$bad" -eq 0 ] && echo all passed || echo FAILURES)"
 exit "$bad"
