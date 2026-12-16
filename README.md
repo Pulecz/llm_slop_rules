@@ -84,7 +84,8 @@ you edited, and one it cannot verify unless `FORCE=1`.
 ### Requirements
 Adopting and the checks: POSIX sh, make, git and awk. Python 3 for the plan timing tool and the
 prompt counts of `make status`; systemd for the memory caps of rule 35 (DESIGN D-009). Working on
-the kit itself (`make check`, `make selftest`): also shellcheck, just and Python.
+the kit itself (`make check`, `make selftest`): also shellcheck (on Arch the `shellcheck` package, or
+the AUR's `shellcheck-bin`, the same tool without the haskell libraries), just and Python.
 
 ### Settings
 `standard.toml` in the project holds every setting at its default, commented out: prose width,
@@ -213,8 +214,12 @@ The closest tools, each by its own goals (the survey of 2026-09-10, DESIGN D-011
   the narration between tool calls and keep what the human reads in plain sentences (rule 33).
   Measured in the owner's sessions (2026-10-06): prose was 3% of output tokens, a controlled run
   cut visible text by 5%, and the saving was 1 to 2% of total spend, so it is a reading preference
-  more than a saving. Its plugin text rides on every request (about 1,260 input tokens): turn off
-  the add-ons you do not use (D-010).
+  more than a saving. Keep the `caveman` skill at its default level, the reminder its hook adds to
+  every prompt (without it the style drifts after long tool output) and its "When to break the
+  rules", with rule 33 on top. Leave off `/caveman ultra` and `/caveman wenyan` (harder to read),
+  `/caveman-compress` on files the checks read (it rewrites them and sends them to the model
+  provider), the add-on skills (the plugin already rides on every request, about 1,260 input
+  tokens), the proxy and the CLI, and the savings figures, which nothing measures (D-010).
 
 ## Licence
 GPL-3.0-or-later (`LICENSE`). Copyright (C) 2026 pulec. This program is free software: you can
