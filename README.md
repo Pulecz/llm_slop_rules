@@ -82,10 +82,24 @@ you edited, and one it cannot verify unless `FORCE=1`.
 | `Makefile` | written only where there is no Makefile or justfile; bare `make` prints `help` | nothing |
 
 ### Requirements
-Adopting and the checks: POSIX sh, make, git and awk. Python 3 for the plan timing tool and the
-prompt counts of `make status`; systemd for the memory caps of rule 35 (DESIGN D-009). Working on
-the kit itself (`make check`, `make selftest`): also shellcheck (on Arch the `shellcheck` package, or
-the AUR's `shellcheck-bin`, the same tool without the haskell libraries), just and Python.
+Adopting and the checks: POSIX sh, GNU make, git, awk and the usual userland (`cmp`, `diff` and
+`column` among them). Python 3 as the `python` command for the plan timing tool and the prompt
+counts of `make status`; systemd for the memory caps of rule 35, which elsewhere measures a run's
+peak instead. Working on the kit itself (`make check`, `make selftest`): also shellcheck, just and
+Python. The suite passes on each supported system (DESIGN D-009, D-029):
+- Arch Linux: `pacman -S git make python shellcheck just`, or the AUR's `shellcheck-bin`, the same
+  shellcheck without the haskell libraries.
+- Debian and Ubuntu: `apt install git make python3 python-is-python3 bsdextrautils shellcheck just`
+  (run on Debian 13, dash and mawk; Ubuntu 24.04's just is older than the one run).
+- Fedora: `dnf install git make python3 diffutils util-linux ShellCheck just` (run on Fedora 45).
+- Alpine: `apk add git make python3 shellcheck just cmd:column` (run on Alpine 3.24, busybox).
+- macOS: the Xcode command line tools (git, make), `brew install shellcheck just python`, and
+  `$(brew --prefix python)/libexec/bin` on PATH for the `python` command. The kit was fixed for
+  macOS by an outside series (2.31.0) and every release runs the suite under its awk; not run on a
+  Mac here.
+
+Untested: FreeBSD (`pkg install git gmake hs-ShellCheck just` and a Python; run `gmake` or `just`,
+the Makefiles being GNU make's) and Windows (inside WSL, as the Linux it installs).
 
 ### Settings
 `standard.toml` in the project holds every setting at its default, commented out: prose width,
