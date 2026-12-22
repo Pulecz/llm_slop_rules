@@ -17,8 +17,9 @@ before you open anything.
 - Feedback on a rule is the most useful issue: which rule, whether it helped, hurt or never
   applied in your project, and one line on what happened. The rules here were kept or dropped on
   exactly such lines.
-- Report on zabagit: https://git.pulec.foo/llm_slop_rules/issue-new.html (no GitHub
-  mirror yet).
+- Report on zabagit: https://git.pulec.foo/llm_slop_rules/issue-new.html. GitHub holds a mirror only: an issue
+  opened there is read, and one that is accepted is copied to zabagit by hand; a pull request there is merged on zabagit,
+  your commits kept, and shows as merged when the mirror follows.
 - One problem per issue: what you did, what happened, what you expected, `cat VERSION` in your
   clone (or the `Standard:` line of your CLAUDE.md), your Arch version, and your agent and its
   version (Claude Code, Codex, ...).

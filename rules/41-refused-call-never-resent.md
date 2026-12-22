@@ -36,8 +36,8 @@ throws away work the human wanted.
   refused 26 of 41,080 heredocs, 19 of them deleting nothing, against 9 of 167,549 other shell commands. In the two
   weeks after the ban, 1 of 789. The ban stays.
 - 2026-12-22: a review the human had approved was stopped after 79 seconds because they complained about its cost
-  and asked why it ran again. The tokens of the stopped call were lost. The human: "I did not ask you to stop, finish, I
-  just like to complain."
+  and asked why it ran again. The tokens of the stopped call were lost. The human: "I did not ask you to stop,
+  finish".
 
 ## How it is checked
 Not by the kit: it is the agent's conduct, and the session transcript shows it. A guard in the

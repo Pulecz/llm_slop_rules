@@ -70,7 +70,7 @@ ADOPT := $(foreach p,$(ADOPT_ALL),$(if $(wildcard $(firstword $(subst :, ,$(p)))
 # This repo's release steps (bump, release, release-tag; 2.30.0, DESIGN D-019), a file the public cut never carries.
 -include release-steps.mk
 # The release check (rule 27, `release/README.md`): the public repo carries the folder `release/` and a release.mk since
-# 2.36.0, read only where the check is there (2.27.0); the private standard has neither and is never released.
+# 2.36.0, read only where the check is there (2.27.0); the private standard has no release.mk and is never released.
 ifneq ($(wildcard $(or $(PUBLIC_RELEASE_STANDARD),release)/scripts/release-check),)
 -include release.mk
 endif
