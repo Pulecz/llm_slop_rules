@@ -50,11 +50,11 @@ v0.1 = the one validation that matters. Then one risky thing per minor version. 
 that ride along "only when a milestone needs them" listed explicitly.
 
 ## Walkthroughs
-Code profile (a research repo deletes this section): groups of features the owner walks by hand in
-about an hour each, on test copies (rule 38). Status: `waits on T-nnn, ...` / `ready` / `walking H-n` /
-`passed YYYY-MM-DD` / `failed YYYY-MM-DD, waits on T-nnn, ...`. Each group's jobs (rule 4's steps: the
-action first, the text to type alone in a fenced block, "you should see:") and its pass line go below
-the table.
+Code profile (a research repo deletes this section): groups of features the owner asked to walk by
+hand, on test copies (rule 38). Status: `waits on T-nnn, ...` / `ready` / `walking H-n` /
+`passed YYYY-MM-DD` / `failed YYYY-MM-DD, waits on T-nnn, ...` / `dropped YYYY-MM-DD (D-nnn)`. Each
+group's jobs (rule 4's steps: the action first, the text to type alone in a fenced block, "you should
+see:") and its pass line go below the table.
 | id | status | what it walks | test copies and config |
 |---|---|---|---|
 

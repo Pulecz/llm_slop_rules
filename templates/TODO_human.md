@@ -3,9 +3,10 @@
 The LLM's work lives in `TASKS.md`; this file is the owner's. It holds only what the LLM
 cannot do: runs against real data or real devices, root and system actions, accounts and
 network the LLM must not touch, and decisions waiting on the owner. The LLM adds items
-as numbered steps and prints them in chat the moment it adds them; the owner deletes an
-item once it is done. Results go to the journal or DESIGN, never back into this file;
-`git log` is the history.
+as numbered steps and prints them in chat the moment it adds them. The LLM also deletes a
+done item, as soon as the owner reports it, in the commit that writes its result into the
+journal or DESIGN (rule 21); the owner never has to delete one. Results never go back into
+this file; `git log` is the history.
 
 Item shape: id `H-n` | date added | what it unblocks (`T-nnn`, `Q-n`, `O-n`, `Sn`) | one
 line of what and why | numbered steps, each printed in chat as `Step N of M`: the action first,

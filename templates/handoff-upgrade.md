@@ -4,9 +4,9 @@ Urgency: whenever
 Base: <BASE> (the standard's commit this file was written from).
 
 From `<STANDARD>`. Take its sha256 and read it from disk (no copy in context counts), apply it to
-this repo, commit the result (body `Reasoning:`, `Tier: 1`), remove this file as step 15 says. Untracked
-on purpose; `docs-check` notes it on every commit until it is applied, never blocks; never delete it
-unapplied.
+this repo, commit the result (body `Reasoning:`, `Tier: 1`, as the kit's own files count toward no
+bound of rule 15), remove this file as step 15 says. Untracked on purpose; `docs-check` notes it on
+every commit until it is applied, never blocks; never delete it unapplied.
 Written by `make handoff` there; the standard's `CHANGELOG.md` is the full record. The
 upgrade installs whatever version is current there, which may be newer than this file says;
 read the CHANGELOG entries above `<TO>` too.
@@ -25,10 +25,12 @@ backs included, call it that and never by its name (2.21.0).
    the line yourself. It appends a line to
    this file saying step 1 ran; if that line is already here, someone ran it before you and
    only the tooling is done: start at step 2.
-2. Template text that lives in project-filled files (CLAUDE.md rules, DESIGN sections,
-   journal TEMPLATE): `git -C <STANDARD> diff v<FROM> "v$(cat <STANDARD>/VERSION)" -- templates/` and apply the
-   hunks that apply. Before dropping a rule line of `CLAUDE.md` the diff merged or removed, find its text in
-   `docs/rules.md`: what is not there is this project's own, and stays.
+2. Template text that lives in project-filled files (CLAUDE.md rules, DESIGN sections, `TODO_human.md`'s
+   header, journal TEMPLATE): run the `git diff` command step 1 printed and noted at the end of this file
+   (`upgrade: step 2's diff: ...`; it ends at the commit step 1 installed from, a release or not, so its hunks
+   match the new `docs/rules.md`; 2.35.0) and apply the hunks that apply. Before dropping a rule line of
+   `CLAUDE.md` the diff merged or removed, find its text in `docs/rules.md`: what is not there is this
+   project's own, and stays.
 3. If the project Makefile or justfile referenced the old `check` target, rename it to
    `docs-check`; never chain code checks into it.
 <!-- /stamped -->
@@ -129,7 +131,10 @@ backs included, call it that and never by its name (2.21.0).
    receiver yet reads `waits on <repo>:handoff YYYY-MM-DD` (the asking handoff's date), never
    `upstream <name>` for a tool the owner controls; once the receiver's report back names its
    row, `waits on <repo>:T-nnn`. Code repos with walkthrough groups named another way (`W1`,
-   "walk 1") rename them `W-n` once and keep their table in DESIGN's `## Walkthroughs`.
+   "walk 1") rename them `W-n` once and keep their table in DESIGN's `## Walkthroughs`. A walk
+   is written only when the owner asks (rule 38, 2.35.0): a `W-n` row not yet `passed` that no
+   DESIGN row or journal entry shows the owner asking for becomes `dropped YYYY-MM-DD (D-nnn)`,
+   that D-row citing rule 38; a `W-n` the text cites keeps its row.
 13. Settings (2.22.0; the standard's README "Settings"): step 1 wrote `standard.toml` from this
    repo's old `STANDARD_*` lines; its note below names what moved and any line left to move by
    hand (a make conditional, `+=`, a value built from other variables). Move those by hand,

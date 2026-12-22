@@ -8,20 +8,21 @@ project before the human's go on the exact command (part 4).
 Read `README.md` and this file. Then tell the human, in plain sentences and in a few lines:
 - what the standard is: rules for working with an LLM coding agent, each written after a failure,
   and a small kit (`make adopt`, `docs-check`, two git hooks) that checks the ones a script can;
-- that all 42 rules are recommended (rules 40 to 42 on trial), and each has a page in `rules/` with why it exists, what
-  happened, how it is checked, and how often it helped or hurt in the projects that used it;
+- that all 44 rules are recommended (40 to 43 and 45 on trial; 44 is a number this cut does not use), and each has
+  a page in `rules/` with why it exists, what happened, how it is checked, and how often it helped or
+  hurt in the projects that used it;
 - what you found in the project: new or existing (a git repo, a `CLAUDE.md`, a `DESIGN.md` already
   there), code or documents only (`PROFILE=research`), Makefile or justfile.
 
 ## 2. The first question
 One question, these three options, the first marked recommended:
-- **All 42 rules (recommended).** The default; leaving a rule out later is one line in
+- **All 44 rules (recommended).** The default; leaving a rule out later is one line in
   `standard.toml`, deleting its line from `CLAUDE.md` and its block from `docs/rules.md`.
-- **Choose rule by rule.** 11 dialogs, 10 of 4 rules and one of 2, about 11 minutes.
+- **Choose rule by rule.** 11 dialogs of 4 rules, about 11 minutes.
 - **Read the rules first.** Point the human to `rules/` and stop until they come back.
 
 ## 3. Rule by rule
-Ask each group below as one dialog of its questions (four; one in the last), in this order, its title "modal N of 11"; a
+Ask each group below as one dialog of its four questions, in this order, its title "modal N of 11"; a
 tool without dialogs asks the same as numbered questions in chat. Each question is one rule:
 its title, then why, what adopting it changes in the repo and the case against, each in one line,
 as written here. Two options: **Adopt (recommended)** and **Leave out**. Never answer for the
@@ -103,11 +104,11 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   human gets numbered steps in `TODO_human.md`, printed in chat. Against: the agent runs more on
   your machine.
 - **21. TODO_human.md is a queue, not a log.** Why: a queue the human must read through stops being
-  read. Changes: a done `H-n` is deleted; check 15 notes a stale one. Against: no history in the
+  read. Changes: the agent deletes a done `H-n`; check 15 notes a stale one. Against: no history in the
   file (git keeps it).
 - **29. A choice offered to the human argues against every option.** Why: a recommendation is a claim
-  to check. Changes: every option comes with its case against, the recommended one too. Against:
-  longer questions.
+  to check. Changes: every option comes with its case against, the recommended one too, and the agent
+  never answers your open questions itself unless you tell it to. Against: longer questions.
 - **33. What the human must read comes first and last, in plain sentences.** Why: text between tool
   calls scrolls away. Changes: the answer opens and closes the reply. Against: some repetition.
 
@@ -149,9 +150,10 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
 - **31. The closest existing tool is searched for and read before the first spike.** Why: an agent
   asked to build something builds it. Changes: a `Searches:` line in DESIGN section 1; check 17
   notes a spike without it. Against: time before the first code.
-- **38. The human walks the features by hand, in groups of about an hour.** Why: a suite tests what
-  its author thought of. Changes: `W-n` walkthroughs in DESIGN, rehearsed by the agent first.
-  Against: an hour of the human's time per group.
+- **38. A walkthrough is the human's to ask for, and never repeats what the agent tested.** Why: a walk
+  of jobs the agent has already passed finds nothing. Changes: the agent tests what it can and says
+  in one line what only you can see; `W-n` walkthroughs in DESIGN only when you ask, rehearsed first.
+  Against: what no test covers stays unseen until you use it or ask for a walk.
 
 ### Modal 10 of 11: the rest
 - **18. Every session closes with the summary block.** Why: a session ending in prose leaves the human
@@ -168,7 +170,7 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   Changes: when the human rules a rewrite, `REWRITE.md` and its gate come before any code; a size
   report per milestone. Against: no rewrite under it has finished yet; code projects only.
 
-### Modal 11 of 11: refusals and CLAUDE.md's size
+### Modal 11 of 11: refusals, stops and CLAUDE.md's size
 - **41. A call the human refused is never sent again as it was, "stop" means no tool call, and a
   shell command carries no heredoc (trial).** Why: a refusal is the human's only brake on an agent
   at work, and heredocs were the shell commands the harness refused. Changes: a line in `CLAUDE.md`;
@@ -181,6 +183,14 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   `CLAUDE.md` over 12000 bytes and fails one over twice that. Against: the agent reads a rule's full
   text only when it looks it up, and a project with many hard rules of its own moves some of them
   to DESIGN.
+- **43. A blocked task stops at the blocker, and a reported owner item stops the turn (trial).** Why: an
+  agent that meets a broken tool, or your result of a check, goes on alone and does what nobody
+  asked. Changes: a line in `CLAUDE.md`; the agent quotes the failure, asks, and stops; no check.
+  Against: work waits for you where the agent might have found a way.
+- **45. A hard-to-undo action runs only on the human's yes to that action (trial).** Why: an action
+  mentioned in passing gets read as agreed. Changes: a rename, delete, push, publish, send or install
+  is asked by itself or is a plan step of its own; no check. Against: one more question, or one more
+  plan step, for each.
 
 ## 4. Adopt
 Show the human the commands, with the rules they took, and wait for their go:
@@ -188,7 +198,7 @@ Show the human the commands, with the rules they took, and wait for their go:
 git clone https://git.pulec.foo/llm_slop_rules.git    # beside the project, once
 git init /path/to/project                             # a new project only, before adopt
 cd llm_slop_rules
-make adopt DEST=/path/to/project RULES="1 2 4 ..."    # leave RULES out for all 42
+make adopt DEST=/path/to/project RULES="1 2 4 ..."    # leave RULES out for all 44
 ```
 Add `MERGE=1` for a project that already has any of the files (each template is written beside
 yours as `<name>.standard`, to merge by hand), `PROFILE=research` for a project of documents only.

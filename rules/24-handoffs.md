@@ -9,8 +9,9 @@ back, and removes it; until then the asking row reads `waits on <receiver>:hando
 - A handoff is applied only from a read of the file on disk made right before applying it, its sha256 taken
   just before that read; no copy in context counts (a compaction re-attaches file contents as snapshots, and
   a sender rewrites its handoff without telling). `make handoff-done FILE=<name> SHA=<that sha256>` (`just
-  handoff-done <name> <sha256>`) removes it only while it still has that hash; a changed file is read and
-  applied again, never removed.
+  handoff-done <name> <sha256>`) removes it only while it still has that hash, or has it once the step-1 note
+  `make upgrade` appends to `standard_handoff.md` is left out; a changed file is read and applied again, never
+  removed.
 - A handoff states every fact the receiver must meet: names matched, limits, line and file shapes,
   signals. A code path is evidence for a fact, never a substitute for it, and a reply that accepts a
   contract restates it.
@@ -37,6 +38,8 @@ the receiver, was the one that scaled.
 - 2026-12-08: a session continued after a context compaction applied the copy of a handoff that the
   compaction had re-attached, while the file on disk had been rewritten with three new asks from the
   owner, and removed the file as applied. The asks survived only because the removal was a move.
+- 2026-12-16: `make upgrade` appends a note to the upgrade handoff after the agent has read it, so the removal by
+  hash was refused in every upgraded project; since 2.35.0 that note is left out of the comparison.
 
 ## How it is checked
 `docs-check` check 0 notes each pending handoff with its age on every commit, never a failure.

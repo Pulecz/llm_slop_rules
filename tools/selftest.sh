@@ -7,6 +7,8 @@ set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
+# Every script under test makes its temporary files here, and the suite's last case fails on one left (2.35.0).
+mkdir "$T/tmpdir"; TMPDIR="$T/tmpdir"; export TMPDIR
 # The owner's global git config never reaches a fixture (its standard.auditer would run the real
 # fast pass in every hook case, 2.16.0); case 31 writes its own.
 GIT_CONFIG_GLOBAL="$T/gitconfig"; export GIT_CONFIG_GLOBAL; : > "$GIT_CONFIG_GLOBAL"
@@ -108,6 +110,37 @@ expect ok "handoff-done: the sha256 of the read removes it" -- hd FILE=foo_hando
 grep -q '^handoff-done: removed foo_handoff.md: # h$' "$T/out" \
     || { echo "FAIL the removed handoff's first line not printed"; bad=1; }
 [ -e "$T/a/foo_handoff.md" ] && { echo "FAIL handoff-done kept a handoff whose sha256 matched"; bad=1; }
+# 2.35.0 (an adopter's report back): `make upgrade` appends its step-1 note to standard_handoff.md after the read,
+# so the read's sha256 removes it with the note left out; a line after the note, a change above it, or the same
+# note on another handoff keeps the file. Case 8 runs the real `make upgrade` note through it.
+upnote() {
+    printf '\nStep 1 ran on 2026-12-16 (UTC) (`make upgrade`): tooling refreshed, stamp v2.33.0 -> v2.34.0, %s\n' \
+        'hook recipe unchanged.' >> "$1"
+    printf '%s\n' 'upgrade: standard.toml exists, left as it is' \
+        'Steps 2 onward still to do; the stamp no longer shows how far the docs are.' >> "$1"
+}
+printf '# Handoff: llm_slop_rules 2.33.0 -> 2.34.0\n\n## Steps\n1. Refresh the tooling.\n' \
+    > "$T/a/standard_handoff.md"
+cp "$T/a/standard_handoff.md" "$T/a/foo_handoff.md"
+sha=$(sha256sum < "$T/a/standard_handoff.md"); sha=${sha%% *}
+upnote "$T/a/standard_handoff.md"; upnote "$T/a/foo_handoff.md"
+cp "$T/a/standard_handoff.md" "$T/a/noted"
+printf 'an ask the sender added after the note\n' >> "$T/a/standard_handoff.md"
+expect fail "handoff-done: a line after the upgrade note keeps the handoff" -- hd FILE=standard_handoff.md "SHA=$sha"
+grep -q 'an ask the sender added after the note' "$T/a/standard_handoff.md" \
+    || { echo "FAIL handoff-done removed a handoff with an ask after the upgrade note"; bad=1; }
+sed 's/^1. Refresh the tooling.$/1. Refresh the tooling, then the docs./' "$T/a/noted" > "$T/a/standard_handoff.md"
+expect fail "handoff-done: a change above the upgrade note keeps the handoff" -- hd FILE=standard_handoff.md "SHA=$sha"
+[ -f "$T/a/standard_handoff.md" ] || { echo "FAIL handoff-done removed a handoff changed above the note"; bad=1; }
+expect fail "handoff-done: the upgrade note left out on standard_handoff.md alone" -- hd FILE=foo_handoff.md "SHA=$sha"
+[ -f "$T/a/foo_handoff.md" ] || { echo "FAIL handoff-done left the upgrade note out of another handoff"; bad=1; }
+cp "$T/a/noted" "$T/a/standard_handoff.md"
+expect ok "handoff-done: the read's sha256 removes the handoff make upgrade noted" -- \
+    hd FILE=standard_handoff.md "SHA=$sha"
+grep -q '^handoff-done: removed standard_handoff.md, read before make upgrade appended its note: # Handoff' "$T/out" \
+    || { echo "FAIL the removal does not say the upgrade note was left out"; bad=1; }
+[ -e "$T/a/standard_handoff.md" ] && { echo "FAIL handoff-done kept the noted handoff at the read's sha256"; bad=1; }
+rm "$T/a/noted" "$T/a/foo_handoff.md"
 if command -v just >/dev/null 2>&1; then
     printf '# r\n' > "$T/a/bar_request.md"; sha=$(sha256sum < "$T/a/bar_request.md"); sha=${sha%% *}
     expect ok "handoff-done: the just recipe removes a request on its sha256" -- \
@@ -870,6 +903,7 @@ rm "$T/a/docs/ok.md" "$T/a/x_handoff.md"
 
 # 42. 2.21.0, walkthroughs (rule 38; an adopter's request): check 21 fails a cited W-n without its row,
 # skips `<repo>:W-n` and a longer id; `make progress` counts passed, ready to walk, waiting, unread.
+# 2.35.0 (an adopter's handoff, D-030): a `dropped` row is neither counted nor listed as unread.
 printf '\nWalk W-1 next; see gamma:W-2 and PK-W-3.\n' >> "$T/a/TODO_human.md"
 expect fail "check 21: a cited W-n without its DESIGN row fails" -- chk "$T/a" X=1
 grep -q "W-1 cited but DESIGN.md's Walkthroughs table has no row" "$T/out" || { echo "FAIL W-1 not named"; bad=1; }
@@ -888,6 +922,7 @@ cat > "$T/pg/DESIGN.md" <<'EOF'
 | W-4 | waits on T-002, H-1 | d | d |
 | W-5 | failed 2026-11-30, waits on T-002 | e | e |
 | W-6 | someday | f | f |
+| W-7 | dropped 2026-12-17 (D-037) | g | g |
 EOF
 expect ok "progress: walkthroughs counted" -- make -s -C "$T/pg" -f standard.mk progress
 has 'progress: walkthroughs: 1 of 6 passed, 2 ready to walk, 2 waiting, 1 unread (W-6)'
@@ -1147,6 +1182,13 @@ expect ok "status: a PLAYGROUND reached through a symlink" -- sh -c "PLAYGROUND=
     STATUS_SCRATCH='$T/missing' sh '$HERE/tools/status.sh'"
 sed 's/ - / /g; s/ - / /g; s/ - / /g' "$T/out" | grep -qE '^gone +due\? +0 prompts, 2 commits$' \
     || { echo "FAIL status through a symlink: the commits of gone not read"; bad=1; }
+# 2.35.0 (T-035): without fd, status.sh lists repos with find, which took the symlinked PLAYGROUND as the link and
+# listed none (Debian, Fedora and Alpine containers). An fd that does not run puts this run on the find branch.
+mkdir -p "$T/nofd" && printf '#!/bin/sh\nexit 127\n' > "$T/nofd/fd" && chmod +x "$T/nofd/fd"
+expect ok "status: a symlinked PLAYGROUND without fd" -- sh -c "PATH='$T/nofd':\"\$PATH\" PLAYGROUND='$T/pg3link' \
+    STATUS_TRANSCRIPTS='$TR3' STATUS_SCRATCH='$T/missing' sh '$HERE/tools/status.sh'"
+sed 's/ - / /g; s/ - / /g; s/ - / /g' "$T/out" | grep -qE '^gone +due\? +0 prompts, 2 commits$' \
+    || { echo "FAIL status through a symlink without fd: the repos not listed"; bad=1; }
 expect ok "status --due lists only the due repos, with their kind" -- sh -c "[ \"\$(PLAYGROUND='$PG3' \
     STATUS_TRANSCRIPTS='$TR3' sh '$HERE/tools/status.sh' --due | tr '\t' ' ' | sed 's|^$PG3/||' | tr '\n' ';')\" \
     = 'adoptme existing DESIGN.md;fresh new DESIGN.md;research_gamex new DESIGN.md;talker existing 50 prompts;' ]"
@@ -1623,9 +1665,6 @@ pt --no-cache > "$T/pt.cold"; pt > "$T/pt.warm"
 grep -q 'cache: 1 files read from it, 1 parsed' "$T/pt.err" && grep -q 'units 1 ' "$T/pt.cold" \
     && cmp -s "$T/pt.cold" "$T/pt.warm" || { echo "FAIL plan_timing: a copied transcript counted twice"; bad=1; }
 
-# 70b. 2.34.0 (T-003): tools/research/size_tails.py counts production functions and the hub share. A nested def,
-# tests, a spike, a _test.go and a generated file are left out, a file that does not parse is named and counted;
-# a missing go fails the case, never skips it. Go's build cache is the suite's own (a cold one costs about 2 s).
 
 # 71. 2.31.0 (D-020; an outside macOS series, patch 2 of 8; an adopter's docs-check stopped on a Mac): the awk
 # programs the tooling ships parse under the one-true-awk, macOS's /usr/bin/awk, which refuses forms gawk takes
@@ -1699,6 +1738,10 @@ expect ok "no GNU-only call in the scripts and Makefiles" -- gnu_here
   printf 'x=$(stat -%s %%Y f)\n' c; printf 'date -%s @1\n' d; printf "sed 's/a\\134|b/c/' f\n"; } > "$T/gnu.sh"
 gnu_only "$T/gnu.sh" > "$T/gnu.out"
 [ "$(wc -l < "$T/gnu.out")" -eq 6 ] || { echo "FAIL gnu_only: the fixture's six calls not each named"; bad=1; }
+
+# 2.35.0: docs-check without rule 25 left two files a run, 374 of them in one /tmp before anyone looked.
+expect ok "no script under test leaves a temporary file" -- \
+    sh -c 'l=$(ls -lA "$1" | sed 1d); echo "$l"; [ -z "$l" ]' - "$TMPDIR"
 
 echo "selftest: $n cases, $([ "$bad" -eq 0 ] && echo all passed || echo FAILURES)"
 exit "$bad"

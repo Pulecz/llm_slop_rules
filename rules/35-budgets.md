@@ -8,9 +8,11 @@ or a container states its own cap either way: `systemd-run --user --scope --quie
 MemorySwapMax=0 <cmd>`, the cap from `[memory] probe_cap` (default 2G) or `suite_cap` (default 8G) in
 standard.toml, never guessed (a scope of its own leaves the session's cap, so its own is the one that
 holds); a data run measures peak RSS (`/usr/bin/time -f "peak RSS %M KB"`) on a small input before the full
-one. A kill at the cap fails the step, never a retry; a run that ends silent is looked up in `journalctl
-_TRANSPORT=kernel --since <start> -g oom-kill:` before it runs again, and an `oom-kill:` in the session's own
-scope stops the step and gets a POSTMORTEM entry; data too large spills to a disk, never a tmpfs.
+one. Where there is no systemd (macOS, FreeBSD, Windows outside WSL) no cap can be set: a run measures and
+states its peak instead (`/usr/bin/time -l` on macOS and FreeBSD). A kill at the cap fails the step, never a
+retry; a run that ends silent is looked up in `journalctl _TRANSPORT=kernel --since <start> -g oom-kill:`
+before it runs again, and an `oom-kill:` in the session's own scope stops the step and gets a POSTMORTEM
+entry; data too large spills to a disk, never a tmpfs.
 `docs-check` notes every kill of the last day in which the whole machine ran out of memory.
 
 Time and disk: a test suite's time is measured as a whole each time a part is added, and recorded with its
@@ -39,6 +41,8 @@ whole machine, with the human's desktop in it.
 - 2026-12-15: a wrapper capping every shell call was measured (about 3 ms a call; a scope started
   from inside leaves it), and the human asked whether the memory rules had grown "a bit crazily
   pedantic". One cap around the whole session replaced it and the per-probe measuring step.
+- 2026-12-16: the kit's suite was measured on five systems, and on those without systemd no memory cap can be set;
+  a run there measures its peak and states it.
 
 ## How it is checked
 `docs-check` notes low free space (`[disk_free] note_below`), /tmp in memory past `[tmpfs]

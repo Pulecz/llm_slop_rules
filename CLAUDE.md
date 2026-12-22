@@ -9,9 +9,10 @@ decisions ledger, and the newest `JOURNAL.md` entries.
 ## Project
 llm_slop_rules, the public cut of the owner's private standard: its rules, one page each under
 `rules/`, a questionnaire that adopts them, and the kit that runs them. The rules are written and
-tested in the owner's private repo; this repo carries all 42, each recommended, 40 to 42 on trial (D-013).
-**Status (2026-12-08):** fifth cut, 2.30.0, 42 rules (rule 42 in bytes, rule 41 without heredocs);
-waiting for the first strangers' feedback.
+tested in the owner's private repo; this repo carries 44, each recommended, 40 to 43 and 45 on trial
+(D-013, D-030).
+**Status (2026-12-22):** tenth cut, 2.35.0, 44 rules (rule 45 new, rule 38 rewritten); waiting for the
+first strangers' feedback.
 
 ## Self-test (before the first edit of a session)
 Answer from the docs, not from memory; a miss means re-read, not edit.

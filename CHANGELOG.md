@@ -3,6 +3,36 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.35.0] - 2026-12-22
+### Added
+- Rule 45, on trial: a hard-to-undo action (a rename, delete, push, publish, send or install) runs only on the human's yes
+  to that action: a question that asks just that, or an approved plan's own step naming the target (D-030).
+- `make upgrade` prints the diff command for the template text merged by hand, ending at what it installed.
+- The systems the kit supports: Arch, Debian and Ubuntu, Fedora, Alpine, macOS (D-029).
+### Changed
+- Rule 38, new title: a walkthrough is the human's to ask for, and never repeats what the agent tested. New status
+  `dropped YYYY-MM-DD (D-nnn)`, which `make progress` leaves out.
+- Rule 29: the agent never decides the human's open questions by itself.
+- Rule 4: a step that waits on the agent's own run is printed only once it has ended; a long run on the human's hardware is
+  started and stopped on their word; a command handed over carries no heredoc. Rule 18 prints only the steps they can do
+  now.
+- Rule 22: `${v:?}` in patterns and paths, no pipe over a gate's exit status, no window opened by a probe.
+- Rule 33: at most about 100 lines of command output in the chat.
+- Rule 41: the heredoc ban's reason is counted: 26 of 41,080 refused, against 9 of 167,549 other commands.
+- Rule 21: the agent deletes a done item; the template's header said the human does.
+- Rule 19 points at rule 45; rule 35 says what a run does where there is no systemd.
+### Fixed
+- The README's table and the questionnaire name rule 43, in since 2.33.0: both said 42 rules while adopt installed 43.
+- `make handoff-done` removes an upgrade handoff after `make upgrade` appended its note.
+- A project that upgraded between two releases upgrades again without a hand merge.
+- `docs-check` without rule 25 left two temporary files at every run.
+- `make status` without `fd` follows a PLAYGROUND that is a symlink.
+### Asked of adopters
+- `make upgrade` rewrites `docs/rules.md`. In CLAUDE.md, by hand from the diff command it prints: rule 38's new line and
+  rule 45's.
+- `TODO_human.md`: take the template's header, and let the agent delete the done items. `DESIGN.md`: a `W-n` nobody asked
+  for becomes `dropped YYYY-MM-DD (D-nnn)`.
+
 ## [2.34.0] - 2026-12-15
 ### Added
 - A handoff may carry its own line `Urgency: this week | this month | whenever` (absent means whenever); the

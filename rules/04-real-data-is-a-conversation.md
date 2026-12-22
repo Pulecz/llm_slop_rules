@@ -4,9 +4,14 @@ When the data or the device is reachable from the session's machine, the session
 dry-runs first where the tool allows, reads the logs, and asks the owner only for what needs hands: plug,
 load, power cycle, judge a result, a root or account step. When it is not reachable, it writes a commented
 script that can be rerun and logs to a report the session reads back. Tiny local smoke checks are fine; a
-full-scale run on the owner's data is the owner's call.
+full-scale run on the owner's data is the owner's call. So is starting or stopping a long run on the
+owner's hardware (a disk test, a benchmark, a build on a device), with auto mode on too: the yes to start
+one is rule 45's, and an unclear answer stops nothing.
 The owner's part is an `H-n` item in `TODO_human.md` (rule 21), written as numbered steps and printed in
-chat the moment it is made; every later message on it says "step N of M" and lists what remains. Each step:
+chat the moment it is made; every later message on it says "step N of M" and lists what remains that the
+owner can do now. A step that waits on a run of the session's (a test, a measurement, a build) is written
+and printed only when that run has ended: an item that mixes the two is split at the run, and "(after test
+1)" in a step is no gate. Each step:
 - is printed in chat as `Step N of M`, the action first, the literal text to type or paste alone in its
   fenced block, then `you should see:` and what shows; a step that needs an earlier one's result says which;
 - holds only what the owner's hands must do, never a pointer into a file, RUN.md or another document; building,
@@ -15,9 +20,12 @@ chat the moment it is made; every later message on it says "step N of M" and lis
   typing by rules or counting;
 - carries literal values, never a shell variable, alias or function from an earlier step or session, and
   restates a value the owner already gave; a secret is said in chat only, never written to a tracked file;
+- names a window or terminal by what runs in it ("the terminal running the tool"), never by a label the
+  owner must track ("window A"), and carries no rehearsal's script and no canned prompt to type;
 - puts each command in its own fenced block (one block, one `Enter`), a long one split between its
-  arguments with ` \` continuation lines; no "Then `Enter`" line, no note on an obvious prompt (a sudo or
-  ssh password, pacman's `y`), a prompt that is not obvious said;
+  arguments with ` \` continuation lines, never a heredoc (the session writes the file, the step copies it
+  into place); no "Then `Enter`" line, no note on an obvious prompt (a sudo or ssh password, pacman's `y`),
+  a prompt that is not obvious said;
 - names a step that suspends, reboots, unplugs or installs as such, agreed on its own, never as a tick in
   a longer list;
 - gives a short value the owner types on a line of its own, nothing after its closing backtick; key names
@@ -42,6 +50,12 @@ break something. A conversation lets the agent see the output and fix the next s
 - 2026-10-29 and 2026-11-30: a comma after a typed value was copied with it, twice.
 - 2026-12-09: an adopter's owner asked for one format for every step they run: `Step N of M`, the action first,
   the text alone in its fence, `you should see:`, the earlier step named, never a pointer into a file.
+- 2026-12-08: two root commands were handed over as heredocs, and the human's terminal filled with `heredoc>`
+  prompts in the middle of a firewall test.
+- 2026-12-17: a walkthrough called its terminal windows "A" to "E"; the human had to ask which was which.
+- 2026-12-19: steps were printed while the agent's own disk test was running. The human trimmed the disk before the
+  first test, so the speed before the trim was never measured, and later deleted the test file under a running
+  test. The agent then stopped its own run on an unclear "yes" ("why do you stop it?").
 
 ## How it is checked
 `docs-check` check 12 notes an `H-n` that points to a RUN.md or uses a variable no step of it

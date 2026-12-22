@@ -1,7 +1,8 @@
 # Rule 18: every session closes with the summary block
 
 The plan checklist (rule 26) is ticked through before this block. An `H-n` added or continued this session
-has its remaining steps printed in the final message, "step N of M". Every session ends with this block,
+has the steps the owner can do now printed in the final message, "step N of M"; a step that waits on a run
+of the session's is not printed until the run has ended (rule 4). Every session ends with this block,
 verbatim headings, after the answer to any owner question, never above it; each id on its lines carries a
 few words of what it is. A line with nothing to report is left out, never written as "none". `[close]` in
 standard.toml turns lines off or shortens them, and `make progress` prints those settings on its first line
@@ -34,6 +35,8 @@ in seconds and compared by eye across sessions.
 - 2026-12-04: the owner, on the projects' final messages: "that is HUGE ... if there are no open
   questions, no reason to print that there are none every time". Over 89 sessions a final message
   ran a median 52 rows, the block 14 of them; the settings came from that count.
+- 2026-12-19: this rule asked for all remaining steps in the last message, so the agent printed some that waited on
+  its own running test (rule 4). Since 2.35.0 only the steps the human can do now are printed.
 
 ## How it is checked
 No check reads a session's last message; `make progress` prints the block's settings and its

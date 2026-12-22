@@ -76,7 +76,7 @@ STANDARD_GLOBAL=${XDG_CONFIG_HOME:-${HOME:-}/.config}/llm_slop_rules/config.toml
 STANDARD_GLOBAL_OLD=${XDG_CONFIG_HOME:-${HOME:-}/.config}/llm_vibecoding_standard/config.toml # before llm_slop_rules
 [ -f "$STANDARD_GLOBAL" ] || [ ! -f "$STANDARD_GLOBAL_OLD" ] || STANDARD_GLOBAL=$STANDARD_GLOBAL_OLD
 # The highest rule number of README (the selftest holds them equal); [rules] adopted takes 1 to it.
-RULES_MAX=43
+RULES_MAX=45
 settings() { # settings <sh|list|get> [section.key]
     r=; [ -f standard.toml ] && r=standard.toml
     g=; [ -f "$STANDARD_GLOBAL" ] && g=$STANDARD_GLOBAL
@@ -296,12 +296,35 @@ handoff_done() {
     esac
     [ -f "$f" ] || { echo "handoff-done: no $f here" >&2; return 1; }
     if command -v sha256sum >/dev/null 2>&1; then now=$(sha256sum < "$f"); else now=$(shasum -a 256 < "$f"); fi
-    now=${now%% *}
+    now=${now%% *}; how=
+    if [ "$now" != "$want" ] && [ "$f" = standard_handoff.md ]; then
+        # 2.35.0 (an adopter's report back): `make upgrade`, step 1, appends its note after the read, so the read's
+        # sha256 also matches the file without it: from the blank line before `Step 1 ran on` to the end, every
+        # line one the note writes. Any other line after it, a sender's late ask, keeps the file as before.
+        k=$(LC_ALL=C awk '
+            BEGIN {
+                s1 = "^Step 1 ran on [0-9-]+ [(]UTC[)] [(]`make upgrade`[)]: "
+                s2 = "Steps 2 onward still to do; " "the stamp no longer shows how far the docs are."
+            }
+            { l[NR] = $0 }
+            END {
+                for (i = NR; i >= 1; i--)
+                    if (l[i] != "" && l[i] !~ /^upgrade: / && l[i] !~ s1 && l[i] != s2) break
+                for (j = i + 2; j <= NR; j++)
+                    if (l[j - 1] == "" && l[j] ~ s1) { print j - 2; exit }
+                print 0
+            }' "$f")
+        if [ "$k" -ge 1 ]; then
+            if command -v sha256sum >/dev/null 2>&1; then pre=$(head -n "$k" "$f" | sha256sum)
+            else pre=$(head -n "$k" "$f" | shasum -a 256); fi
+            [ "${pre%% *}" != "$want" ] || { now=$want; how=", read before make upgrade appended its note"; }
+        fi
+    fi
     [ "$now" = "$want" ] || {
         printf 'handoff-done: %s changed since that read (sha256 now %s): read it again and apply what changed;' "$f" "$now" >&2
         echo " it is kept" >&2
         return 1; }
-    printf 'handoff-done: removed %s: ' "$f"
+    printf 'handoff-done: removed %s%s: ' "$f" "$how"
     head -n 1 "$f"
     rm -- "$f"
 }
@@ -341,6 +364,7 @@ TYPO=$S_docs_typography
 # it), a scope-ladder `vX.Y` that no tag reaches (a tag reaches every step at or below it) and TASKS
 # never names. Walkthroughs (rule 38, 2.21.0): DESIGN.md's `| W-n | <status> |` rows, counted passed,
 # ready to walk (`ready`, `walking H-n`, or a wait whose every T-nnn and H-n is done) and waiting;
+# a `dropped` row is left out (2.35.0: a walk nobody asked for, its id kept for the text citing it);
 # any other word is unread and listed.
 if [ "${1:-}" = --progress ]; then
     # The close block's settings (2.22.0, [close], [leftovers], [tmpfs]), first so that a repo
@@ -381,6 +405,7 @@ if [ "${1:-}" = --progress ]; then
             if ($0 ~ /^## /) { ladder = ($0 ~ /^## +Scope ladder/); next }
             if ($2 ~ /^ *W-[0-9]+ *$/) {
                 x = $2; gsub(/ /, "", x); s = $3; gsub(/^ +| +$/, "", s)
+                if (tolower(s) ~ /^dropped/) next
                 if (!(x in wstat)) worder[++nwk] = x
                 wstat[x] = s; next }
             if (ladder) {
@@ -1013,8 +1038,8 @@ if [ -s "$list" ]; then
         fail "kill by process name or pattern (above); rule 25: kill only a pid you recorded, or its process group"
     fi
 fi
-rm -f "$list" "$out"
 fi # check 11
+rm -f "$list" "$out"  # outside check 11 (2.35.0): a repo without rule 25 left both in TMPDIR at every run
 
 # 10. An answered one-shot request is deleted in the ruling commit (README "<consumer>_request.md";
 # owner 2026-10-07: "answered requests should be removed", 1,800 lines piled up in a week).

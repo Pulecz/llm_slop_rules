@@ -27,10 +27,13 @@ stops being one, and the human stops trusting the run.
   the same change made with the edit and write tools went through. Heredocs were a quarter of that
   session's shell calls and 71% of their characters. The human: "they are the cause of refused
   commands".
+- 2026-12-22, counted because the human doubted the heredoc ban: since 2026-11-01 the harness's removal check had
+  refused 26 of 41,080 heredocs, 19 of them deleting nothing, against 9 of 167,549 other shell commands. In the two
+  weeks after the ban, 1 of 789. The ban stays.
 
 ## How it is checked
 Not by the kit: it is the agent's conduct, and the session transcript shows it. A guard in the
 plan-progress mod that refuses a call sent again waits until this rule has run a month (2027-01-08).
 
 ## Feedback so far
-New in 2.28.0; the heredoc clause in 2.30.0, from the report above.
+New in 2.28.0; the heredoc clause in 2.30.0, from the report above, counted in 2.35.0.

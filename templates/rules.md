@@ -81,23 +81,23 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   ran before the owner found it.
 <!-- /rule -->
 <!-- rule:38 -->
-- **Rule 38: The owner walks the features by hand, in groups of about an hour.**
-  A walkthrough is a session the owner runs by hand: real jobs on one group of features, on copies the
-  session prepared, answering what green tests cannot: can the owner still use what was built? Each group is
-  a `W-n` (not padded, never reused), one row of the `## Walkthroughs` table in `DESIGN.md`: what it walks,
-  the test copies with a full config (state and cache folders inside the copy, never the owner's data), its
-  status (`waits on T-nnn, ...`, `ready`, `walking H-n`, `passed YYYY-MM-DD`, `failed YYYY-MM-DD, waits on
-  T-nnn, ...`), and below the table its jobs ("do X - you should see Y", one command per step, literal paths,
-  rule 4) and its pass line: the owner does the jobs without help, every write reads back right, and the
-  owner is not annoyed.
-  The session offers the list, never a walk mid-task, when the owner asks where things stand, what a built
-  feature does or whether the whole is still right, or when `make progress` shows a heading all done; the list
-  covers every feature, read from the README's usage part and the help or key lists. Before the owner gets a
-  group, the session rehearses every job on the same copy (in a pty for a terminal UI) against the pass line;
-  each finding is a row the walk waits on; then the copy is written fresh. The group's `H-n` is written when
-  every row it waits on is done, and printed in chat (rule 4). A failed walk sends its feature back, and the
-  group is walked again whole. `make progress` counts the groups; check 21 fails a cited `W-n` with no row.
-  Reason: 2026-11-29, green tests missed a cover never saved, found by the owner's walk.
+- **Rule 38: A walkthrough is the owner's to ask for, and never repeats what the session tested.**
+  What the session can test itself (unit and pty tests, a rehearsal of the jobs on a throwaway copy) it tests
+  and reports, and never hands to the owner. What it cannot see (the real desktop: window focus, workspace
+  rules, notifications on screen; a real device) is said in one line, as what to notice in normal use.
+  A walkthrough is written only when the owner asks for one: never a plan step, never offered on a finished
+  heading or on the owner's signals. It is a `W-n` (not padded, never reused), one row of `## Walkthroughs` in
+  `DESIGN.md`: what it walks, the test copies with a full config (state and cache folders inside the copy,
+  never the owner's data), its status (`waits on T-nnn, ...`, `ready`, `walking H-n`, `passed YYYY-MM-DD`,
+  `failed YYYY-MM-DD, waits on T-nnn, ...`, `dropped YYYY-MM-DD (D-nnn)`), and below the table its jobs as
+  rule 4's steps and its pass line: the owner does the jobs without help, every write reads back right, and the
+  owner is not annoyed. The session rehearses the jobs first (in a pty for a terminal UI); each finding is a row
+  the walk waits on; the group's `H-n` is written when every such row is done, and printed in chat (rule 4). A
+  walk is `passed` only on the owner's plain pass; a hedged report ("idk", "I guess") is asked about first. A
+  failed walk sends its feature back, and the group is walked again whole. `make progress` counts the rows but
+  the `dropped` ones; check 21 fails a cited `W-n` with no row.
+  Reason: 2026-11-29, green tests missed a cover never saved, found by the owner's walk; 2026-12-17, a walk of
+  jobs the session had already passed found nothing new and angered the owner.
 <!-- /rule -->
 <!-- /profile -->
 <!-- rule:16 -->
@@ -130,11 +130,11 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   NEW. A code step's approach is read against the functions and lines it names before the plan is approved;
   one not read so is marked UNVERIFIED on its step line. A check the session asks the owner to let it run (a
   browser, a device) is read first, so a failed run of the session's own making does not cost the owner a
-  second yes. A write an approved plan's step names (a file outside the repo, a handoff, a release, a
-  command handed over) has its yes in that approval: the step says what it writes and where, never that it
-  will be "asked alone", and the write is asked again only when it changed from what the step said. Every
-  defect an audit or review records cites its evidence (`path:line`, or a command and its output) or is
-  marked UNVERIFIED.
+  second yes. A write an approved plan's step names (a file outside the repo, a handoff, a release, a command
+  handed over) has its yes in that approval: the step says what it writes and where, never that it will be
+  "asked alone", and the write is asked again only when it changed from what the step said; a hard-to-undo
+  action is a step of its own, or it has no yes (rule 45). Every defect an audit or review records cites its
+  evidence (`path:line`, or a command and its output) or is marked UNVERIFIED.
   Reason: 2026-09-06, an audit called failures silent where the scripts already exited nonzero; 2026-12-04,
   a step said where to move code it had not read; 2026-12-09, a write an approved plan named was asked again.
 <!-- /rule -->
@@ -184,9 +184,14 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   dry-runs first where the tool allows, reads the logs, and asks the owner only for what needs hands: plug,
   load, power cycle, judge a result, a root or account step. When it is not reachable, it writes a commented
   script that can be rerun and logs to a report the session reads back. Tiny local smoke checks are fine; a
-  full-scale run on the owner's data is the owner's call.
+  full-scale run on the owner's data is the owner's call. So is starting or stopping a long run on the
+  owner's hardware (a disk test, a benchmark, a build on a device), with auto mode on too: the yes to start
+  one is rule 45's, and an unclear answer stops nothing.
   The owner's part is an `H-n` item in `TODO_human.md` (rule 21), written as numbered steps and printed in
-  chat the moment it is made; every later message on it says "step N of M" and lists what remains. Each step:
+  chat the moment it is made; every later message on it says "step N of M" and lists what remains that the
+  owner can do now. A step that waits on a run of the session's (a test, a measurement, a build) is written
+  and printed only when that run has ended: an item that mixes the two is split at the run, and "(after test
+  1)" in a step is no gate. Each step:
   - is printed in chat as `Step N of M`, the action first, the literal text to type or paste alone in its
     fenced block, then `you should see:` and what shows; a step that needs an earlier one's result says which;
   - holds only what the owner's hands must do, never a pointer into a file, RUN.md or another document; building,
@@ -195,9 +200,12 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
     typing by rules or counting;
   - carries literal values, never a shell variable, alias or function from an earlier step or session, and
     restates a value the owner already gave; a secret is said in chat only, never written to a tracked file;
+  - names a window or terminal by what runs in it ("the terminal running the tool"), never by a label the
+    owner must track ("window A"), and carries no rehearsal's script and no canned prompt to type;
   - puts each command in its own fenced block (one block, one `Enter`), a long one split between its
-    arguments with ` \` continuation lines; no "Then `Enter`" line, no note on an obvious prompt (a sudo or
-    ssh password, pacman's `y`), a prompt that is not obvious said;
+    arguments with ` \` continuation lines, never a heredoc (the session writes the file, the step copies it
+    into place); no "Then `Enter`" line, no note on an obvious prompt (a sudo or ssh password, pacman's `y`),
+    a prompt that is not obvious said;
   - names a step that suspends, reboots, unplugs or installs as such, agreed on its own, never as a tick in
     a longer list;
   - gives a short value the owner types on a line of its own, nothing after its closing backtick; key names
@@ -208,18 +216,21 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   (check 12).
   Reason: 2026-10-10, a long script of commands to paste failed twice and the spike then passed in 20 minutes
   as a conversation; 2026-10-13, a variable set two days earlier was empty in a new terminal; 2026-12-09, an
-  adopter's owner asked for one format for every step.
+  adopter's owner asked for one format for every step; 2026-12-19, steps printed while the session's own disk
+  test ran had the owner delete the file under it.
 <!-- /rule -->
 <!-- rule:21 -->
 - **Rule 21: TODO_human.md is a queue, not a log.**
-  `TASKS.md` is the session's work; `TODO_human.md` is the owner's, as `H-n` items. A done item is deleted in
-  the commit that writes its result into the journal or `DESIGN.md`: history never piles up there. An item
+  `TASKS.md` is the session's work; `TODO_human.md` is the owner's, as `H-n` items. The session deletes a done
+  item as soon as the owner reports it, in the commit that writes its result into the journal or `DESIGN.md`:
+  the owner never has to delete one, and history never piles up there. An item
   the owner puts off moves to `## Parked` unchanged, steps and all; nothing waits on it and no session chases
   it until the owner moves it back. The close block's TODO_human delta names parks beside adds and removes.
   The notes `docs-check` reads from `TODO_human.md` (checks 12 and 15) read only its queued sections:
   `[todo_human] queue` names them by title, by default every section but `## Parked`.
   Reason: a queue the owner must read through stops being read (2026-09-25, 512 lines, most of them checks
-  already confirmed).
+  already confirmed); seven finished items left for the owner to delete, some of their steps run twice
+  (2026-12-20).
 <!-- /rule -->
 <!-- rule:30 -->
 - **Rule 30: A TASKS row is one result, at most L, and a row that outgrows it is split.**
@@ -283,9 +294,11 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   MemorySwapMax=0 <cmd>`, the cap from `[memory] probe_cap` (default 2G) or `suite_cap` (default 8G) in
   standard.toml, never guessed (a scope of its own leaves the session's cap, so its own is the one that
   holds); a data run measures peak RSS (`/usr/bin/time -f "peak RSS %M KB"`) on a small input before the full
-  one. A kill at the cap fails the step, never a retry; a run that ends silent is looked up in `journalctl
-  _TRANSPORT=kernel --since <start> -g oom-kill:` before it runs again, and an `oom-kill:` in the session's own
-  scope stops the step and gets a POSTMORTEM entry; data too large spills to a disk, never a tmpfs.
+  one. Where there is no systemd (macOS, FreeBSD, Windows outside WSL) no cap can be set: a run measures and
+  states its peak instead (`/usr/bin/time -l` on macOS and FreeBSD). A kill at the cap fails the step, never a
+  retry; a run that ends silent is looked up in `journalctl _TRANSPORT=kernel --since <start> -g oom-kill:`
+  before it runs again, and an `oom-kill:` in the session's own scope stops the step and gets a POSTMORTEM
+  entry; data too large spills to a disk, never a tmpfs.
   `docs-check` notes every kill of the last day in which the whole machine ran out of memory.
   Reason: a probe filled a 92 GB workstation twice in one evening, uncapped, and was restarted unread after
   the kernel killed it (2026-12-05).
@@ -374,8 +387,15 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   there, and damage a probe needs is a `mv` aside. Deleting stays in project code that its tests cover. A
   session the harness gives no scratchpad makes one with `mktemp -d` outside the repo at its first probe, says
   its path, and uses it the same way.
+  A variable in a pattern or a path given to `pgrep`, `kill`, `rm` or `find` is written `${v:?}`, so an empty
+  one fails instead of matching everything. A check that gates a commit is never piped into something that
+  hides its exit status (`check | grep x && git commit`). A probe, dry run or test never opens a window on the
+  owner's screen: it runs with `WAYLAND_DISPLAY` and `DISPLAY` unset, or on a headless display of its own, and
+  sets what asks for input (pinentry, askpass) before the first command that can start it; a window the work
+  needs is asked for first.
   Reason: 3,061 "no matches found" aborts from unquoted globs (2026-09..10); a background test waited 1 h
-  50 min on a prompt (2026-10-20); a probe ending in `rm -rf` the owner had to confirm (2026-11-26).
+  50 min on a prompt (2026-10-20); a probe ending in `rm -rf` the owner had to confirm (2026-11-26); an empty
+  pattern that listed every process, and a dry run's passphrase window on the owner's desktop (2026-12-19).
 <!-- /rule -->
 <!-- rule:24 -->
 - **Rule 24: Work for another repo travels as `<source>_handoff.md`, nothing else.**
@@ -388,8 +408,9 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   - A handoff is applied only from a read of the file on disk made right before applying it, its sha256 taken
     just before that read; no copy in context counts (a compaction re-attaches file contents as snapshots, and
     a sender rewrites its handoff without telling). `make handoff-done FILE=<name> SHA=<that sha256>` (`just
-    handoff-done <name> <sha256>`) removes it only while it still has that hash; a changed file is read and
-    applied again, never removed.
+    handoff-done <name> <sha256>`) removes it only while it still has that hash, or has it once the step-1 note
+    `make upgrade` appends to `standard_handoff.md` is left out; a changed file is read and applied again, never
+    removed.
   - A handoff states every fact the receiver must meet: names matched, limits, line and file shapes,
     signals. A code path is evidence for a fact, never a substitute for it, and a reply that accepts a
     contract restates it.
@@ -443,12 +464,19 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   makes (a release cadence, a gate order) is never offered again; only the owner reopens it. A recommendation
   is a claim like any other (rule 19): the owner must not have to cross-examine it to find it does not hold. A
   workaround around another tool's gap is never the recommended option (rule 34).
-  More than two question dialogs in a row are labelled "modal N of M", M known up front. Before more than three dialogs or
-  twelve questions, one line gives the counts and the owner's time, and offers the bulk path first: the whole
-  list with a recommendation and a case against on each, accepted whole, only the items the owner argues go
-  to dialogs.
+  More than two question dialogs in a row are labelled "modal N of M", M known up front. Before the first
+  dialog of a run the session knows will be long, and always before more than three dialogs or twelve
+  questions, one line gives the counts and the owner's time, and offers the bulk path first: the whole list
+  with a recommendation and a case against on each, accepted whole, only the items the owner argues go to
+  dialogs.
+  The session never decides the owner's open questions by itself. When the owner objects to how many there
+  are, it says how many are left and asks how to go on: more dialogs, the whole list in chat as above, or the
+  session deciding them. Only a yes to the last lets it decide, and then the turn's last message prints every
+  decision with its case against, each open to a veto, never only a plan, a commit or a file. A choice rule 26
+  leaves to the session is not such a question.
   Reason: the owner had to question two recommendations in one session to find they did not hold
-  (2026-10-18); 26 modals in one sitting with no warning (2026-11-22).
+  (2026-10-18); 26 modals in one sitting with no warning (2026-11-22); 17 open questions decided by the
+  session after the owner said "so many modals" (2026-12-21).
 <!-- /rule -->
 <!-- rule:33 -->
 - **Rule 33: What the owner must read comes first and last, in plain sentences.**
@@ -456,16 +484,18 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   ends after the answer only when it can change the work or needs a lookup (a correction, what to build, the
   plan): a lookup is said, done alone, answered, and the turn ends. A side question that needs no lookup and
   changes nothing being built ("did you read X", "can I delete Y") gets its answer in a line and the work goes
-  on in the same turn: it never stops a plan (rule 26) and asks no new approval. While the owner clarifies,
-  no plan write and no work on an unconfirmed reading. When tool calls follow the answer, the turn's last
-  message opens with the answer again, in full, above any report and the close block, never pointing back
-  ("as above", "see earlier"): tool output pushes earlier text out of sight; a question that needs no tool
-  gets none. A message to the owner is plain full sentences, and every id in it says what it is (`D-044 (the
-  street layout)`); a terse style is for narration between tool calls only.
+  on in the same turn: it never stops a plan (rule 26) and asks no new approval. While the owner clarifies, no
+  plan write and no work on an unconfirmed reading. When tool calls follow the answer, the turn's last message
+  opens with the answer again, in full, above any report and the close block, never pointing back ("as above",
+  "see earlier"): tool output pushes earlier text out of sight; a question that needs no tool gets none. For
+  the same reason a command prints at most about 100 lines into the chat: longer output (a log, JSON, a
+  process list) goes to a file in the scratchpad, read in parts. A message to the owner is plain full
+  sentences, and every id in it says what it is (`D-044 (the street layout)`); a terse style is for narration
+  between tool calls only.
   Reason: owner questions went unanswered behind tool calls and a plan was written on an unconfirmed reading
   (2026-11-22); an answer buried under ten tool calls, a final message of bare ids, and a last message that
   pointed back to an answer out of sight (2026-11-26); a plan stopped on a yes/no side question to ask for a
-  "go" it already had (2026-12-05).
+  "go" it already had (2026-12-05); 750 lines of a log printed over the owner's steps (2026-12-19).
 <!-- /rule -->
 <!-- rule:28 -->
 - **Rule 28: A failure that reached a person or did damage is written down.**
@@ -527,7 +557,9 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   moved into a script, `git apply` or any other route to get past the approval prompt: the prompt goes, and
   the check with it.
   Reason: a refused Makefile edit was sent again, re-routed through a script, and three edits ran while the
-  owner said stop; a heredoc that deleted nothing was denied by Claude Code's removal check (2026-12-08).
+  owner said stop; a heredoc that deleted nothing was denied by Claude Code's removal check (2026-12-08),
+  which refused 26 of 41,080 heredocs against 9 of 167,549 plain commands, 19 of the 26 deleting nothing
+  (2026-11-01 to 2026-12-22).
 <!-- /rule -->
 <!-- rule:43 -->
 - **Rule 43: A blocked task stops at the blocker, and a reported owner item stops the turn.**
@@ -547,6 +579,20 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   checks and cloned its build recipe, ignoring what it knew of the owner's own packaging work, while one line
   quoted to the owner would have had it rebuilt in seconds ("it's co-operation"); 2026-12-09, a session edited
   eight files for a new behavior right after the owner's walk, none shown first.
+<!-- /rule -->
+<!-- rule:45 -->
+- **Rule 45: A hard-to-undo action runs only on the owner's yes to that action.**
+  Trial. Moving, renaming or deleting a folder or the owner's files, pushing, publishing, sending, installing,
+  and writing the home directory's configuration or another repo (the handoff files of rules 23 and 24
+  excepted) run only after the owner's yes to that action and its target. The yes is the answer to a question
+  that asks just that, or the approval of a plan in which the action is a step of its own naming the target
+  ("rename `old-name` to `new-name`"). An option's text, its case against included, a step that only implies
+  the action, a TASKS row or a `D-nnn` is never that yes: a choice that would bring such an action with it
+  says so and asks for it apart. A standing instruction in the owner's own CLAUDE.md that names the action is
+  a yes. What git brings back, and what the session itself made this session, needs none.
+  Reason: 2026-12-20, a session renamed a project's folder because two options the owner had picked for other
+  reasons mentioned it in their case against; three days of the project's Claude Code state were orphaned and
+  the recovery cost the owner an hour.
 <!-- /rule -->
 <!-- rule:42 -->
 - **Rule 42: CLAUDE.md holds what every request needs, and stays small.**
@@ -629,7 +675,8 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
 ## Session close
 - **Rule 18: Every session closes with the summary block.**
   The plan checklist (rule 26) is ticked through before this block. An `H-n` added or continued this session
-  has its remaining steps printed in the final message, "step N of M". Every session ends with this block,
+  has the steps the owner can do now printed in the final message, "step N of M"; a step that waits on a run
+  of the session's is not printed until the run has ended (rule 4). Every session ends with this block,
   verbatim headings, after the answer to any owner question, never above it; each id on its lines carries a
   few words of what it is. A line with nothing to report is left out, never written as "none". `[close]` in
   standard.toml turns lines off or shortens them, and `make progress` prints those settings on its first line

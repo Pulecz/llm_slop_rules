@@ -177,6 +177,14 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 		[ -f "$(DEST)/$$b" ] || continue; \
 		[ "$$(awk $(HOOK_AWK) "$(DEST)/$$b")" = "$$(awk $(HOOK_AWK) templates/$$b)" ] || hk=changed; \
 	done; \
+	end=; if git rev-parse -q --verify "refs/tags/v$(VERSION)" >/dev/null 2>&1; then \
+		if git diff --quiet "v$(VERSION)" -- templates/; then end="v$(VERSION)"; \
+		else echo "upgrade: note: this checkout's templates differ from v$(VERSION) (changes not released yet); they are installed as they are, under that stamp"; fi; \
+	fi; \
+	[ -n "$$end" ] || ! git diff --quiet HEAD -- templates/ 2>/dev/null || end=$$(git rev-parse --short HEAD); \
+	df="upgrade: step 2's diff: git -C $(CURDIR) diff v$$v $${end:+$$end }-- templates/"; \
+	git rev-parse -q --verify "refs/tags/v$$v" >/dev/null 2>&1 \
+		|| df="upgrade: step 2's diff: none, v$$v has no tag here; compare the docs with $(CURDIR)/templates/ by hand"; \
 	mkdir -p "$(DEST)/scripts"; \
 	cp templates/check-standard.sh "$(DEST)/scripts/check-standard.sh" && cp templates/commit-msg.sh "$(DEST)/scripts/commit-msg.sh"; \
 	mig=$$(sh tools/migrate-settings.sh "$(DEST)" templates/standard.toml) || exit 1; \
@@ -193,11 +201,15 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 	grep -qE '^Standard: (llm_vibecoding_standard|llm_slop_rules) v$(subst .,\.,$(VERSION))([^0-9.]|$$)' "$$c" \
 		|| { echo "upgrade: tooling refreshed, but the stamp in $$c does not read v$(VERSION); set it by hand" >&2; \
 			exit 1; }; \
+	printf '%s\n' "$$df"; \
 	if [ -f "$(DEST)/standard_handoff.md" ]; then \
-		printf '\nStep 1 ran on %s (UTC) (`make upgrade`): tooling refreshed, stamp v%s -> v%s, hook recipe %s.\n%s\n%s\n' \
-			"$$(date -u +%F)" "$$v" '$(VERSION)' "$$hk" "$$mig" \
+		printf '\nStep 1 ran on %s (UTC) (`make upgrade`): tooling refreshed, stamp v%s -> v%s, hook recipe %s.\n%s\n%s\n%s\n' \
+			"$$(date -u +%F)" "$$v" '$(VERSION)' "$$hk" "$$mig" "$$df" \
 			'Steps 2 onward still to do; the stamp no longer shows how far the docs are.' >> "$(DEST)/standard_handoff.md"; \
 		echo "upgrade: noted step 1 in $(DEST)/standard_handoff.md"; \
+		if command -v sha256sum >/dev/null 2>&1; then hs=$$(sha256sum < "$(DEST)/standard_handoff.md"); \
+		else hs=$$(shasum -a 256 < "$(DEST)/standard_handoff.md"); fi; \
+		echo "upgrade: standard_handoff.md now has sha256 $${hs%% *}; the note changed it, so make handoff-done takes this one"; \
 	fi; \
 	if [ -f "$(DEST)/standard_handoff.md" ]; then \
 		if [ $$hk = changed ]; then echo "upgrade: hook recipe changed since v$$v: handoff step 9 reinstalls the hooks"; \
@@ -229,7 +241,8 @@ check: ## fail on non-ASCII, wide lines, bad shell syntax, shellcheck in shipped
 	if command -v shellcheck >/dev/null; then \
 		shellcheck -s sh -S warning $(wildcard templates/*.sh) \
 			|| { echo "check: shellcheck findings above in a script adopters get" >&2; rc=1; }; \
-	else echo "check: shellcheck is not installed (its package is shellcheck)" >&2; rc=1; fi; \
+	else echo "check: shellcheck is not installed (its package is shellcheck; on Arch the AUR's" \
+		"shellcheck-bin is the same tool without the haskell libraries)" >&2; rc=1; fi; \
 	if command -v just >/dev/null; then \
 		just -f templates/standard.just --list >/dev/null || { echo "check: templates/standard.just does not parse" >&2; rc=1; }; \
 	else echo "check: just is not installed (its package is just); templates/standard.just not parsed" >&2; rc=1; fi; \
