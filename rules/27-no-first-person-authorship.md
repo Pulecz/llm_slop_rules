@@ -2,8 +2,8 @@
 
 No file, commit message or text meant for others says "I wrote", "I built", "I made" or "my code" for the
 owner. The owner had it written by the models named in the `Co-Authored-By` trailers: "tools that <name> had
-made". `docs-check` notes the obvious forms in docs (check 13), never a quotation of someone's words;
-public_release_standard refuses them at release.
+made". `docs-check` notes the obvious forms in docs (check 13), never a quotation of someone's words; for a
+project that goes public, `release-check` refuses them at release.
 
 ## Why
 Code written by models and presented as one's own misleads every reader about who wrote it and how
@@ -16,8 +16,8 @@ it was checked.
   anywhere".
 
 ## How it is checked
-`docs-check` check 13 notes the obvious forms in docs, never inside a quotation;
-public_release_standard's release check refuses them at release.
+`docs-check` check 13 notes the obvious forms in docs, never inside a quotation; for a project that
+goes public, `release/scripts/release-check` refuses them at release.
 
 ## Feedback so far
 Helped in 1 project, hurt in 4, never applied in 11 (2026-12-08).

@@ -1,0 +1,250 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# test.sh - scripts/release-check on the synthetic fixture, then the .release-check rows.
+#
+#   sh tests/release-check/test.sh
+#
+# Prints one line per assertion, `ok` or `FAIL`; exit 1 on any FAIL.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+check="$here/../../scripts/release-check"
+dir=$(mktemp -d); trap 'rm -rf -- "$dir"' EXIT INT TERM
+export GIT_CONFIG_NOSYSTEM=1 HOME="$dir/home"; mkdir -p "$HOME"
+unset XDG_CONFIG_HOME 2>/dev/null || true
+git config --global user.name 'Fixture Owner'; git config --global user.email owner@fixturebox.test
+sh "$here/fixture.sh" "$dir/f" "$HOME" >/dev/null
+f="$dir/f"; r="$f/source"
+export PUBLIC_RELEASE_TOKENS="$f/tokens" PUBLIC_RELEASE_LABELS="$f/labels.tsv" RELEASE_CHECK_HOST=fixturebox
+# A stub of auditer's verify call: STUB_STAMP picks the answer; a call of another shape
+# exits 2.
+export PUBLIC_RELEASE_AUDITER="$dir/aud" STUB_STAMP=ok
+mkdir -p "$dir/aud/fuguhiki"; : > "$dir/aud/fuguhiki/__init__.py"
+cat > "$dir/aud/fuguhiki/__main__.py" <<'EOF'
+import os, sys
+if sys.argv[1:5] != ["own", "stamp", "verify", "--repo"] or len(sys.argv) != 6 or not os.path.isdir(sys.argv[5]):
+    sys.exit(2)
+mode = os.environ["STUB_STAMP"]
+if mode == "ok":
+    sys.exit(0)
+if mode == "bad":
+    print("stamp: no .auditer-stamp at HEAD", file=sys.stderr)
+    print("stamp: mac does not hold", file=sys.stderr)
+    sys.exit(1)
+sys.exit(int(mode))
+EOF
+rc=0
+say() { if [ "$1" = ok ]; then echo "ok    $2"; else echo "FAIL  $2"; rc=1; fi; }
+is() { if [ "$2" = "$3" ]; then say ok "$1"; else say fail "$1: expected '$3', got '$2'"; fi; }
+has() { if grep -q -x -E -e "$2" "$dir/out"; then say ok "$1"; else say fail "$1: no line matching '$2'"; fi; }
+hasnt() { if grep -q -E -e "$2" "$dir/out"; then say fail "$1: a line matches '$2'"; else say ok "$1"; fi; }
+run() { set +e; sh "$check" "$@" > "$dir/out" 2> "$dir/err"; st=$?; set -e; }
+# runwith <VAR=value> <repo>: one run with one variable changed (env, so it does not stay set).
+runwith() { set +e; env "$1" sh "$check" "$2" > "$dir/out" 2> "$dir/err"; st=$?; set -e; }
+
+run "$r"
+is "exit 1 on the fixture" "$st" 1
+H='[0-9a-f]{12}'
+has "a token in the tree" "FAIL token:1 tree a.md:1"
+has "a token in a commit message" "FAIL token:2 message $H:1"
+has "the host name" "FAIL host tree a.md:2"
+has "the home directory in a removed line (history)" "FAIL home history $H notes.md:1"
+has "git's global name in the author header" "FAIL git-name author $H"
+has "git's global address in the author header" "FAIL git-email author $H"
+has "another user's home" "FAIL path tree c.md:1"
+has "a home-relative path warns" "WARN home-path tree c.md:2"
+has "a mail address" "FAIL mail tree b.md:1"
+has "a private IP warns" "WARN ip tree d.md:1"
+has "a MAC address warns" "WARN mac tree d.md:2"
+has "a binary is listed" "LIST binary binary $H logo.png"
+has "a NUL past git's 8000-byte look is binary" "LIST binary binary $H late.bin"
+has "a real \\001 byte is text, its lines read" "FAIL token:1 tree soh.md:2"
+hasnt "a real \\001 byte is no binary" "LIST binary binary $H soh\.md"
+hasnt "an escape's letter before @ is no address" "FAIL mail tree esc\.py:1$"
+has "an address after an escape is one" "FAIL mail tree esc.py:2"
+hasnt "RFC 2606's .invalid and .example are no address" "FAIL mail tree esc\.py:(3|4)$"
+has "a .test address is one" "FAIL mail tree esc.py:5"
+has "a map name before a version (stamp)" "FAIL name:3 tree e.md:1"
+hasnt "a stamp name without a version, a kept name" "e\.md:2"
+has "a map name in a tag message" "FAIL name:2 tag-message refs/tags/v1:1"
+has "a map name in a file name, masked" "FAIL name:2 path-name path#[0-9]+"
+has "a map name in a ref name, masked" "FAIL name:2 ref-name ref#[0-9]+"
+has "a hit inside a file whose name is masked" "FAIL host tree path#[0-9]+:1"
+hasnt "a masked file name never printed" "zorblax"
+hasnt "tokens inside longer words" "nearmiss\.md"
+hasnt "the public name and its login in the headers are no hits" "FAIL (token|name):[0-9]+ (author|committer)"
+has "the old address (identity)" "FAIL identity author $H"
+has "the local offset" "FAIL offset author $H"
+has "the tagger's offset" "FAIL offset tagger refs/tags/v1"
+is "identity fails once per value (noreply commits pass)" "$(grep -c '^FAIL identity author' "$dir/out")" 1
+has "planted hits without an accept row" "FAIL mail tree plants/fixture.txt:1"
+has "no read-through record asks a candidate pass over the whole repo" "FAIL gate no read-through record in .release-check: a candidate pass over the whole repo, ruled by the owner"
+hasnt "a stamp that holds passes" "FAIL gate auditer stamp"
+has "no README at HEAD fails" "FAIL comparison README.md missing at HEAD"
+has "a repo with no PKGBUILD and no ruling fails" "FAIL aur no PKGBUILD named.*"
+has "a claim in prose" "FAIL wording tree w.md:1"
+has "a claim wrapped over a line break, on the line holding I" "FAIL wording tree w.md:6"
+has "a claim in a list item" "FAIL wording tree w.md:10"
+has "a claim in a code comment" "FAIL wording tree w.sh:2"
+has "a claim in a commit message body" "FAIL wording message $H:3"
+hasnt "quotes, backticks, a blockquote, a fence, near misses pass" "FAIL wording tree w\.md:(2|3|4|5|7|8|9|11|12|13|14|15)$"
+hasnt "a string literal in code passes" "FAIL wording tree w\.sh:3$"
+hasnt "a quoted claim in a subject passes" "FAIL wording message $H:1$"
+has "planted wording without an accept row" "FAIL wording tree plants/wording.md:1"
+has "the wording summary" "wording: 6 FAIL, 0 accepted"
+leaked=0
+while IFS= read -r p; do grep -q -i -F -e "$p" "$dir/out" && leaked=$((leaked + 1)); done < "$f/plants"
+is "no planted string in the output" "$leaked" 0
+grep -q -F 'private data:' "$dir/out" && say ok "a summary per check" || say fail "no private data summary"
+
+# The same run under the one-true-awk: its C strings once made every text blob
+# binary. `nawk` on Arch; macOS's own awk is it ("awk version 2..."). Neither found fails; a
+# stand-in that fakes its version line would not reproduce it.
+sort "$dir/out" > "$dir/out.gawk"; gawk_st=$st
+nawk=$(command -v nawk || true)
+[ -n "$nawk" ] || ! awk --version 2>&1 | grep -q '^awk version [0-9]' || nawk=$(command -v awk)
+if [ -n "$nawk" ]; then
+    mkdir -p "$dir/nawk"; ln -s "$nawk" "$dir/nawk/awk"
+    is "the shim's awk is the one-true-awk" "$(env PATH="$dir/nawk:$PATH" awk --version 2>&1 | cut -c1-12 | head -n 1)" "awk version "
+    runwith "PATH=$dir/nawk:$PATH" "$r"
+    is "the same exit under the one-true-awk" "$st" "$gawk_st"
+    is "the same lines under the one-true-awk" "$(sort "$dir/out" | diff - "$dir/out.gawk" | grep -c '^[<>]' || true)" 0
+    has "the one-true-awk reads a text blob" "FAIL token:1 tree a.md:1"
+    has "the one-true-awk reads a real \\001 byte as text" "FAIL token:1 tree soh.md:2"
+    has "the one-true-awk lists a NUL past byte 8000 as binary" "LIST binary binary $H late.bin"
+    has "the one-true-awk lists a NUL file as binary" "LIST binary binary $H logo.png"
+else
+    say fail "no one-true-awk (nawk, or an awk printing 'awk version'): its run needs one"
+fi
+
+# .release-check: accept rows at the exact count, the read-through record.
+cd "$r"
+g() { git -c commit.gpgsign=false "$@"; }    # the clone's own identity (fixture.sh)
+head=$(git rev-parse HEAD)
+printf 'accept\tmail\tplants/fixture.txt\t1\tfixture plant\naccept\tip\tplants/fixture.txt\t1\tfixture plant\naccept\twording\tplants/wording.md\t1\tfixture plant\nread-through\t%s\t2026-01-03\n' "$head" > .release-check
+# The rulings are HEAD's: an uncommitted file rules nothing, and says so.
+run "$r"
+has "an uncommitted .release-check is named" "WARN setup \.release-check is not committed; no rows apply"
+has "and its rows do not apply" "private data: [0-9]+ FAIL, [0-9]+ WARN, [0-9]+ LIST, 0 accepted"
+g add .release-check; g commit -q -m 'release-check rows'
+run "$r"
+hasnt "accepted planted hits are not listed" "plants/(fixture\.txt|wording\.md)"
+has "the summary counts them" "private data: [0-9]+ FAIL, [0-9]+ WARN, [0-9]+ LIST, 2 accepted"
+has "a wording accept row counts apart" "wording: 5 FAIL, 1 accepted"
+hasnt "a record covers HEAD when only .release-check changed since" "no read-through|read-through record"
+hasnt "a committed .release-check is no warning" "WARN setup"
+# A commit gate's repo (a hook that checks a commit before it exists): no working tree, the
+# objects through an alternates file, HEAD set by update-ref. HEAD's rows and files count there.
+git init -q "$dir/c"
+printf '%s\n' "$r/.git/objects" > "$dir/c/.git/objects/info/alternates"
+git -C "$dir/c" update-ref HEAD "$(git rev-parse HEAD)"
+git -C "$dir/c" config user.name "$(git config user.name)"; git -C "$dir/c" config user.email "$(git config user.email)"
+is "the gate's repo has no working tree" "$(ls -A "$dir/c")" .git
+run "$dir/c"
+has "with no working tree, HEAD's accept rows apply" "private data: [0-9]+ FAIL, [0-9]+ WARN, [0-9]+ LIST, 2 accepted"
+has "and its wording row" "wording: 5 FAIL, 1 accepted"
+has "the presence checks read HEAD's tree" "presence: 0 FAIL"
+hasnt "and the read-through record" "no read-through|read-through record"
+# An uncommitted edit in a checkout rules nothing, and is named.
+printf 'accept\tmail\tb.md\t1\tan edit not committed\n' >> .release-check
+run "$r"
+has "an uncommitted edit of .release-check is named" "WARN setup \.release-check differs from HEAD's; HEAD's rows apply"
+has "and does not apply" "FAIL mail tree b\.md:1"
+has "HEAD's rows still do" "private data: [0-9]+ FAIL, [0-9]+ WARN, [0-9]+ LIST, 2 accepted"
+git checkout -q -- .release-check
+printf 'format = 1\n' > .auditer-stamp; g add .auditer-stamp; g commit -q -m 'auditer stamp'
+run "$r"
+hasnt "and when a later commit touches only .auditer-stamp" "no read-through|read-through record"
+has "a holding stamp and a covering record leave the gate clean" "gate: 0 FAIL"
+printf 'more planted: other@plant.test\n' >> plants/fixture.txt; g add -A; g commit -q -m 'one more plant'
+run "$r"
+has "one more hit than ruled fails again (every version counts)" "FAIL accept-mismatch mail plants/fixture.txt: ruled 1, found 3"
+has "and its hits are listed" "FAIL mail tree plants/fixture.txt:2"
+printf 'My code is here.\n' >> plants/wording.md; g add -A; g commit -q -m 'one more wording plant'
+run "$r"
+has "one more claim than ruled fails again" "FAIL accept-mismatch wording plants/wording.md: ruled 1, found 2"
+has "and both claims are listed" "FAIL wording tree plants/wording.md:2"
+has "a commit after the record that changes more fails the gate, naming the range to rule" "FAIL gate commits after the read-through record change more than .release-check and .auditer-stamp: a candidate pass over the lines added in $(git rev-parse --short=12 "$head")\.\.$(git rev-parse --short=12 HEAD)"
+printf 'read-through\t%s\t2026-01-04\n' "$(git rev-parse HEAD)" >> .release-check; g add .release-check; g commit -q -m 'next record'
+run "$r"
+hasnt "a newer record covers the new HEAD: the newest row counts" "no read-through|read-through record"
+printf 'nonsense row\n' >> .release-check; g add -A; g commit -q -m 'bad row'
+run "$r"
+has "an unknown .release-check row fails" "FAIL setup .release-check:6: not an accept, read-through, errata or aur row"
+mkdir -p reference; printf 'x\n' > reference/upstream.txt; g add -A; g commit -q -m 'tracked reference'
+run "$r"
+has "a tracked reference/ directory fails" "FAIL presence 1 files tracked under a reference/ directory.*"
+# The README's "Why not" section: fails without it, warns per claim.
+printf '# x\n\n## Usage\nnothing here\n' > README.md; g add -A; g commit -q -m 'readme'
+run "$r"
+has "a README without a Why not section fails" 'FAIL comparison README.md has no "Why not" section'
+cat > README.md <<'EOF'
+# x
+## Why not othertool
+| tool | idle memory | source |
+|---|---|---|
+| othertool | 284 MiB | bench |
+| othertool 1.4.2, 2026-01-05 | 284 MiB | bench:C-7 |
+| text config | yes | no ([docs](https://othertool.test/config)) |
+| othertool 1.4.2 | 300 MiB | bench:C-7 |
+| reads old files | yes (D-912) | no ([docs](https://othertool.test/v2)) |
+- othertool is bloated
+- othertool has a plugin store; this one does not ([its page](https://othertool.test))
+- a claim with no evidence
+- betterment of the slowness, a near miss (D-901)
+```text
+slow inside a fence
+```
+## Next
+- no evidence needed here, and better is fine
+EOF
+g add -A; g commit -q -m 'why not'
+run "$r"
+has "a number without version and date warns" "WARN comparison README.md:5: a number without the other tool's version and the date"
+has "a version without the date warns" "WARN comparison README.md:8: a number without.*"
+has "a table row without evidence warns" "WARN comparison README.md:5: a claim without a B-n, D-nnn, trust row or link"
+has "a listed adjective warns" "WARN comparison README.md:10: a word from the comparison list"
+has "a list item without evidence warns" "WARN comparison README.md:12: a claim without.*"
+hasnt "the header row, a cited row, a linked row, ids and links as numbers, near misses, a fence, the next section" "README\.md:(3|4|6|7|9|11|13|14|15|16|17|18):"
+has "the section's summary" "comparison: 0 FAIL, 6 WARN"
+printf '# x\n## Why not something else\nNo prior art found.\n- searched "multi iso usb" on the AUR\n' > README.md; g add -A; g commit -q -m 'none'
+run "$r"
+has "no prior art without the searches' date fails" 'FAIL comparison README.md:3: "No prior art found" without the searches and their date'
+hasnt "the searches need no evidence" "WARN comparison"
+printf '# x\n## Why not something else\nNo prior art found.\n- searched "multi iso usb" on the AUR, 2026-01-06\n' > README.md; g add -A; g commit -q -m 'dated'
+run "$r"
+has "no prior art with dated searches passes" "comparison: 0 FAIL, 0 WARN"
+# auditer's verify call: its reasons, its other exits, a missing checkout.
+runwith STUB_STAMP=bad "$r"
+is "a stamp that does not hold: exit 1" "$st" 1
+has "each reason is one gate line" "FAIL gate auditer stamp: stamp: no \.auditer-stamp at HEAD"
+has "the second reason too" "FAIL gate auditer stamp: stamp: mac does not hold"
+runwith STUB_STAMP=2 "$r"
+has "a usage error is a check that could not run" "FAIL gate auditer stamp: the verify call exited 2"
+runwith STUB_STAMP=1 "$r"
+has "exit 1 with no reason still fails" "FAIL gate auditer stamp: does not hold, no reason given"
+runwith PUBLIC_RELEASE_AUDITER="$dir/noaud" "$r"
+has "no auditer checkout fails" "FAIL gate auditer stamp: no auditer checkout \(PUBLIC_RELEASE_AUDITER\)"
+run --counts "$r"
+hasnt "--counts prints no place" "^(FAIL|WARN|LIST) [a-z:0-9-]+ (tree|history|message|binary)"
+has "--counts prints the class counts" "count mail [0-9]+"
+(export PUBLIC_RELEASE_TOKENS="$dir/none"; run "$r")
+has "a missing tokens file fails (a check that could not run)" "FAIL setup tokens file missing or unreadable"
+# The public identity is the clone's: unset, not noreply, or listed fails setup.
+printf 'zorblax secret\npubname\n' > "$dir/tok-name"; runwith PUBLIC_RELEASE_TOKENS="$dir/tok-name" "$r"
+has "the public name on the tokens list fails" "FAIL setup the clone's public name or login is on the tokens list or the label map"
+is "  once" "$(grep -c '^FAIL setup the clone' "$dir/out")" 1
+printf 'pubhandle\n' > "$dir/tok-login"; runwith PUBLIC_RELEASE_TOKENS="$dir/tok-login" "$r"
+has "the noreply login on the tokens list fails" "FAIL setup the clone's public name or login.*"
+{ cat "$f/labels.tsv"; printf 'pubname\ta label\t\n'; } > "$dir/map-name"; runwith PUBLIC_RELEASE_LABELS="$dir/map-name" "$r"
+has "the public name relabelled in the map fails" "FAIL setup the clone's public name or login.*"
+run "$r"
+hasnt "the clone's own identity raises no setup failure" "FAIL setup (git config|the clone)"
+git config user.email someone@fixturebox.test; run "$r"; git config user.email 1234567+Pubhandle@users.noreply.github.com
+has "a user.email not noreply fails" "FAIL setup the clone's user.email is not a GitHub noreply address"
+git config --unset user.email; runwith GIT_CONFIG_GLOBAL=/dev/null "$r"; git config user.email 1234567+Pubhandle@users.noreply.github.com
+has "an unset user.email fails" "FAIL setup git config user.name or user.email unset in this clone"
+cd "$dir"; run "$dir/nothere"
+is "not a repo: usage error" "$st" 2
+
+[ "$rc" -eq 0 ] && echo "test: PASS" || echo "test: FAIL"
+exit "$rc"

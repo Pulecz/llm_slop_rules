@@ -3,6 +3,26 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.36.0] - 2026-12-22
+### Added
+- `release/`, optional: how to make a project public, the files a public project carries, and three tools (`release-check`,
+  `scrub-history`, `release-files`). The questionnaire asks whether the project will be public; `make adopt` never copies it
+  (D-031).
+- `docs-check` notes a TASKS row that waits on the human in words and names no `H-n`, and a spike's `RUN.md` that speaks of
+  an idle machine without the new line `Needs the PC free:` (in `templates/spike-RUN.md`).
+### Changed
+- Rule 45: two actions need the human's yes at the moment they start, a plan that lists them not being enough (D-032):
+  starting another agent session, and a run whose result other work would spoil or that loads the PC for over 30 minutes.
+  Rule 26: the plan marks such a step as one that will ask.
+- Rule 41: a complaint is not a stop. Only the word stop, or a plain order to end that thing, ends what is running.
+- Rule 30: a row that waits on the human names the `H-n` that asks them, or the event that will make it.
+- Texts that named a private repo of release rules say `release/` or `release-check`. auditer is published as fuguhiki;
+  bench_kit is released beside this repo.
+### Asked of adopters
+- `make upgrade` rewrites `docs/rules.md` and the checks. In CLAUDE.md, beside the stamp, only rule 26's calibration
+  figures differ.
+- `TASKS.md`: a row the new note names gets its `H-n` in `TODO_human.md`, or the event that will make it.
+
 ## [2.35.0] - 2026-12-22
 ### Added
 - Rule 45, on trial: a hard-to-undo action (a rename, delete, push, publish, send or install) runs only on the human's yes

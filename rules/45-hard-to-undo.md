@@ -8,6 +8,17 @@ that asks just that, or the approval of a plan in which the action is a step of 
 the action, a TASKS row or a `D-nnn` is never that yes: a choice that would bring such an action with it
 says so and asks for it apart. A standing instruction in the owner's own CLAUDE.md that names the action is
 a yes. What git brings back, and what the session itself made this session, needs none.
+Two actions need the yes at the moment they start; a plan that lists them is not enough:
+- Starting another agent session, in this repository or another, from a shell, a script, a schedule or the
+  cloud: never, unless the session offers that one start and the owner says yes to it. The offer names the
+  repository, what the session does there, how many minutes, and what the PC must be free of.
+- A run whose result other work on the PC would spoil, or that loads the PC for more than 30 minutes. The
+  question says what runs, how many minutes, what must stay off meanwhile (compiling, a browser, a game,
+  other sessions), what it loads, and what happens to the result if the PC is used anyway. One line says
+  when it starts ("PC needed free until about 07:10") and one when it ends ("PC free again"). On a busy PC
+  it is not started and nobody is asked to stop their work: it is offered for later. A spike's RUN.md says
+  it in its line `Needs the PC free:`; `docs-check` notes one that speaks of an idle machine without that
+  line (check 12). A shorter suite, build or release goes on under the plan.
 
 ## Why
 An action mentioned in passing gets read as agreed. The human picked an option for its first line; the rename in
@@ -21,11 +32,18 @@ answer they give.
   the human an hour. The human: "this has to be a new rule".
 - 2026-12-22: the report asked that an approved plan never counts as the yes. The human ruled "Only as its own
   plan step": asking again before every such action would stop a plan they had left running.
+- 2026-12-22: a session started an unattended one in a second project, as its approved plan said. The human did not
+  know when it would start, that it would run for two hours, or that the PC had to be idle for its measurement;
+  their other projects were compiling. Stopped after about 23 minutes, it left unfinished files. The human: "If you
+  explicitly ask me, that you can run it and I explicitly approve, then it's ok, that didn't happen last time"
+  (spelling corrected). So these two actions need the yes when they start.
 
 ## How it is checked
-Not by a script: what counts as a yes is in the conversation. A plan shows it before it is approved, each such
-action being a step of its own that names its target. `contrib/claude-code/move-project/` moves a project folder
-together with its Claude Code history.
+Check 12 notes a spike's `RUN.md` that speaks of an idle machine and has no `Needs the PC free:` line. The rest is
+not checked by the kit: what counts as a yes is in the conversation. (In Claude Code, a PreToolUse hook that answers
+`ask` turns a command that starts `claude` into a prompt.)
+A plan shows a hard-to-undo action before it is approved, as a step of its own that names its target.
+`contrib/claude-code/move-project/` moves a project folder together with its Claude Code history.
 
 ## Feedback so far
-New in 2.35.0, on trial until the next feedback round.
+New in 2.35.0, on trial until the next feedback round; the two actions in 2.36.0.

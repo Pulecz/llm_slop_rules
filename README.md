@@ -1,12 +1,12 @@
 # llm_slop_rules
 
 **Rules and a small kit for building software with an LLM coding agent, each rule earned by a
-failure and kept only where it helped.** It was vibecoded: pulec had it written by Claude Opus 5.5
-and Claude Fable 5.1 (Fable 5 and Opus 5 for four commits), following this standard. No human wrote
-it line by line. Treat it as potentially wrong, with hallucinated content possible, and check what
+failure and kept only where it helped.** It was vibecoded: pulec had it written by Claude Opus 5.5,
+Claude Opus 5.6 and Claude Fable 5.1 (Fable 5 and Opus 5 for four commits), following this standard.
+No human wrote it line by line. Treat it as potentially wrong, with hallucinated content possible, and check what
 it tells you before you rely on it.
 
-Version: 2.35.0 (cut from the private standard's 2.35.0: all 44 of its public rules, DESIGN D-001)
+Version: 2.36.0 (cut from the private standard's 2.36.0: all 44 of its public rules, DESIGN D-001)
 
 ## What is different here
 - **Estimates are checked against the clock.** Every plan step carries `(~N min)`; a Claude Code
@@ -106,10 +106,10 @@ the Makefiles being GNU make's) and Windows (inside WSL, as the Linux it install
 typography, skipped paths, the files that keep their unicode, the fork base, the close block, the
 space notes, the adopted rules. `~/.config/llm_slop_rules/config.toml` is a global copy for what
 holds across your projects (the audit tool's path among them); the project's file wins over it,
-and it over the default. The audit tool, auditer, is released with this standard but is not
-public yet; until it is, the pre-commit hook says it skipped the fast pass, and nothing else
-depends on it. A wrong key or value stops `make docs-check`; `make settings` prints what
-differs from the defaults and where each value came from.
+and it over the default. The audit tool, auditer, is a repo of its own (Related projects); without
+it the pre-commit hook says it skipped the fast pass, and nothing else depends on it. A wrong key or
+value stops `make docs-check`; `make settings` prints what differs from the defaults and where each
+value came from.
 
 ### Profiles
 `PROFILE=code` (the default) is a software project: spikes, tests, a test command in `CLAUDE.md`.
@@ -129,6 +129,12 @@ without rule 15 rule 5's check never fires.
 ### Adopting in a FORK
 Set `[code] fork_base` in `standard.toml` to the upstream tag or commit you forked from: the code
 checks then read only what changed since it, so upstream's own files are not yours to fix.
+
+### Making a project public
+`release/` is optional, for the day a project leaves your machine: a how-to, the files a public
+project carries, and three tools, `release-check` among them (what must not go out, or is missing).
+Start at `release/README.md`. A project that stays private needs none of it, and `make adopt` does
+not copy it.
 
 ### Many projects
 `PLAYGROUND` is the folder that holds your projects (default `~/playground`). `make status` lists
@@ -223,10 +229,10 @@ The closest tools, each by its own goals (the survey of 2026-09-10, DESIGN D-011
   agent. Here: the human is the challenger, and every option argues against itself (rule 29).
 
 ## Related projects
-- auditer: the security audit the pre-commit hook runs as a fast pass when configured.
-- public_release_standard: the release rules this repo follows.
-- To be released: bench_kit (benchmarks run for other repos, the `B-n` of rule 16), reeve (a
-  dashboard of many repos), and a repo of lessons learned per language.
+- auditer, published as fuguhiki (https://git.pulec.foo/fuguhiki): the security audit the pre-commit
+  hook runs as a fast pass when configured.
+- bench_kit (https://git.pulec.foo/bench_kit): benchmarks run for other repos, the `B-n` of rule 16.
+- To be released: reeve (a dashboard of many repos), and a repo of lessons learned per language.
 - caveman (https://github.com/JuliusBrussee/caveman), terse replies for the agent. We use it for
   the narration between tool calls and keep what the human reads in plain sentences (rule 33).
   Measured in the owner's sessions (2026-10-06): prose was 3% of output tokens, a controlled run

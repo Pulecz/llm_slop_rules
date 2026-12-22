@@ -6,6 +6,7 @@ is in the private standard; this journal starts with the public cut.
 ## Index (newest first)
 | #    | date       | title | commits | decisions |
 |------|------------|-------|---------|-----------|
+| 0010 | 2026-12-22 | The eleventh cut, 2.36.0: how to make a project public, and two actions that ask when they start | this | D-031, D-032 |
 | 0009 | 2026-12-22 | The tenth cut, 2.35.0: rule 45, walkthroughs on request, and rule 43 in the lists | this | D-030 |
 | 0008 | 2026-12-15 | The ninth cut, 2.34.0: one memory cap per session, co-operation at a blocker | this | D-027 |
 | 0007 | 2026-12-15 | The eighth cut, 2.33.0: rule 43, the step format, a shorter upgrade handoff | this | D-026 |

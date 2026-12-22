@@ -15,7 +15,7 @@
 # Step 7 (the class) follows the owner's label map when it has the repo's row: label = name is
 # the owner's ruling (published under the owner's public account), label "a private repo" leaves the class to the
 # owner unless another standard the repo follows rules it (2.14.0), anything else, or no map,
-# keeps the session's pick (public_release_standard D-036).
+# keeps the session's pick.
 # Names (2.21.0): every rendered file goes through tools/names-check.sh first; one that names a
 # project the label map relabels is not written (the map lines are printed, never the name) and
 # the run exits 1. A receiver whose own row is relabelled is told the label the text gives it.

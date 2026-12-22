@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Maintainer: <public name> <<public address>>
+# Vibecoded: <public name> had it written by <models>, following llm_slop_rules. It may contain
+# hallucinated code; read it before you build it.
+#
+# The AUR package: built from the release tag, never a branch, no binaries.
+# This file lives in the AUR repository, not in the project's: the sum below is the sum of the
+# tag, so no tag can hold its own. New version: pkgver, pkgrel=1, then `updpkgsums`.
+pkgname=<project>
+pkgver=<x.y.z>
+pkgrel=1
+pkgdesc='<What it does, at most 68 characters> (vibecoded)'
+arch=('x86_64')
+url='<GitHub URL>'
+license=('GPL-3.0-or-later')
+depends=(<...>)
+makedepends=('git' <...>)
+source=("git+$url.git#tag=v$pkgver")
+sha256sums=('<written by updpkgsums>')
+
+build() {
+    cd "$pkgname"
+    <build command>
+}
+
+check() {
+    cd "$pkgname"
+    <test command>
+}
+
+package() {
+    cd "$pkgname"
+    <install commands into "$pkgdir">
+    install -Dm644 README.md DESIGN.md -t "$pkgdir/usr/share/doc/$pkgname/"
+}

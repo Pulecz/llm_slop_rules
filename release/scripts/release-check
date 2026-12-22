@@ -1,0 +1,523 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# release-check - the precheck before a project's first push.
+#
+#   release-check [--counts | --authors] [<repo>]
+#
+# Run from a project's root (`make release-check`), or name the repo. Prints one line per finding,
+# `FAIL|WARN|LIST <class> <place>`, never the matched text: a session may read the output
+# and quote it into published text. Then one summary line per check and the verdict. --counts
+# prints only the counts (the owner's run on a repo holding personal data). --authors
+# prints the AUTHORS file HEAD's history gives and checks nothing. Exit 1 on any FAIL, 0 otherwise, 2 on a usage error.
+# Checks:
+#   private data  the HEAD tree, every blob the
+#                 history holds, commit and tag messages, identity headers, file and ref names, the
+#                 PKGBUILD; every metadata value of every binary, pictures inside audio included,
+#                 and the fields private by name (exiftool)
+#   wording       a first-person authorship claim in the HEAD tree's text or a commit
+#                 message, quotations excepted (release-check-wording.awk)
+#   identity      every author, committer and tagger: the clone's user.email (a
+#                 GitHub noreply address), +0000
+#   presence      in HEAD's tree: LICENSE with GPL-3.0 or AGPL-3.0 text,
+#                 CLAUDE.md, DESIGN.md, JOURNAL.md, docs/journal/; nothing under a reference/
+#                 directory
+#   comparison    the README's "Why not" section: evidence per claim, no listed adjectives
+#   credit        the README's first block: "vibecoded", "<public name> had it
+#                 written by" every model of the trailers, the standard's name, "hallucinated", up to
+#                 three outside contributors; AUTHORS as --authors prints it
+#   dependencies  the licences of every Cargo.lock's crates (cargo-deny), a licence
+#                 notice for everything vendored
+#   aur           the PKGBUILD: from the tag, real sums, "(vibecoded)", the credit
+#   gate          the owner's read-through record; auditer's stamp
+# Nothing is read from the working tree or the index: a gate's repo has neither.
+# `.release-check` in HEAD (a working-tree copy that differs, or one not committed,
+# is a WARN and rules nothing): tab-separated rows, `#` comments:
+#   accept <class> <path> <count> <reason>   a fixture's planted hits, or an upstream author's
+#                address in a licence notice the licence requires to keep, ruled once:
+#                the hits of that class in that file (tree and every history version) are
+#                accepted at exactly <count>, taken again after each edit of the file; for the
+#                class `wording`, the claims in that file at HEAD; for `licence` and
+#                `vendored`, <path> as the finding prints it, at HEAD
+#   errata <model> <reason>   the trailers name a model that wrote nothing here
+#   aur none <reason>   the project has no AUR package
+#   read-through <commit> <date>   the owner ruled the session's candidate list up to
+#                <commit>; the newest row counts; it covers HEAD when every
+#                later commit touches only .release-check or .auditer-stamp, else the gate
+#                names the range whose added lines need the next candidate pass
+# Outside the repo: the tokens file (PUBLIC_RELEASE_TOKENS), the label map
+# (PUBLIC_RELEASE_LABELS), the AUR PKGBUILD (PUBLIC_RELEASE_PKGBUILD) and auditer's
+# checkout (PUBLIC_RELEASE_AUDITER; the default is the directory auditer beside llm_slop_rules);
+# a missing one is a check that could not run, a FAIL.
+# RELEASE_CHECK_HOST overrides `uname -n` (for tests).
+set -euf    # -f: no globbing; place strings are split into words by say()
+counts=0; authors=0
+case ${1:-} in --counts) counts=1; shift ;; --authors) authors=1; counts=1; shift ;; esac
+[ $# -le 1 ] || { echo "usage: release-check [--counts | --authors] [<repo>]" >&2; exit 2; }
+repo=${1:-.}
+git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || { echo "release-check: not a git repository: $repo" >&2; exit 2; }
+repo=$(cd "$repo" && git rev-parse --show-toplevel)
+pkgbuild=${PUBLIC_RELEASE_PKGBUILD:-}
+case $pkgbuild in "" | /*) ;; *) pkgbuild=$PWD/$pkgbuild ;; esac
+export LC_ALL=C
+here=$(cd "$(dirname "$0")" && pwd)
+cfg=${XDG_CONFIG_HOME:-$HOME/.config}/public_release_standard
+tokens=${PUBLIC_RELEASE_TOKENS:-$cfg/tokens}
+map=${PUBLIC_RELEASE_LABELS:-$cfg/labels.tsv}
+aud=${PUBLIC_RELEASE_AUDITER:-$(dirname "$(dirname "$(dirname "$here")")")/auditer}
+host=${RELEASE_CHECK_HOST-$(uname -n)}
+gname=$(git config --global user.name || true)
+gemail=$(git config --global user.email || true)
+US=$(printf '\037'); tab=$(printf '\t')
+w=$(mktemp -d); trap 'rm -rf -- "$w"' EXIT INT TERM
+g() { git -C "$repo" -c core.abbrev=12 -c core.quotePath=false "$@"; }
+fails=0
+say() { # say <level> <class> <place...>
+    [ "$1" != FAIL ] || fails=$((fails + 1))
+    [ "$counts" -eq 1 ] || echo "$*"
+}
+
+# rule <class> <findings>: a check of HEAD's tree against that class's accept rows. A finding
+# is `<path>[:<name>]<TAB><what is wrong>`; a path's rows rule it at their exact count. A line that
+# holds a private token is withheld, as a path or a crate is printed here.
+ruled=0
+rule() {
+    awk -F '\t' -v c="$1" -v acc="$w/accept-head" '
+        BEGIN { while ((getline l < acc) > 0) { split(l, f, "\t"); if (f[1] == c) n[f[2]] = f[3] + 0 } }
+        { h[++k] = $0; got[$1]++ }
+        END { for (p in n) if (got[p] + 0 == n[p]) { ok[p] = 1; a += n[p] }
+                  else print "FAIL accept-mismatch " c " " p ": ruled " n[p] ", found " got[p] + 0
+              for (i = 1; i <= k; i++) { split(h[i], f, "\t"); if (!(f[1] in ok)) print "FAIL " c " " f[1] ": " f[2] }
+              print "accepted " a + 0 }' "$2" > "$w/ruled"
+    while IFS= read -r line; do
+        case $line in
+            accepted\ *) ruled=$((ruled + ${line#accepted })) ;;
+            *) if [ -s "$w/guard" ] && printf '%s\n' "$line" | grep -q -i -F -f "$w/guard"; then say FAIL "$1" "a place withheld: its name holds a private token"
+               else say $line; fi ;;
+        esac
+    done < "$w/ruled"
+}
+# written_by <file> <what>: the credit in a text: one line per missing part. The models and
+# contributors are those of $w/who; they are named by their place in `--authors`, never by name.
+written_by() {
+    awk -v pub="$pub_name" -v who="$w/who" -v what="$2" -v readme="$3" '
+        # has(t, name): name in t, not inside a longer word or version ("Fable 5" is not "Fable 5.1").
+        function has(t, name,   p, b, a) {
+            while ((p = index(t, name)) > 0) {
+                b = p > 1 ? substr(t, p - 1, 1) : ""; a = substr(t, p + length(name), 2)
+                if (b !~ /[A-Za-z0-9]/ && a !~ /^[A-Za-z0-9]/ && a !~ /^\.[0-9]/) return 1
+                t = substr(t, p + length(name))
+            }
+            return 0
+        }
+        function miss(m) { print "FAIL credit " what ": " m }
+        BEGIN { while ((getline l < who) > 0) { split(l, f, "\t"); if (f[1] == "model") model[++nm] = f[2]; else person[++np] = f[2] } }
+        { sub(/^ *(>|#+) */, ""); t = t " " $0 }
+        END {
+            while ((p = index(t, "<!--")) > 0) { r = substr(t, p); q = index(r, "-->"); t = substr(t, 1, p - 1) " " (q ? substr(r, q + 3) : "") }
+            gsub(/[*`]/, "", t); gsub(/[ \t\r]+/, " ", t); low = tolower(t)
+            if (index(low, "vibecoded") == 0) miss("\"vibecoded\" is missing")
+            if (low !~ /llm_slop_rules/) miss("the standard is not named")
+            if (index(low, "hallucinated") == 0) miss("\"hallucinated\" is missing")
+            p = index(t, pub " had it written by")
+            if (p == 0) miss("\"<public name> had it written by\" is missing")
+            else {
+                t = substr(t, p)
+                for (i = 1; i <= nm; i++) { short = model[i]; sub(/^[A-Za-z]+ /, "", short)
+                    if (!has(t, model[i]) && !has(t, short)) miss("model " i " of `release-check --authors` is not named") }
+                if (readme && np > 0 && np <= 3) for (i = 1; i <= np; i++) if (!has(t, person[i])) miss("contributor " i " of `release-check --authors` is not named")
+                if (readme && np > 3 && !has(t, "AUTHORS")) miss("more than three contributors and no mention of AUTHORS")
+            }
+        }' "$1" > "$w/credit"
+    while IFS= read -r line; do say $line; done < "$w/credit"
+}
+
+# Setup: the files outside the repo, and .release-check.
+: > "$w/tokens"; : > "$w/names"; : > "$w/accept"; : > "$w/accept-wording"; : > "$w/accept-head"; : > "$w/readthrough"; : > "$w/errata"; : > "$w/aur-none"
+if [ -r "$tokens" ]; then cp "$tokens" "$w/tokens"; else say FAIL setup "tokens file missing or unreadable"; fi
+if [ -r "$map" ]; then
+    bad=$(awk -F '\t' '/^#/ || /^$/ { next } NF < 2 || NF > 3 || $1 == "" || $2 == "" || ($3 != "" && $3 != "ruled" && $3 != "stamp") { n++ } END { print n + 0 }' "$map")
+    [ "$bad" -eq 0 ] || say FAIL setup "label map: $bad rows malformed or unruled"
+    awk -F '\t' '/^#/ || /^$/ || $1 == $2 { next } { print $1 "\t" ($3 == "stamp") "\t" NR }' "$map" > "$w/names"
+else say FAIL setup "label map missing or unreadable"; fi
+# The public identity: the clone's own user.name and user.email. The name and the
+# address's login are not tokens of their own, but either on the tokens list or the label map
+# fails (a real name configured there would otherwise go unseen).
+pub_name=$(git -C "$repo" config user.name || true)
+pub_mail=$(git -C "$repo" config user.email || true)
+pub_login=$(printf '%s\n' "$pub_mail" | sed -n -E 's/^[0-9]+\+([A-Za-z0-9-]+)@users\.noreply\.github\.com$/\1/p')
+if [ -z "$pub_name" ] || [ -z "$pub_mail" ]; then say FAIL setup "git config user.name or user.email unset in this clone"
+elif [ -z "$pub_login" ]; then say FAIL setup "the clone's user.email is not a GitHub noreply address"; fi
+# The rulings are the checked commit's own: HEAD's .release-check, never the working
+# tree's, which a gate's checkout-less repo lacks and an uncommitted edit makes another file.
+head=0; g rev-parse -q --verify HEAD >/dev/null && head=1
+if [ "$head" -eq 1 ] && g cat-file -e HEAD:.release-check 2>/dev/null; then
+    g cat-file blob HEAD:.release-check > "$w/release-check"
+    if [ -f "$repo/.release-check" ] && ! cmp -s "$repo/.release-check" "$w/release-check"; then
+        say WARN setup ".release-check differs from HEAD's; HEAD's rows apply"
+    fi
+elif [ -f "$repo/.release-check" ]; then
+    say WARN setup ".release-check is not committed; no rows apply"
+fi
+if [ -f "$w/release-check" ]; then
+    awk -F '\t' -v acc="$w/accept" -v accw="$w/accept-wording" -v acch="$w/accept-head" -v rt="$w/readthrough" -v err="$w/errata" -v aurn="$w/aur-none" '
+        /^#/ || /^$/ { next }
+        $1 == "accept" && NF == 5 && $4 ~ /^[0-9]+$/ && $5 != "" && $2 == "wording" { print $3 "\t" $4 > accw; next }
+        $1 == "accept" && NF == 5 && $4 ~ /^[0-9]+$/ && $5 != "" && ($2 == "licence" || $2 == "vendored") { print $2 "\t" $3 "\t" $4 > acch; next }
+        $1 == "errata" && NF == 3 && $2 != "" && $3 != "" { print $2 > err; next }
+        $1 == "aur" && NF == 3 && $2 == "none" && $3 != "" { print NR > aurn; next }
+        $1 == "accept" && NF == 5 && $4 ~ /^[0-9]+$/ && $5 != "" { print $2 "\t" $3 "\t" $4 > acc; next }
+        $1 == "read-through" && NF == 3 { print $2 "\t" $3 > rt; next }
+        { printf "FAIL setup .release-check:%d: not an accept, read-through, errata or aur row\n", NR }' "$w/release-check" > "$w/setup"
+    while IFS= read -r line; do say $line; done < "$w/setup"
+fi
+
+# Who wrote it, from HEAD's commits, oldest first. A Co-Authored-By trailer with a
+# noreply@ address names a model, one with another address a person. A commit author who is not the
+# public identity is an outside contributor: by hand, or with the models of the commits they made.
+: > "$w/who"
+[ "$head" -eq 0 ] || g log --reverse --format="c${US}%an${US}%ae%n%(trailers:key=Co-Authored-By,valueonly)" HEAD |
+    awk -F "$US" -v pn="$pub_name" -v pm="$pub_mail" -v errata="$w/errata" '
+        BEGIN { while ((getline l < errata) > 0) wrong[l] = 1 }
+        function person(n) { if (n != "" && !(n in isp)) { isp[n] = 1; p[++np] = n } }
+        function flush(   i) {
+            if (author != "") { person(author); if (cm == 0) hand[author] = 1
+                for (i = 1; i <= cm; i++) if (!((author, m[i]) in used)) { used[author, m[i]] = 1; with[author] = with[author] (with[author] == "" ? "" : ", ") m[i] } }
+            author = ""; cm = 0
+        }
+        NF >= 3 && $1 == "c" { flush(); if ($2 != pn && $3 != pm) author = $2; next }
+        /^$/ { next }
+        { n = $0; a = ""; if (match(n, /<[^>]*>/)) { a = substr(n, RSTART, RLENGTH); n = substr(n, 1, RSTART - 1) }
+          sub(/ *(\([^)]*\))? *$/, "", n)
+          if (a ~ /^<noreply@/) { if (n in wrong) next; m[++cm] = n; if (!(n in ism)) { ism[n] = 1; model[++nmod] = n } }
+          else if (n != pn && a != "<" pm ">") person(n) }
+        END { flush()
+              for (i = 1; i <= nmod; i++) print "model\t" model[i]
+              for (i = 1; i <= np; i++) { n = p[i]
+                  print "person\t" n "\t" (hand[n] && with[n] != "" ? "by hand and with " with[n] : with[n] != "" ? "with " with[n] : hand[n] ? "by hand" : "co-author") } }' > "$w/who"
+{
+    echo "# Generated by release-check --authors from the commit authors and the"
+    echo "# Co-Authored-By trailers. Never edited by hand."
+    printf '\n%s had it written by:\n' "$pub_name"
+    awk -F '\t' '$1 == "model" { print "  " $2 }' "$w/who"
+    awk -F '\t' '$1 == "person" { if (!n++) print "\nContributors:"; print "  " $2 " (" $3 ")" }' "$w/who"
+} > "$w/authors"
+if [ "$authors" -eq 1 ]; then cat "$w/authors"; exit 0; fi
+
+# Private data: names first, then the record stream for release-check.awk.
+: > "$w/headpaths"; [ "$head" -eq 0 ] || g ls-tree -r --name-only HEAD > "$w/headpaths"
+{ g log --all --name-only --format=; cat "$w/headpaths"; } | sed '/^$/d' | sort -u > "$w/paths"
+g for-each-ref --format='%(refname)' > "$w/refs"
+g rev-list --objects --all | g cat-file --batch-check='%(objecttype) %(objectname) %(rest)' |
+    awk '$1 == "blob" && !seen[$2]++ { p = $0; sub(/^blob [0-9a-f]+ /, "", p); print $2 "\t" p }' > "$w/blobs"
+if [ "$head" -eq 1 ]; then
+    g ls-tree -r HEAD | awk -F '\t' '{ split($1, a, " "); if (a[2] == "blob") print a[3] "\t" $2 }' > "$w/tree"
+else : > "$w/tree"; fi
+awk -F '\t' 'NR == FNR { if (!($1 in t)) t[$1] = $2; next }
+    { if ($1 in t) print $1 "\ttree\t" t[$1]; else print $1 "\thistory\t" $2 }' "$w/tree" "$w/blobs" > "$w/places"
+{
+    # Every blob once: cat-file --batch prints `<id> blob <size>`, the content, a newline. A blob
+    # is binary when it holds a NUL byte. No NUL reaches awk: the one-true-awk keeps C strings,
+    # so "\0" is the empty string (index() is 1 on every non-empty line) and a NUL ends a line's
+    # string (length() undercounts). tr maps NUL to \001 and \001 to \002 in one pass, each byte
+    # stays one byte, and \001 then marks exactly the NULs under every awk.
+    cut -f1 "$w/places" | g cat-file --batch | tr '\000\001' '\001\002' | awk -v US="$US" -v places="$w/places" '
+        BEGIN { while ((getline l < places) > 0) { split(l, f, "\t"); kind[f[1]] = f[2]; pth[f[1]] = f[3] } }
+        function flush(   i) {
+            if (bin) { print "binary" US substr(id, 1, 12) US pth[id] US 0 US ""; return }
+            for (i = 1; i <= n; i++) print kind[id] US substr(id, 1, 12) US pth[id] US i US buf[i]
+        }
+        rem <= 0 && skip { skip = 0; if ($0 == "") next }
+        rem <= 0 { split($0, h, " "); id = h[1]; rem = h[3] + 0; n = 0; bin = 0; if (rem == 0) skip = 1; next }
+        { buf[++n] = $0; if (index($0, "\001")) bin = 1; rem -= length($0) + 1; if (rem <= 0) { flush(); if (rem == 0) skip = 1 } }'
+    g log --all --format="@@C %h%n%B" | awk -v US="$US" '/^@@C / { c = $2; n = 0; next } { print "message" US c US "" US (++n) US $0 }'
+    g for-each-ref --format='%(objecttype) %(refname)' refs/tags | while read -r type ref; do
+        [ "$type" = tag ] || continue
+        g cat-file tag "$ref" | awk -v US="$US" -v t="$ref" '
+            !body && /^tagger / { s = $0; sub(/^tagger /, "", s); sub(/ [0-9]+ [-+][0-9]+$/, "", s); print "tagger" US t US "" US 0 US s; next }
+            !body && /^$/ { body = 1; next }
+            body { print "tag-message" US t US "" US (++n) US $0 }'
+    done
+    g log --all --reverse --format="%h${US}%an <%ae>${US}%cn <%ce>" | awk -F "$US" -v US="$US" '
+        !(("a" $2) in seen) { seen["a" $2] = 1; print "author" US $1 US "" US 0 US $2 }
+        !(("c" $3) in seen) { seen["c" $3] = 1; print "committer" US $1 US "" US 0 US $3 }'
+} > "$w/stream"
+# The AUR package's file is published too: its lines join the stream.
+if [ -n "$pkgbuild" ] && [ -r "$pkgbuild" ]; then awk -v US="$US" '{ print "aur" US "" US "" US NR US $0 }' "$pkgbuild" >> "$w/stream"; fi
+# Metadata: every binary blob of the history, and a PDF without a NUL byte, through exiftool;
+# then the pictures it finds inside them (a cover keeps its own EXIF). Each value is one record of the
+# stream. exiftool gets the files by name, as it skips unknown extensions in a directory without a
+# word; its header line per file is counted, so a file it never opened fails the check. The
+# empty file `none` is there because it prints no header for a lone file.
+{ awk -F "$US" -v OFS='\t' '$1 == "binary" { print $2, $3 }' "$w/stream"
+  awk -F '\t' -v OFS='\t' 'tolower($3) ~ /\.pdf$/ { print substr($1, 1, 12), $3 }' "$w/places"; } | sort -u > "$w/bins"
+tags() { # tags <list of files>: the records of their metadata
+    exiftool -config "" -a -u -G1 -s2 -ee3 --System:all --Composite:all --ExifTool:all -@ "$1" > "$w/tags" 2> /dev/null < /dev/null || true
+    [ "$(grep -c -F "======== $w/" "$w/tags" || true)" -eq "$(grep -c . "$1")" ] || say FAIL metadata "exiftool did not open every file: a check that could not run"
+    awk -v US="$US" -v bins="$w/bins" -v head="======== $w/" '
+        BEGIN { while ((getline l < bins) > 0) { split(l, f, "\t"); pth[f[1]] = f[2] } }
+        index($0, head) == 1 { id = $0; sub(/.*\//, "", id); sub(/_.*/, "", id); media = 0; next }
+        match($0, /^\[[^]]*\] +/) { s = substr($0, RLENGTH + 1); c = index(s, ":"); tag = substr(s, 1, c - 1); v = substr(s, c + 2)
+            if (tag == "MIMEType") { media = v ~ /^(audio|video)\// || v == "application/ogg"; next }
+            print (media ? "media" : "metadata") US id US pth[id] US tag US v }' "$w/tags" >> "$w/stream"
+}
+if [ -s "$w/bins" ]; then
+    if ! command -v exiftool > /dev/null; then say FAIL metadata "exiftool not found: a check that could not run"
+    else
+        mkdir "$w/bin" "$w/pics"; : > "$w/bin/none"; : > "$w/pics/none"
+        { echo "$w/bin/none"; while IFS="$tab" read -r id _; do g cat-file blob "$id" > "$w/bin/$id"; echo "$w/bin/$id"; done < "$w/bins"; } > "$w/list"
+        tags "$w/list"
+        exiftool -config "" -q -q -a -b -W "$w/pics/%f_%t%-c.%s" -Preview:all -@ "$w/list" > /dev/null 2>&1 < /dev/null || true
+        ls "$w/pics" | sed "s|^|$w/pics/|" > "$w/list"
+        [ "$(grep -c . "$w/list")" -eq 1 ] || tags "$w/list"
+    fi
+fi
+awk -v US="$US" -v tokens="$w/tokens" -v names="$w/names" -v home="$HOME" -v host="$host" \
+    -v gname="$gname" -v gemail="$gemail" -v pubname="$pub_name" -v publogin="$pub_login" -v pathsf="$w/paths" -v refsf="$w/refs" -v accept="$w/accept" \
+    -v counts="$counts" -f "$here/release-check.awk" "$w/stream" > "$w/scan"
+grep -v -e '^count ' -e '^scan ' "$w/scan" || true
+[ "$counts" -eq 0 ] || grep '^count ' "$w/scan"
+# shellcheck disable=SC2046 # split on purpose: the four counts of our own awk
+set -- $(sed -n 's/^scan //p' "$w/scan")
+fails=$((fails + $1))
+echo "private data: $1 FAIL, $2 WARN, $3 LIST, $4 accepted"
+
+# Wording: first-person authorship in the HEAD tree's text and in every commit
+# message, quotations blanked first; read from the same record stream.
+awk -v US="$US" -v accept="$w/accept-wording" -v counts="$counts" \
+    -f "$here/release-check-wording.awk" "$w/stream" > "$w/wording"
+grep -v '^wording ' "$w/wording" || true
+# shellcheck disable=SC2046 # split on purpose: the two counts of our own awk
+set -- $(sed -n 's/^wording //p' "$w/wording")
+fails=$((fails + $1))
+echo "wording: $1 FAIL, $2 accepted"
+
+# Identity: once per value.
+before=$fails
+g log --all --reverse --date=format:%z --format="%h${tab}%ae${tab}%ad${tab}%ce${tab}%cd" | awk -F '\t' -v m="${pub_mail:-unset}" '
+    $2 != m && !(("a" $2) in s) { s["a" $2] = 1; print "FAIL identity author " $1 }
+    $3 != "+0000" && !(("A" $3) in s) { s["A" $3] = 1; print "FAIL offset author " $1 }
+    $4 != m && !(("c" $4) in s) { s["c" $4] = 1; print "FAIL identity committer " $1 }
+    $5 != "+0000" && !(("C" $5) in s) { s["C" $5] = 1; print "FAIL offset committer " $1 }' > "$w/ident"
+g for-each-ref --format='%(objecttype)%09%(refname)%09%(taggeremail)%09%(taggerdate:format:%z)' refs/tags |
+    awk -F '\t' -v m="<${pub_mail:-unset}>" '$1 == "tag" && $3 != m { print "FAIL identity tagger " $2 } $1 == "tag" && $4 != "+0000" { print "FAIL offset tagger " $2 }' >> "$w/ident"
+while IFS= read -r line; do say $line; done < "$w/ident"
+echo "identity: $((fails - before)) FAIL"
+
+# Presence, in HEAD's tree.
+before=$fails
+if ! g cat-file -e HEAD:LICENSE 2>/dev/null; then say FAIL presence "LICENSE missing"
+else
+    g cat-file blob HEAD:LICENSE > "$w/licence"
+    if ! grep -q -E 'GNU (AFFERO )?GENERAL PUBLIC LICENSE' "$w/licence" || ! grep -q 'Version 3' "$w/licence"; then
+        say FAIL presence "LICENSE is not GPL-3.0 or AGPL-3.0; a base licence's D-row is not checked yet"
+    fi
+fi
+for f in CLAUDE.md DESIGN.md JOURNAL.md; do g cat-file -e "HEAD:$f" 2>/dev/null || say FAIL presence "$f missing"; done
+[ "$(g cat-file -t HEAD:docs/journal 2>/dev/null || true)" = tree ] || say FAIL presence "docs/journal/ missing"
+n=$(grep -c -E '(^|/)reference/' "$w/headpaths" || true)
+[ "$n" -eq 0 ] || say FAIL presence "$n files tracked under a reference/ directory (read-only checkouts stay untracked)"
+echo "presence: $((fails - before)) FAIL"
+
+# Comparison: the README's "Why not" sections at HEAD. A missing section, or "No prior
+# art found" without the searches' date, fails; a table row with a number but no version and
+# date, a claim (table row or list item) without its evidence, or a word from the list warns.
+before=$fails
+: > "$w/readme"
+if ! g cat-file -e HEAD:README.md 2>/dev/null; then say FAIL comparison "README.md missing at HEAD"
+else
+    g cat-file blob HEAD:README.md | awk '
+        BEGIN { adj = "^(bloated|clunky|slow|slower|heavy|heavier|lighter|lightweight|faster|safer|better|worse|modern|outdated|sluggish)$"
+                date = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]" }
+        function evidence(s) { return s ~ /(^|[^A-Za-z0-9])([a-z0-9_]+:)?[A-Z]-[0-9]+/ || s ~ /https?:\/\// || s ~ /\]\(/ }
+        # A cited id (a D-nnn, a B-n) and a link are evidence, not measured numbers.
+        function row(s, n,   m) {
+            m = s; gsub(/\]\([^)]*\)|https?:\/\/[^ |)]*|([a-z0-9_]+:)?[A-Z]-[0-9]+/, "", m)
+            if (m ~ /[0-9]/ && !(m ~ /(^|[^0-9A-Za-z.])v?[0-9]+\.[0-9]+/ && m ~ date))
+                print "WARN comparison README.md:" n ": a number without the other tool'"'"'s version and the date"
+            if (!evidence(s)) ev[++ne] = n
+        }
+        function flush() { if (prow != "") row(prow, prn); prow = "" }
+        function close_section(   i) {
+            flush()
+            if (noprior && !dated) print "FAIL comparison README.md:" noprior ": \"No prior art found\" without the searches and their date"
+            if (!noprior) for (i = 1; i <= ne; i++) print "WARN comparison README.md:" ev[i] ": a claim without a B-n, D-nnn, trust row or link"
+            insec = 0; ne = 0; noprior = 0; dated = 0
+        }
+        /^ *(```|~~~)/ { fence = !fence; next }
+        fence { next }
+        /^#+ / { h = index($0, " ") - 1; if (insec && h <= lvl) close_section()
+                 if (!insec && tolower($0) ~ /^#+ +why not([^a-z]|$)/) { insec = 1; lvl = h; found = 1 }
+                 next }
+        !insec { next }
+        /^ *\|/ { if ($0 ~ /^ *\|[ :|-]*$/) prow = ""; else { flush(); prow = $0; prn = NR } }
+        !/^ *\|/ { flush(); if ($0 ~ /^ *([-*+]|[0-9]+\.) / && !evidence($0)) ev[++ne] = NR }
+        { if (tolower($0) ~ /no prior art found/) noprior = NR
+          if ($0 ~ date) dated = 1
+          k = split(tolower($0), wd, /[^a-z]+/)
+          for (i = 1; i <= k; i++) if (wd[i] ~ adj) { print "WARN comparison README.md:" NR ": a word from the comparison list"; break } }
+        END { if (insec) close_section(); if (!found) print "FAIL comparison README.md has no \"Why not\" section" }' > "$w/readme"
+    while IFS= read -r line; do say $line; done < "$w/readme"
+fi
+echo "comparison: $((fails - before)) FAIL, $(grep -c '^WARN' "$w/readme" || true) WARN"
+
+# The words no printed path or crate may hold (rule()).
+{ sed "/^$/d" "$w/tokens"; awk -F "\t" "\$2 == 0 { print \$1 }" "$w/names"; } | sort -u > "$w/guard"
+
+# Credit: the README's text before its first section, and AUTHORS.
+before=$fails
+grep -q '^model' "$w/who" || say FAIL credit "no Co-Authored-By trailer names a model"
+if g cat-file -e HEAD:README.md 2>/dev/null; then
+    g cat-file blob HEAD:README.md | awk '/^## / { exit } { print }' > "$w/block"
+    written_by "$w/block" "README.md's first block" 1
+fi
+people=$(grep -c '^person' "$w/who" || true)
+if g cat-file -e HEAD:AUTHORS 2>/dev/null; then
+    g cat-file blob HEAD:AUTHORS | cmp -s - "$w/authors" || say FAIL credit "AUTHORS is not what \`release-check --authors\` prints"
+elif [ "$people" -gt 3 ]; then say FAIL credit "AUTHORS missing with $people outside contributors"; fi
+echo "credit: $((fails - before)) FAIL, $(grep -c '^model' "$w/who" || true) models, $people outside contributors"
+
+# Dependencies: the licences of what the project builds with, and the notices of what
+# it carries. A spike ships nothing, so its lock is not read; what it vendors is published.
+before=$fails; ruled=0
+: > "$w/lic"
+grep -v -E '(^|/)spikes/' "$w/headpaths" > "$w/shipped" || true
+grep -E '(^|/)Cargo\.lock$' "$w/shipped" > "$w/locks" || true
+# A pyproject.toml that says outright it has no dependency has no licence to read.
+grep -E '(^|/)pyproject\.toml$' "$w/shipped" > "$w/pyprojects" || true
+while IFS= read -r manifest; do
+    set +e; g cat-file blob "HEAD:$manifest" | python -I "$here/release-check-pyproject.py" > /dev/null 2>&1; st=$?; set -e
+    case $st in
+        0) ;;
+        3) printf '%s\t%s\n' "$manifest" "dependencies of a language no check reads yet" >> "$w/lic" ;;
+        *) printf '%s\t%s\n' "$manifest" "python exited $st: a check that could not run" >> "$w/lic" ;;
+    esac
+done < "$w/pyprojects"
+grep -E '(^|/)(go\.mod|package\.json|setup\.py|requirements[^/]*\.txt|Gemfile|composer\.json|pom\.xml|build\.gradle(\.kts)?|mix\.exs|pubspec\.yaml|[^/]*\.(cabal|csproj))$' "$w/shipped" |
+    sed "s/\$/${tab}dependencies of a language no check reads yet/" >> "$w/lic" || true
+awk '/(^|\/)Cargo\.lock$/ { d = $0; sub(/Cargo\.lock$/, "", d); lock[d] = 1 } /(^|\/)Cargo\.toml$/ { t[++n] = $0 }
+    END { for (i = 1; i <= n; i++) { d = t[i]; sub(/Cargo\.toml$/, "", d); ok = 0
+              while (1) { if (d in lock) { ok = 1; break } if (d == "") break; sub(/[^\/]*\/$/, "", d) }
+              if (!ok) print t[i] "\tno Cargo.lock at or above it, so its licences cannot be read" } }' "$w/shipped" >> "$w/lic"
+if [ -s "$w/locks" ]; then
+    if ! command -v cargo-deny > /dev/null; then say FAIL licence "cargo-deny not found: a check that could not run"
+    else
+        mkdir "$w/src"; g archive --format=tar HEAD | tar -x -C "$w/src"
+        agpl=; ! grep -q 'GNU AFFERO' "$w/licence" 2>/dev/null || agpl='"AGPL-3.0-or-later", "AGPL-3.0-only",'
+        sed "s/# @AGPL@/$agpl/" "$here/release-check-licences.toml" > "$w/deny.toml"
+        while IFS= read -r lock; do
+            set +e
+            (cd "$w/src/$(dirname "$lock")" && cargo-deny --offline --locked --format json --config "$w/deny.toml" check licenses) > /dev/null 2> "$w/deny.json" < /dev/null
+            st=$?
+            set -e
+            # Exit 4: findings, each a JSON line whose graph starts at the crate.
+            : > "$w/crates"
+            [ "$st" -ne 4 ] || grep '"severity":"error"' "$w/deny.json" |
+                sed -n -E "s/^.*\"graphs\":\[\{\"Krate\":\{\"name\":\"([^\"]*)\".*\"labels\":\[\{[^}]*\"span\":\"([^\"]*)\".*\$/\\1${tab}\\2/p;t
+                    s/^.*\"graphs\":\[\{\"Krate\":\{\"name\":\"([^\"]*)\".*\$/\\1${tab}no licence/p" | sort -u -t "$tab" -k 1,1 > "$w/crates"
+            if [ "$st" -eq 4 ] && [ -s "$w/crates" ]; then
+                awk -F '\t' -v lock="$lock" '{ print lock ":" $1 "\t" ($2 == "" ? "no licence" : $2) ": not a licence the FSF lists as compatible with GPL-3.0" }' "$w/crates" >> "$w/lic"
+            elif [ "$st" -ne 0 ]; then printf '%s\t%s\n' "$lock" "cargo-deny exited $st: a check that could not run" >> "$w/lic"; fi
+        done < "$w/locks"
+    fi
+fi
+rule licence "$w/lic"
+# Vendored: each thing under a directory of these names, and each minified file, has a licence
+# file of its own, or, for a single file, one beside it or a notice in its first lines.
+awk -v OFS='\t' '
+    function notice(b) { b = tolower(b); return b ~ /^(licen[cs]e|copying|copyright|notice|unlicense)([._-]|$)/ || b ~ /[._-](licen[cs]e|copying)(\.(txt|md))?$/ }
+    { n = split($0, s, "/"); d = ""
+      for (i = 1; i < n; i++) {
+          d = d s[i] "/"
+          if (tolower(s[i]) !~ /^(vendor|vendored|third[_-]party|3rdparty|extern|external)$/) continue
+          if (i == n - 1) { if (notice(s[n])) beside[d] = 1; else { file[$0] = d } }
+          else { unit[d s[i + 1]] = 1; if (notice(s[n])) has[d s[i + 1]] = 1 }
+          next
+      }
+      if (notice(s[n])) beside[d] = 1; else if (tolower($0) ~ /\.min\.(js|css)$/) file[$0] = d }
+    END { for (u in unit) if (!(u in has)) print u, "dir"; for (f in file) if (!(file[f] in beside) || file[f] == "") print f, "file" }' "$w/headpaths" | sort > "$w/units"
+while IFS="$tab" read -r u kind; do
+    if [ "$kind" = file ] && g cat-file blob "HEAD:$u" | head -c 4096 | grep -q -i -E 'copyright|licen[cs]e'; then continue; fi
+    printf '%s\t%s\n' "$u" "vendored without its licence notice"
+done < "$w/units" > "$w/vend"
+rule vendored "$w/vend"
+echo "dependencies: $((fails - before)) FAIL, $ruled accepted, $(grep -c . "$w/locks" || true) Cargo.lock"
+
+# AUR: the PKGBUILD as makepkg reads it. It is the owner's own file, so its
+# top-level lines may run.
+before=$fails
+if [ -z "$pkgbuild" ]; then
+    [ -s "$w/aur-none" ] || say FAIL aur "no PKGBUILD named (PUBLIC_RELEASE_PKGBUILD) and no \`aur none\` row"
+elif [ ! -r "$pkgbuild" ]; then say FAIL aur "the PKGBUILD named is not readable"
+elif ! command -v makepkg > /dev/null; then say FAIL aur "makepkg not found: a check that could not run"
+else
+    mkdir "$w/aur"; cp "$pkgbuild" "$w/aur/PKGBUILD"
+    if ! (cd "$w/aur" && makepkg --printsrcinfo) > "$w/srcinfo" 2> /dev/null < /dev/null || [ ! -s "$w/srcinfo" ]; then
+        say FAIL aur "makepkg cannot read the PKGBUILD: a check that could not run"
+    else
+        ver=$(sed -n 's/^\tpkgver = //p' "$w/srcinfo"); tagged=0
+        ! g rev-parse -q --verify "refs/tags/v$ver" > /dev/null || tagged=1
+        if [ -r "$(dirname "$pkgbuild")/.SRCINFO" ]; then
+            cmp -s "$(dirname "$pkgbuild")/.SRCINFO" "$w/srcinfo" || say FAIL aur ".SRCINFO is not what makepkg --printsrcinfo prints"
+        else say WARN aur "no .SRCINFO beside the PKGBUILD; the AUR needs one"; fi
+        awk -v ver="$ver" -v tagged="$tagged" '
+            { i = index($0, " = "); k = substr($0, 1, i - 1); v = substr($0, i + 3); sub(/^[ \t]+/, "", k) }
+            k == "pkgdesc" { d = v }
+            k ~ /^source(_|$)/ { ns++; u = v; sub(/^[^:\/]*::/, "", u)
+                if (u ~ /^(git|hg|svn|bzr|fossil)(\+|:)/) { if (u !~ /[#&]tag=/) print "FAIL aur a source follows a branch or a commit, not the tag"
+                    else { f = u; sub(/.*[#&]tag=/, "", f); sub(/[?&].*/, "", f); if (f != "v" ver) print "FAIL aur a source is not from the tag v<pkgver>"; else own++ } }
+                else if (u ~ /:\/\//) { if (index(u, "v" ver ".") == 0 && index(u, "v" ver "/") == 0) print "FAIL aur a source is not from the tag v<pkgver>"; else { own++; other = 1 } } }
+            k ~ /^(sha256|sha512|sha384|sha224|b2)sums(_|$)/ { good++ }
+            k ~ /sums(_|$)/ { if (v == "SKIP") skip++; else if (v !~ /^[0-9a-f]+$/ || length(v) < 8) bad++ }
+            END {
+                if (!own) print "FAIL aur no source is the release tag"
+                if (skip) print "FAIL aur " skip " sums are SKIP"
+                if (good < ns) print "FAIL aur a source has no sha256 or stronger sum"
+                if (bad) print (tagged ? "FAIL" : "WARN") " aur " bad " sums are no sums yet; run updpkgsums once the tag exists"
+                if (!tagged) print "WARN aur the tag v<pkgver> does not exist yet: run this check again after updpkgsums, before the upload"
+                else if (other) print "WARN aur the sum of a downloaded archive is not compared with the tag"
+                if (d !~ /\(vibecoded\)$/) print "FAIL aur pkgdesc does not end in \"(vibecoded)\""
+                if (length(d) > 80) print "FAIL aur pkgdesc is " length(d) " characters, over 80"
+            }' "$w/srcinfo" > "$w/aurlines"
+        if [ "$tagged" -eq 1 ] && grep -q "source.*#tag=v$ver" "$w/srcinfo"; then
+            sum=$(git -C "$repo" -c core.abbrev=no archive --format=tar "refs/tags/v$ver" | sha256sum | cut -d ' ' -f 1)
+            grep -q "sha256sums.* = $sum\$" "$w/srcinfo" || echo "FAIL aur no sha256 sum is the tag's" >> "$w/aurlines"
+        fi
+        while IFS= read -r line; do say $line; done < "$w/aurlines"
+        awk '/^#/ { sub(/^#+ ?/, ""); print; next } /^ *$/ && !n { next } { exit }' "$pkgbuild" > "$w/block"
+        written_by "$w/block" "the PKGBUILD's opening comment" 0
+    fi
+fi
+echo "aur: $((fails - before)) FAIL"
+
+# Gate.
+before=$fails
+if [ ! -s "$w/readthrough" ]; then
+    say FAIL gate "no read-through record in .release-check: a candidate pass over the whole repo, ruled by the owner"
+else
+    c=$(tail -n 1 "$w/readthrough" | cut -f1)
+    if ! g rev-parse -q --verify "$c^{commit}" >/dev/null || ! g merge-base --is-ancestor "$c" HEAD; then
+        say FAIL gate "read-through record names no ancestor of HEAD"
+    elif [ -n "$(g log --format= --name-only "$c..HEAD" | sed '/^$/d' | grep -v -x -F -e .release-check -e .auditer-stamp | head -n 1)" ]; then
+        say FAIL gate "commits after the read-through record change more than .release-check and .auditer-stamp: a candidate pass over the lines added in $(g rev-parse --short=12 "$c")..$(g rev-parse --short=12 HEAD)"
+    fi
+fi
+# auditer's verify call: exit 0 the stamp holds, 1 it does not (one reason per stderr
+# line, no finding text), anything else a check that could not run. -P keeps the current
+# directory off sys.path.
+if [ ! -d "$aud" ]; then say FAIL gate "auditer stamp: no auditer checkout (PUBLIC_RELEASE_AUDITER)"
+else
+    set +e
+    PYTHONPATH="$aud" python -P -m fuguhiki own stamp verify --repo "$repo" </dev/null >/dev/null 2> "$w/stamp"
+    st=$?
+    set -e
+    case $st in
+        0) ;;
+        1) if [ -s "$w/stamp" ]; then while IFS= read -r line; do say FAIL gate "auditer stamp: $line"; done < "$w/stamp"
+           else say FAIL gate "auditer stamp: does not hold, no reason given"; fi ;;
+        *) say FAIL gate "auditer stamp: the verify call exited $st" ;;
+    esac
+fi
+echo "gate: $((fails - before)) FAIL"
+
+if [ "$fails" -eq 0 ]; then echo "release-check: PASS"; exit 0; fi
+echo "release-check: FAIL ($fails)"; exit 1

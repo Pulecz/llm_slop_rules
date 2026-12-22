@@ -1,0 +1,45 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# test.sh - scripts/release-files on a throwaway repo, with a throwaway SSH key.
+#
+#   sh tests/release-files/test.sh
+#
+# Prints one line per assertion, `ok` or `FAIL`; exit 1 on any FAIL. Runs the real syft.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+tool="$here/../../scripts/release-files"
+dir=$(mktemp -d); trap 'rm -rf -- "$dir"' EXIT INT TERM
+export LC_ALL=C GIT_CONFIG_NOSYSTEM=1 HOME="$dir/home" TMPDIR="$dir/tmp"; mkdir -p "$HOME" "$TMPDIR"
+unset XDG_CONFIG_HOME XDG_CACHE_HOME 2>/dev/null || true
+git config --global user.name fixture; git config --global user.email fixture@example.com
+git config --global init.defaultBranch main
+rc=0
+say() { if [ "$1" = ok ]; then echo "ok    $2"; else echo "FAIL  $2"; rc=1; fi; }
+is() { if [ "$2" = "$3" ]; then say ok "$1"; else say fail "$1: expected '$3', got '$2'"; fi; }
+run() { set +e; sh "$tool" "$@" > "$dir/out" 2> "$dir/err"; st=$?; set -e; }
+
+r=$dir/demo; git init -q "$r"
+printf '[[package]]\nname = "itoa"\nversion = "1.0.11"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n' > "$r/Cargo.lock"
+printf 'hello\n' > "$r/README.md"
+git -C "$r" add -A; git -C "$r" commit -q -m start
+ssh-keygen -q -t ed25519 -N '' -C fixture -f "$dir/key"
+git -C "$r" tag light
+git -C "$r" tag -a v0.9.0 -m unsigned
+git -C "$r" -c gpg.format=ssh -c user.signingkey="$dir/key" tag -s v1.0.0 -m signed
+printf 'not committed\n' >> "$r/README.md"; printf 'stray\n' > "$r/stray.txt"
+
+run light "$r"; is "a lightweight tag is refused" "$st $(cat "$dir/err")" "1 release-files: light is not an annotated tag"
+run v0.9.0 "$r"; is "an unsigned tag is refused" "$st $(cat "$dir/err")" "1 release-files: v0.9.0 is not signed with an SSH key"
+is "a refusal writes nothing" "$(ls "$r/dist" 2>/dev/null | wc -l)" 0
+run v1.0.0 "$r"; is "a signed tag passes" "$st" 0
+o=$r/dist/release-v1.0.0
+is "the three files" "$(ls "$o" | tr '\n' ' ')" "SHA256SUMS demo-1.0.0.spdx.json demo-1.0.0.tar.gz "
+is "the sums hold" "$(cd "$o" && sha256sum -c SHA256SUMS 2>&1 | grep -c ': OK$')" 2
+is "the archive holds the tag's files, not the working tree's" "$(tar -tzf "$o/demo-1.0.0.tar.gz" | grep -v '/$' | sort | tr '\n' ' ')" "demo-1.0.0/Cargo.lock demo-1.0.0/README.md "
+is "and the tag's text" "$(tar -xzOf "$o/demo-1.0.0.tar.gz" demo-1.0.0/README.md)" hello
+is "the SBOM names the locked dependency" "$(grep -c '"name": *"itoa"' "$o/demo-1.0.0.spdx.json" || true)" 1
+is "the SBOM holds no path of this machine" "$(grep -c -F "$dir" "$o/demo-1.0.0.spdx.json" || true)" 0
+run v1.0.0 "$r"; is "an existing output is never overwritten" "$st" 1
+is "nothing is left in TMPDIR" "$(ls -A "$TMPDIR" | wc -l)" 0
+[ "$rc" -eq 0 ] && echo "test: PASS" || echo "test: FAIL"
+exit "$rc"

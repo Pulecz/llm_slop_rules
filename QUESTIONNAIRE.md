@@ -192,6 +192,12 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   is asked by itself or is a plan step of its own; no check. Against: one more question, or one more
   plan step, for each.
 
+### One more question, whichever way they chose
+**Will this project be public?** Two options, neither recommended: it is the human's plan, not a rule.
+- **Yes.** Point them at `release/README.md` in this clone: what to decide first, what a public project
+  carries, and the check to run before the first push. Nothing of it is copied by `make adopt`.
+- **No, or not yet.** Leave it out; the folder is there on the day that changes.
+
 ## 4. Adopt
 Show the human the commands, with the rules they took, and wait for their go:
 ```sh

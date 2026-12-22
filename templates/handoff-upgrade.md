@@ -60,7 +60,7 @@ backs included, call it that and never by its name (2.21.0).
 <!-- class-ruled -->
 7. Only when DESIGN holds no class D-row yet; one already there stays as written, the ledger
    being append-only (README "Who adopts, and when"): the owner ruled this project published
-   under the owner's public account (public_release_standard D-012). A fork of someone else's
+   under the owner's public account (the owner's label map says so). A fork of someone else's
    project (an upstream remote, or DESIGN says so; not one DESIGN says is published as its own
    project) is an upstream fork whose identity is that account's value in claude_summarizer
    D-047; anything else is public. Record that as a D-row citing the owner's ruling, not as the

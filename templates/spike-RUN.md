@@ -21,5 +21,6 @@ converted to the shapes below when its next run is handed over.
 ## What to record
 The numbers or yes/no answers RESULTS.md needs, and the budget each is judged against.
 Disk: <before, after, the tool that measured it>, when the spike leaves files (rule 35).
+Needs the PC free: <yes or no>, for <N> minutes; <what spoils it>. A yes is asked at the start (rule 45).
 
 See `RESULTS.md` for the verdict.

@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # names-check.sh - fail when a file names a project the owner's label map relabels (2.21.0).
 # Usage: sh tools/names-check.sh [<file>...]
-#   No file: every tracked text file of this repo, as the working tree holds it. public_release_standard's
-#   release-check reads the HEAD tree, so it sees a name only once the name is committed; this runs before.
+#   No file: every tracked text file of this repo, as the working tree holds it. release-check (the folder
+#   `release/` of the public repo) reads the HEAD tree, so it sees a name only once it is committed; this runs before.
 # The never-named set is every label map row whose label differs from its name, the rows release-check
 # reads (`$1 == $2 { next }`), never only the "a private repo" ones: until 2.21.0 this repo checked those 8
 # of 32 rows and 81 names of the other rows went into tracked text and 200 handoffs.
 # The matcher is release-check's own awk, so the two cannot disagree on a hit. Prints
-# `FAIL name:<map line> tree <file>:<line>`, never the name (public_release_standard D-010); the label is
+# `FAIL name:<map line> tree <file>:<line>`, never the name, as release-check does; the label is
 # `sed -n '<map line>p' <map> | cut -f2`. Exit 1 on a hit; 0 on none. A missing map or matcher prints a
 # notice and exits 0: the check could not run, and says so.
 # PUBLIC_RELEASE_LABELS overrides the map and PUBLIC_RELEASE_STANDARD the checkout holding the matcher
@@ -16,7 +16,7 @@
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 map=${PUBLIC_RELEASE_LABELS:-${XDG_CONFIG_HOME:-$HOME/.config}/public_release_standard/labels.tsv}
-prs=${PUBLIC_RELEASE_STANDARD:-$(dirname "$HERE")/public_release_standard}
+prs=${PUBLIC_RELEASE_STANDARD:-$HERE/release}
 matcher=$prs/scripts/release-check.awk
 if [ ! -r "$map" ]; then echo "names-check: no label map at $map; names not checked" >&2; exit 0; fi
 if [ ! -r "$matcher" ]; then echo "names-check: no matcher at $matcher; names not checked" >&2; exit 0; fi

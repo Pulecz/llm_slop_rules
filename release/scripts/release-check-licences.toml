@@ -1,0 +1,27 @@
+# release-check-licences.toml - the licences a dependency of a GPL-3.0-or-later project may have,
+# read by cargo-deny. GPL-3.0-or-later, like the rest of this repo.
+# Source: the FSF's list of licences compatible with GPL-3.0, in SPDX names,
+# https://www.gnu.org/licenses/license-list.html#GPLCompatibleLicenses, read 2026-12-22.
+# Not on it, on purpose: GPL-2.0-only (not compatible with GPL-3.0), Python-2.0 (its text covers
+# versions the FSF lists as incompatible), the font licences (OFL-1.1, Ubuntu-font-1.0) and
+# CDLA-Permissive-2.0 (data, not code): a project rules those crate by crate with an accept row.
+# release-check adds AGPL-3.0 when the project itself is AGPL-3.0.
+[graph]
+targets = ["x86_64-unknown-linux-gnu"]
+all-features = true
+
+[licenses]
+unused-allowed-license = "allow"
+allow = [
+    "GPL-3.0-or-later", "GPL-3.0-only", "GPL-2.0-or-later", "GPL-1.0-or-later",
+    "LGPL-3.0-or-later", "LGPL-3.0-only", "LGPL-2.1-or-later", "LGPL-2.1-only", "LGPL-2.0-or-later",
+    # @AGPL@
+    "0BSD", "Apache-2.0", "Artistic-2.0", "BSD-2-Clause", "BSD-3-Clause", "BSD-3-Clause-Clear",
+    "BSL-1.0", "CC0-1.0", "CECILL-2.0", "ClArtistic", "ECL-2.0", "EFL-2.0", "FSFAP", "FTL", "HPND",
+    "IJG", "Imlib2", "Intel", "ISC", "MIT", "MIT-0", "MPL-2.0", "NCSA", "OLDAP-2.7", "PSF-2.0",
+    "Python-2.0.1", "Ruby", "SGI-B-2.0", "Sleepycat", "SMLNJ", "Unicode-3.0", "Unicode-DFS-2015",
+    "Unicode-DFS-2016", "Unlicense", "UPL-1.0", "Vim", "W3C", "WTFPL", "X11", "XFree86-1.1", "Zlib",
+    "ZPL-2.0", "ZPL-2.1",
+    # An exception that only adds permissions to Apache-2.0.
+    "Apache-2.0 WITH LLVM-exception",
+]

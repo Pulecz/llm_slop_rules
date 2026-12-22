@@ -13,10 +13,12 @@ owner stops a plan, the session never does, and a complaint about time is a dema
 reports. Approval covers the steps written: a step that yields more steps or a question sitting states
 their count and time on its line, hands the list back when it runs, and none of them runs before the
 owner's yes. Questions are settled before approval: every unclear point of every step is asked, and a yes a
-step will need (a browser or device run, a system action, a release) is written into the plan. A step
-Claude Code can hold or refuse (an edit to its own mods, hooks or settings; a write outside the repo; a
-history rewrite; a subagent) is named with what happens then; a hold never stops the plan, and the held
-action goes to the end summary with its command. A choice that changes what a user sees, types or receives
+step will need (a browser or device run, a system action, a release) is written into the plan. A step rule 45
+asks about at its start (another agent session, a run that needs the PC free) is marked as one that will
+ask; the steps that do not depend on it go on while the question waits. A step Claude Code can hold or
+refuse (an edit to its own mods, hooks or settings; a write outside the repo; a history rewrite; a
+subagent) is named with what happens then; a hold never stops the plan, and the held action goes to the
+end summary with its command. A choice that changes what a user sees, types or receives
 (a message, a command, a default, an output) is asked before approval, with a recommendation; a rule the
 owner states for the program is restated in plain words and confirmed before its edge cases are planned. A
 choice made while building that keeps a step's stated outcome and that no user sees is the session's call,
@@ -51,6 +53,8 @@ five steps can quietly become forty-five.
   43% of cases, against 0.1% of other calls.
 - 2026-12-09: choices users would see (a new behavior and its edge rules) were taken as the session's call, and
   the owner's rule was built on before it was restated.
+- 2026-12-22: a plan listed an unattended session and a two-hour measurement among its steps; nobody could say at
+  approval when they would start. Such a step is marked as one that will ask (rule 45).
 - Calibration across 10,716 steps (2026-12-08): a step takes a median 0.14 of its estimate, a step
   dominated by host commands 0.26. `tools/research/plan_timing.py` measures your own transcripts.
 

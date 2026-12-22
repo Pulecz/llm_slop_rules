@@ -153,10 +153,12 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   reports. Approval covers the steps written: a step that yields more steps or a question sitting states
   their count and time on its line, hands the list back when it runs, and none of them runs before the
   owner's yes. Questions are settled before approval: every unclear point of every step is asked, and a yes a
-  step will need (a browser or device run, a system action, a release) is written into the plan. A step
-  Claude Code can hold or refuse (an edit to its own mods, hooks or settings; a write outside the repo; a
-  history rewrite; a subagent) is named with what happens then; a hold never stops the plan, and the held
-  action goes to the end summary with its command. A choice that changes what a user sees, types or receives
+  step will need (a browser or device run, a system action, a release) is written into the plan. A step rule 45
+  asks about at its start (another agent session, a run that needs the PC free) is marked as one that will
+  ask; the steps that do not depend on it go on while the question waits. A step Claude Code can hold or
+  refuse (an edit to its own mods, hooks or settings; a write outside the repo; a history rewrite; a
+  subagent) is named with what happens then; a hold never stops the plan, and the held action goes to the
+  end summary with its command. A choice that changes what a user sees, types or receives
   (a message, a command, a default, an output) is asked before approval, with a recommendation; a rule the
   owner states for the program is restated in plain words and confirmed before its edge cases are planned. A
   choice made while building that keeps a step's stated outcome and that no user sees is the session's call,
@@ -240,10 +242,13 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   written, and the split is shown to the owner. A failure found while measuring gets its own row, and the
   measuring row's status becomes `waits on T-nnn`; a row opened mid-flight is announced with its size. A row
   that passes a working day, or reaches its third journal entry, pauses the work (never the session): the
-  session reports its real size, splits the rest and goes on. Splitting is never the fault. `docs-check`
-  notes a T-nnn not marked done that is the first id of more than 3 `JOURNAL.md` index rows (check 16).
+  session reports its real size, splits the rest and goes on. Splitting is never the fault. A row that waits
+  on the owner names the `H-n` that asks them, or the event that will make that item while the owner cannot
+  act yet: a wait in words alone is one nobody asked. `docs-check` notes a T-nnn not marked done that is the
+  first id of more than 3 `JOURNAL.md` index rows (check 16), and an unfinished row that waits on the owner
+  and names no `H-n` (check 18).
   Reason: a row sized L grew to 54 commits and 19 journal entries before the owner asked its size
-  (2026-10-23).
+  (2026-10-23); a row "waits on the owner's go" stood seven weeks with no item that asked (2026-12-22).
 <!-- /rule -->
 <!-- rule:36 -->
 - **Rule 36: How far the project is, is a measure the repo prints.**
@@ -510,8 +515,8 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
 - **Rule 27: No first-person authorship for the owner.**
   No file, commit message or text meant for others says "I wrote", "I built", "I made" or "my code" for the
   owner. The owner had it written by the models named in the `Co-Authored-By` trailers: "tools that <name> had
-  made". `docs-check` notes the obvious forms in docs (check 13), never a quotation of someone's words;
-  public_release_standard refuses them at release.
+  made". `docs-check` notes the obvious forms in docs (check 13), never a quotation of someone's words; for a
+  project that goes public, `release-check` refuses them at release.
   Reason: the owner, 2026-10-11: people taking credit for the models' work "are infuriating me".
 <!-- /rule -->
 <!-- rule:1 -->
@@ -549,17 +554,22 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
 - **Rule 41: A refused call is never sent again as it was, "stop" means no tool call, and a shell command carries no heredoc.**
   Trial. When the owner rejects a tool call, or says no to one the harness held for approval, the session
   does not send it again unchanged: it says what it will change and waits for a go on that. An owner message
-  mid-turn that says stop means no tool call at all, reads included, until the owner's next message. A shell
-  command never carries a heredoc body: a file changes through the edit or write tool; a commit message is
-  written to a scratch file and committed with `git commit -F <path>`; a change in many places is a script
-  written to a file and run by its path, checked like an edit: its old text copied from a fresh read, never
-  typed from memory; the diff read back; the suite run before the commit. A call the harness held is never
-  moved into a script, `git apply` or any other route to get past the approval prompt: the prompt goes, and
-  the check with it.
+  mid-turn that says stop means no tool call at all, reads included, until the owner's next message. A
+  complaint is not a stop: a message that swears, mocks or asks why, and does not say stop, changes nothing
+  that is running. The session answers in one or two lines with the fact asked for, keeps the run going and
+  goes on with the work; only the word stop, or a plain order to end that thing, ends it. A run stopped by
+  mistake is said at once, with what it cost.
+  A shell command never carries a heredoc body: a file changes through the edit or write tool; a commit
+  message is written to a scratch file and committed with `git commit -F <path>`; a change in many places is
+  a script written to a file and run by its path, checked like an edit: its old text copied from a fresh
+  read, never typed from memory; the diff read back; the suite run before the commit. A call the harness held
+  is never moved into a script, `git apply` or any other route to get past the approval prompt: the prompt
+  goes, and the check with it.
   Reason: a refused Makefile edit was sent again, re-routed through a script, and three edits ran while the
   owner said stop; a heredoc that deleted nothing was denied by Claude Code's removal check (2026-12-08),
   which refused 26 of 41,080 heredocs against 9 of 167,549 plain commands, 19 of the 26 deleting nothing
-  (2026-11-01 to 2026-12-22).
+  (2026-11-01 to 2026-12-22); a review stopped after 79 seconds because the owner swore at its cost, its
+  tokens lost (2026-12-22).
 <!-- /rule -->
 <!-- rule:43 -->
 - **Rule 43: A blocked task stops at the blocker, and a reported owner item stops the turn.**
@@ -590,9 +600,22 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   the action, a TASKS row or a `D-nnn` is never that yes: a choice that would bring such an action with it
   says so and asks for it apart. A standing instruction in the owner's own CLAUDE.md that names the action is
   a yes. What git brings back, and what the session itself made this session, needs none.
+  Two actions need the yes at the moment they start; a plan that lists them is not enough:
+  - Starting another agent session, in this repository or another, from a shell, a script, a schedule or the
+    cloud: never, unless the session offers that one start and the owner says yes to it. The offer names the
+    repository, what the session does there, how many minutes, and what the PC must be free of.
+  - A run whose result other work on the PC would spoil, or that loads the PC for more than 30 minutes. The
+    question says what runs, how many minutes, what must stay off meanwhile (compiling, a browser, a game,
+    other sessions), what it loads, and what happens to the result if the PC is used anyway. One line says
+    when it starts ("PC needed free until about 07:10") and one when it ends ("PC free again"). On a busy PC
+    it is not started and nobody is asked to stop their work: it is offered for later. A spike's RUN.md says
+    it in its line `Needs the PC free:`; `docs-check` notes one that speaks of an idle machine without that
+    line (check 12). A shorter suite, build or release goes on under the plan.
   Reason: 2026-12-20, a session renamed a project's folder because two options the owner had picked for other
   reasons mentioned it in their case against; three days of the project's Claude Code state were orphaned and
-  the recovery cost the owner an hour.
+  the recovery cost the owner an hour. 2026-12-22, a session started another one in a second repository on a
+  plan step: 23 minutes of work the owner had not agreed to, unfinished files left there, and a measurement
+  that needed an idle PC while the owner's other projects were compiling.
 <!-- /rule -->
 <!-- rule:42 -->
 - **Rule 42: CLAUDE.md holds what every request needs, and stays small.**

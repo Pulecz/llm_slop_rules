@@ -1108,6 +1108,11 @@ for f in spikes/*/RUN.md; do
     case "$v" in *"PASS / FAIL"*) ;; *PASS*|*FAIL*) continue ;; esac
     n=$(awk '/^[ \t]*```/ { fence = !fence; next } fence && NF { n++ } END { print n + 0 }' "$f")
     [ "$n" -gt 5 ] && printf 'check: note: %s holds %s lines inside code fences; the session runs them (rule 4)\n' "$f" "$n"
+    # A run that needs an idle machine asks the owner at its start (rule 45), so its RUN.md says so (2.36.0).
+    case " $S_rules_adopted " in *" all "*|*" 45 "*) ;; *) continue ;; esac
+    grep -qiE '(^|[^a-z])idle([^a-z]|$)|quiet machine|machine otherwise quiet|load ?av(g|erage)' "$f" || continue
+    grep -qi 'needs the PC free:' "$f" \
+        || printf 'check: note: %s speaks of an idle machine and has no "Needs the PC free:" line (rule 45)\n' "$f"
 done
 fi # check 12
 
@@ -1196,7 +1201,25 @@ fi # check 17
 # headings both count, 2.18.0), a Q-n or O-n that DESIGN.md never held. A Q-n or O-n line marked
 # RESOLVED or CLOSED, or deleted, is done. Notes: every target done (the row is ready), a sibling's
 # TASKS.md or DESIGN.md missing, a cell no tool can read (a wait on an outside event stays prose).
+# A row that waits on the owner in words and names no H-n (2.36.0, an adopter: "waits on the owner's go" stood
+# seven weeks with no item that asked) is a note. Read on the status cell without its backquoted parts (\140), for
+# rows still open; `H-n` spelled so passes too, the cell saying which event makes the item. An expression over
+# prose: it misses "and the owner's ..." and hits a choice told in passing now and then.
 if want 18 30; then
+OWNER_WAIT="(waits on|then|needs|asks|awaits|,) *the owner(.s)? *(go|word|yes|approval|read|time|next|answer"
+OWNER_WAIT="$OWNER_WAIT|ruling|choice|date|sitting)([^a-z]|\$)"
+unasked=
+if [ -f TASKS.md ]; then
+    unasked=$(awk -F'|' -v owner="$OWNER_WAIT" '
+        $2 ~ /^ *T-[0-9]+ *$/ {
+            id = $2; gsub(/ /, "", id); st = $3; gsub(/\140[^\140]*\140/, "", st); gsub(/^ +| +$/, "", st)
+            if (st ~ /^(done|superseded|dropped|closed|parked)/ || $3 ~ /H-[0-9n]/ || !match(st, owner)) next
+            w = substr(st, RSTART, RLENGTH); sub(/^, */, "", w); sub(/[^a-z]$/, "", w); print id " \"" w "\"" }' TASKS.md)
+    [ -z "$unasked" ] || printf '%s\n' "$unasked" | while IFS= read -r line; do
+        printf 'check: note: TASKS %s names no H-n: %s (rule 30)\n' "$line" \
+            'ask it in TODO_human.md, or name the event that makes the item'
+    done
+fi
 if [ -f TASKS.md ] && grep -qE '^[|] *T-[0-9]+ *[|] *waits on' TASKS.md; then
     h_now=$(h_items)
     h_ever=$([ "$in_git" -eq 1 ] && git log -p --format= -- TODO_human.md 2>/dev/null \
@@ -1207,7 +1230,8 @@ if [ -f TASKS.md ] && grep -qE '^[|] *T-[0-9]+ *[|] *waits on' TASKS.md; then
             | grep -oE '^[-+ ](- *|[|] *|#+ *)?([*][*])?[QO]-[0-9]+' | grep -oE '[QO]-[0-9]+' | sort -u | tr '\n' ' ')
     fi
     res=$(awk -F'|' -v one="$WAIT_ONE" -v h_now=" $h_now " -v h_ever=" $h_now $h_ever " \
-        -v q_ever=" $q_ever " -v me="$(basename "$PWD")" '
+        -v q_ever=" $q_ever " -v me="$(basename "$PWD")" \
+        -v unasked=" $(printf '%s\n' "$unasked" | cut -d ' ' -f 1 | tr '\n' ' ')" '
         function sib(repo, id,    f, line, a, s, st, r) {
             f = "../" repo "/TASKS.md"; st = "norow"
             r = (getline line < f); if (r < 0) return "missing"
@@ -1245,6 +1269,7 @@ if [ -f TASKS.md ] && grep -qE '^[|] *T-[0-9]+ *[|] *waits on' TASKS.md; then
             for (id in wait) {
                 st = wait[id]
                 if (st !~ ok) {
+                    if (index(unasked, " " id " ")) continue  # said above
                     printf "N %s: \"%s\" names no T-nnn, H-n, Q-n, O-n, <repo>:handoff <date> or upstream <ref> %s\n", \
                         id, st, "a tool reads"
                     continue }

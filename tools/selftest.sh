@@ -460,6 +460,16 @@ mkdir -p "$T/a/spikes/s9" && printf '# S9 - x: how to run\n```\n1\n2\n3\n4\n5\n6
 printf '| S9 | ready | - | |\n' >> "$T/a/spikes/README.md"
 expect ok "an H-n naming RUN.md and a fenced RUN.md are notes, not failures" -- chk "$T/a" X=1
 grep -q 'names RUN.md' "$T/out" && grep -q 's9/RUN.md holds 6 lines' "$T/out" || { echo "FAIL rule 4 notes missing"; bad=1; }
+# 17b. 2.36.0: a RUN.md that needs an idle machine says so in its "Needs the PC free:" line (rule 45), else a note
+grep -q 'speaks of an idle machine' "$T/out" && { echo "FAIL a RUN.md with no word of idle was noted"; bad=1; }
+cp "$T/a/spikes/s9/RUN.md" "$T/s9.run"
+printf 'Start it on an idle machine.\n' >> "$T/a/spikes/s9/RUN.md"
+expect ok "a RUN.md that wants an idle machine and has no line for it is a note" -- chk "$T/a" X=1
+grep -q 's9/RUN.md speaks of an idle machine' "$T/out" || { echo "FAIL the idle RUN.md not noted"; bad=1; }
+printf 'Needs the PC free: yes, for 40 minutes; a build spoils it.\n' >> "$T/a/spikes/s9/RUN.md"
+expect ok "the line ends the note" -- chk "$T/a" X=1
+grep -q 'speaks of an idle machine' "$T/out" && { echo "FAIL the line did not end the note"; bad=1; }
+cp "$T/s9.run" "$T/a/spikes/s9/RUN.md"
 git -C "$T/a" checkout -q TODO_human.md spikes/README.md && rm -rf "$T/a/spikes/s9"
 
 # 18. 2.9.0: first-person authorship is a note in docs, none inside a fence (check 13)
@@ -540,10 +550,13 @@ mkdir -p "$T/std"
 git -C "$HERE" ls-files | while IFS= read -r f; do cpp "$HERE" "$T/std" "$f" || exit 1; done
 expect ok "make check passes on a copy of this tree" -- make -s -C "$T/std" check
 # 2.27.1: make tag cuts its tag in UTC whatever the shell's clock (v2.27.0 and v2.27.1 were cut at +0100).
+# Without case 9's label map (2.36.0): it relabels a fixture's name, this suite holds that name, and the public
+# repo's copy carries the matcher in release/, so names-check would refuse the copy.
 git -C "$T/std" init -q && git -C "$T/std" add -A \
     && git -C "$T/std" -c user.name=t -c user.email=t@t commit -qm copy --no-verify
 expect ok "make tag on a clock outside UTC" \
-    -- env TZ=XST-2 GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t make -s -C "$T/std" tag
+    -- env TZ=XST-2 GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t PUBLIC_RELEASE_LABELS="$T/no-map.tsv" \
+    make -s -C "$T/std" tag
 git -C "$T/std" for-each-ref --format='%(taggerdate:iso)' refs/tags | grep -q ' +0000$' \
     || { echo "FAIL make tag cut its tag outside UTC"; bad=1; }
 printf 'h=a\necho "$h[x]"\n' >> "$T/std/templates/commit-msg.sh"
@@ -712,6 +725,22 @@ printf '%s\n' '| T-010 | waits on T-011 | S | j | owner | j |' \
     '| T-011 | waits on T-010 | S | k | owner | k |' >> "$T/kb/TASKS.md"
 expect fail "a two-row cycle of waits on fails" -- chk "$T/kb"
 grep -q 'T-010 is in a cycle' "$T/out" || { echo "FAIL the cycle not named"; bad=1; }
+# 34b. 2.36.0: a row waiting on the owner in words with no H-n is a note, once; a named H-n, a named event, a done row
+# and a backquoted quotation are none.
+fresh "$T/kow"
+printf '%s\n' "| T-001 | open (built; waits on the owner's go) | S | a | owner | a |" \
+    "| T-002 | waits on the owner's answer | S | b | owner | b |" "| T-003 | open, the owner's time | S | c | owner | c |" \
+    "| T-004 | open; waits on the owner's go (H-3) | S | d | owner | d |" \
+    "| T-005 | open; needs the owner's yes, the \`H-n\` made when T-001 is done | S | e | owner | e |" \
+    "| T-006 | done abc1234 (then the owner's read) | S | f | owner | f |" \
+    "| T-007 | open (\`waits on the owner's go\` was its text) | S | g | owner | g |" \
+    "| T-008 | open, the owner's goods | S | h | owner | h |" >> "$T/kow/TASKS.md"
+expect ok "a row waiting on the owner in words is a note, never a failure" -- chk "$T/kow"
+grep 'names no H-n' "$T/out" | grep -o 'T-00[0-9] .*"' > "$T/kow.got"
+printf '%s\n' "T-001 \"waits on the owner's go\"" "T-002 \"waits on the owner's answer\"" "T-003 \"the owner's time\"" \
+    > "$T/kow.want"
+expect ok "only the three unasked rows are named, each with its words" -- diff "$T/kow.want" "$T/kow.got"
+grep -q 'T-002: ".*names no T-nnn' "$T/out" && { echo "FAIL the unasked wait noted twice"; bad=1; }
 
 
 # 36. 2.18.0: check 18 reads `### H-n` headings, Q-n and O-n ids (RESOLVED or CLOSED is done), a
@@ -1504,7 +1533,7 @@ inplace "$T/s59/TASKS.md" sed '$d'; printf '# <Project> postmortems\n' >> "$T/s5
 expect fail "the template title left in POSTMORTEM.md fails docs-check" -- chk "$T/s59" X=1
 # 60. 2.27.0, a stranger's dry run: standard.mk included before the project's help leaves help the default; adopt
 # beside an existing Makefile says where the include goes and what its help must read; release-check is listed only
-# where public_release_standard is checked out.
+# where the release check is there to run.
 mkdir -p "$T/g60" && cp "$HERE/templates/standard.mk" "$T/g60/"
 printf 'include standard.mk\nhelp:\n\t@echo project-help\n' > "$T/g60/Makefile"
 [ "$(make -s -C "$T/g60" 2>&1)" = project-help ] || { echo "FAIL standard.mk took the default goal"; bad=1; }
@@ -1515,10 +1544,10 @@ grep -q 'anywhere (its first target' "$T/out" && grep -q 'reads $(MAKEFILE_LIST)
 mkdir -p "$T/rc60/prs/scripts" && cp "$HERE/Makefile" "$HERE/VERSION" "$T/rc60/"
 printf 'release-check: ## stub\n\t@true\n' > "$T/rc60/release.mk"
 make -s -C "$T/rc60" help PUBLIC_RELEASE_STANDARD="$T/rc60/prs" | grep -q release-check \
-    && { echo "FAIL release-check listed with no public_release_standard"; bad=1; }
+    && { echo "FAIL release-check listed where it cannot run"; bad=1; }
 : > "$T/rc60/prs/scripts/release-check"
 make -s -C "$T/rc60" help PUBLIC_RELEASE_STANDARD="$T/rc60/prs" | grep -q release-check \
-    || { echo "FAIL release-check not listed with public_release_standard"; bad=1; }
+    || { echo "FAIL release-check not listed where it can run"; bad=1; }
 # 62. 2.27.0, the public README's start by hand, step by step, in a HOME of its own: git init, adopt, an identity,
 # docs-check red on the placeholders of all six docs, filled, journal 0000, make hook, the first commit through both
 # hooks (its labels written as bullets); an existing project with MERGE=1; adopt RULES=; an upgrade of edited tooling
