@@ -3,6 +3,7 @@ read-through	487b5fe	2026-12-08
 read-through	fc523e8	2026-12-15
 read-through	1247a9a	2026-12-16
 read-through	de71157	2026-12-22
+read-through	f660a8e	2026-12-23
 accept	mail	release/tests/release-check/fixture.sh	16	made-up strings the tests look for
 accept	path	release/tests/release-check/fixture.sh	4	made-up strings the tests look for
 accept	wording	release/tests/release-check/fixture.sh	2	made-up strings the tests look for
