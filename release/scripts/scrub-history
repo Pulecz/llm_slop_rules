@@ -24,6 +24,8 @@
 #   path <path>               the file left out of every commit; a <path> ending in / a directory
 #   line <path> <old> [<new>] in every version of <path>, each line that is exactly <old> (a CR
 #                             before its newline kept) becomes <new>; with no fourth field it goes
+#   message <commit> <old> [<new>]  the same for the message of one commit, named by its old hash
+#                             (7 characters or more)
 # Every commit is kept, one left with no change too; a row that matches nothing fails a check.
 # Exit: 0 rewritten and every check ok; 1 a check failed (repo.git kept for a look); 2 input
 # refused; 3 a cited hash that cannot be remapped (cited before it is rewritten, or ambiguous).
@@ -52,6 +54,7 @@ if [ -n "$drop" ]; then
     bad=$(awk -F '\t' '/^#/ || /^$/ { next }
         $1 == "path" && NF == 2 && $2 != "" && $2 !~ /^\// && $2 !~ /(^|\/)\.\.?(\/|$)/ { next }
         $1 == "line" && (NF == 3 || NF == 4) && $2 != "" && $2 !~ /\/$/ && $3 != "" { next }
+        $1 == "message" && (NF == 3 || NF == 4) && $2 ~ /^[0-9a-f]+$/ && length($2) >= 7 && length($2) <= 40 && $3 != "" { next }
         { printf " %d", NR }' "$drop")
     [ -z "$bad" ] || die "drop list rows malformed (line numbers):$bad"
 fi
@@ -91,12 +94,18 @@ trap 'rm -rf -- "$w"' EXIT
 cut -f1 "$w/names" > "$w/plain"
 awk 'NF { print tolower($1) }' "$owners" > "$w/owners"
 : > "$w/counts"; : > "$w/textblobs"; : > "$w/binhits"; : > "$out/commit-map"; : > "$out/tag-map"
-# The drop list's rows: paths `<path>\t<line number>`, lines `<path>\t<old>\t<new>\t<r|d>\t<line number>`.
-: > "$w/droppaths"; : > "$w/droplines"; : > "$w/linepaths"; : > "$w/dropped"; : > "$w/lineshits"
+# The drop list's rows: paths `<path>\t<line number>`, lines `<path>\t<old>\t<new>\t<r|d>\t<line number>`,
+# messages the same with the full old hash in place of the path.
+: > "$w/dropmsgs"; : > "$w/droppaths"; : > "$w/droplines"; : > "$w/linepaths"; : > "$w/dropped"; : > "$w/lineshits"
 if [ -n "$drop" ]; then
     awk -F '\t' '$1 == "path" { print $2 "\t" NR }' "$drop" > "$w/droppaths"
     awk -F '\t' -v OFS='\t' '$1 == "line" { print $2, $3, $4, (NF == 4 ? "r" : "d"), NR }' "$drop" > "$w/droplines"
     cut -f1 "$w/droplines" | sort -u > "$w/linepaths"
+    # A hash that names no commit stays in, matches nothing, and so fails a check.
+    awk -F '\t' -v OFS='\t' '$1 == "message" { print $2, $3, $4, (NF == 4 ? "r" : "d"), NR }' "$drop" | while IFS= read -r row; do
+        full=$(git -C "$src" rev-parse -q --verify "${row%%"$tab"*}^{commit}" || true)
+        printf '%s\t%s\n' "${full:-none}" "${row#*"$tab"}"
+    done > "$w/dropmsgs"
 fi
 emptied=0
 
@@ -137,6 +146,22 @@ undropped() {
               if ($2 == dp[i] || (substr(dp[i], length(dp[i])) == "/" && index($2, dp[i]) == 1)) { if (hits != "") print dl[i] >> hits; next }
           print }'
 }
+# swap <key> <rows> <old file> <new file>: the text with the rows of <key> applied, each hit's row number noted.
+swap() {
+    awk -v p="$1" -v rules="$2" -v hits="$w/lineshits" '
+        BEGIN { while ((getline r < rules) > 0) { split(r, f, "\t")
+                    if (f[1] == p) { n++; old[n] = f[2]; new[n] = f[3]; mode[n] = f[4]; row[n] = f[5] } } }
+        { cr = ""; s = $0; if (sub(/\r$/, "", s)) cr = "\r"
+          for (i = 1; i <= n; i++) if (s == old[i]) { print row[i] >> hits; if (mode[i] == "r") print new[i] cr; next }
+          print }' "$3" > "$4"
+    keepend "$3" "$4"
+}
+# unswapped <key> <rows>: how many lines on stdin are still one the rows of <key> take away.
+unswapped() {
+    awk -v p="$1" -v rules="$2" '
+        BEGIN { while ((getline r < rules) > 0) { split(r, f, "\t"); if (f[1] == p) old[f[2]] = 1 } }
+        { s = $0; sub(/\r$/, "", s); if (s in old) n++ } END { print n + 0 }'
+}
 # lines <id> <path>: the blob with the drop list's line rows for <path> applied, each blob and
 # path once; a blob with a NUL byte is kept as is.
 lines() {
@@ -144,13 +169,7 @@ lines() {
     if [ -f "$k" ]; then cat "$k"; return; fi
     g cat-file blob "$1" > "$w/l"
     if tr -d '\000' < "$w/l" | cmp -s - "$w/l"; then
-        awk -v p="$2" -v rules="$w/droplines" -v hits="$w/lineshits" '
-            BEGIN { while ((getline r < rules) > 0) { split(r, f, "\t")
-                        if (f[1] == p) { n++; old[n] = f[2]; new[n] = f[3]; mode[n] = f[4]; row[n] = f[5] } } }
-            { cr = ""; s = $0; if (sub(/\r$/, "", s)) cr = "\r"
-              for (i = 1; i <= n; i++) if (s == old[i]) { print row[i] >> hits; if (mode[i] == "r") print new[i] cr; next }
-              print }' "$w/l" > "$w/l2"
-        keepend "$w/l" "$w/l2"
+        swap "$2" "$w/droplines" "$w/l" "$w/l2"
         if cmp -s "$w/l" "$w/l2"; then new=$1; else new=$(g hash-object -w --no-filters "$w/l2"); fi
     else new=$1; fi
     echo "$new" > "$k"; echo "$new"
@@ -201,6 +220,7 @@ while read -r c <&3; do
     done 4< "$w/joined"
     g update-index --index-info < "$w/info"
     tree=$(g write-tree)
+    if grep -q "^$c$tab" "$w/dropmsgs"; then swap "$c" "$w/dropmsgs" "$w/msg" "$w/msg1"; mv "$w/msg1" "$w/msg"; fi
     xf text message < "$w/msg" > "$w/msg2"; keepend "$w/msg" "$w/msg2"
     {
         echo "tree $tree"
@@ -271,10 +291,11 @@ g gc -q --prune=now
     echo "signatures dropped: commits $sigs, tags $tagsigs"
     if [ -n "$drop" ]; then
         # Per drop row its line number and counts, never its text (it may hold a name).
-        { cut -f2 "$w/droppaths"; cut -f5 "$w/droplines"; } | sort -n | while read -r l; do
-            case $(awk -F '\t' -v l="$l" 'NR == l { print $1 }' "$drop") in
+        { cut -f2 "$w/droppaths"; cut -f5 "$w/droplines" "$w/dropmsgs"; } | sort -n | while read -r l; do
+            kind=$(awk -F '\t' -v l="$l" 'NR == l { print $1 }' "$drop")
+            case $kind in
                 path) echo "drop list line $l (path): left out of $(grep -c -x -F -e "$l" "$w/dropped" || true) changes" ;;
-                *) echo "drop list line $l (line): rewrote $(grep -c -x -F -e "$l" "$w/lineshits" || true) lines" ;;
+                *) echo "drop list line $l ($kind): rewrote $(grep -c -x -F -e "$l" "$w/lineshits" || true) lines" ;;
             esac
         done
         echo "commits left with no change: $emptied"
@@ -329,13 +350,16 @@ o() { git -C "$src" "$@"; }
     same "commits whose file count changed (less the dropped paths)" 0 "$files"
     same "commits still holding a dropped path" 0 "$left"
     oldleft=$(sort -u "$w/ruleblobs" | while IFS="$tab" read -r sha p; do
-        g cat-file blob "$sha" | awk -v p="$p" -v rules="$w/newlines" '
-            BEGIN { while ((getline r < rules) > 0) { split(r, f, "\t"); if (f[1] == p) old[f[2]] = 1 } }
-            { s = $0; sub(/\r$/, "", s); if (s in old) n++ } END { print n + 0 }'
+        g cat-file blob "$sha" | unswapped "$p" "$w/newlines"
     done | awk '{ n += $1 } END { print n + 0 }')
-    same "dropped lines left in the new history" 0 "$oldleft"
+    cut -f1 "$w/dropmsgs" > "$w/rp"; cut -f2 "$w/dropmsgs" | xf text blob | paste "$w/rp" - > "$w/newmsgs"
+    msgleft=$(sort -u "$w/rp" | while read -r a; do
+        b=$(awk -v k="$a" '$1 == k { print $2 }' "$out/commit-map")
+        [ -z "$b" ] || g log -1 --format=%B "$b" | unswapped "$a" "$w/newmsgs"
+    done | awk '{ n += $1 } END { print n + 0 }')
+    same "dropped lines left in the new history" 0 "$((oldleft + msgleft))"
     unmatched=$({ cut -f2 "$w/droppaths" | while read -r l; do grep -q -x -F -e "$l" "$w/dropped" || echo "$l"; done
-                  cut -f5 "$w/droplines" | while read -r l; do grep -q -x -F -e "$l" "$w/lineshits" || echo "$l"; done; } | wc -l)
+                  cut -f5 "$w/droplines" "$w/dropmsgs" | while read -r l; do grep -q -x -F -e "$l" "$w/lineshits" || echo "$l"; done; } | wc -l)
     same "drop list rows that matched nothing" 0 "$unmatched"
     tagger=0
     while read -r a b <&3; do

@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Private data: every blob the history holds, commit and tag messages, who made them, file and ref names,
+//! the PKGBUILD, and the metadata of binary files. A finding prints its place, never the text.
+use crate::git::{Batch, Fail, lines, text};
+use crate::names::Names;
+use crate::{Run, metadata, re, wording};
+use std::collections::{HashMap, HashSet};
+
+struct Finding {
+    class: String,
+    place: String,
+    path: Vec<u8>,
+}
+
+/// The findings, and how many of each class a path holds: that is what an accept row rules.
+#[derive(Default)]
+struct Ledger {
+    findings: Vec<Finding>,
+    per_path: HashMap<(String, Vec<u8>), usize>,
+}
+
+impl Ledger {
+    fn add(&mut self, class: &str, place: String, path: &[u8]) {
+        if !path.is_empty() {
+            *self.per_path.entry((class.to_string(), path.to_vec())).or_default() += 1;
+        }
+        self.findings.push(Finding { class: class.to_string(), place, path: path.to_vec() });
+    }
+
+    fn all(&mut self, hits: &[&str], place: &str, path: &[u8]) {
+        for class in hits {
+            self.add(class, place.to_string(), path);
+        }
+    }
+}
+
+/// File or ref names. One that holds a hit is printed as `path#N`, N its line in the sorted list.
+struct Masked {
+    what: &'static str,
+    numbers: HashMap<Vec<u8>, usize>,
+    count: usize,
+}
+
+impl Masked {
+    fn new(what: &'static str, list: impl IntoIterator<Item = Vec<u8>>, names: &Names, ledger: &mut Ledger) -> Masked {
+        let mut masked = Masked { what, numbers: HashMap::new(), count: 0 };
+        for name in list {
+            masked.add(name, names, ledger);
+        }
+        masked
+    }
+
+    fn add(&mut self, name: Vec<u8>, names: &Names, ledger: &mut Ledger) {
+        self.count += 1;
+        let hits = names.hits(&name);
+        if !hits.is_empty() {
+            ledger.all(&hits, &format!("{0}-name {0}#{1}", self.what, self.count), b"");
+            self.numbers.insert(name, self.count);
+        }
+    }
+
+    fn show(&self, name: &[u8]) -> String {
+        self.numbers.get(name).map_or_else(|| text(name), |number| format!("{}#{number}", self.what))
+    }
+}
+
+fn level(class: &str) -> &'static str {
+    match class {
+        "ip" | "mac" | "home-path" | "metadata-offset" => "WARN",
+        "binary" => "LIST",
+        _ => "FAIL",
+    }
+}
+
+/// The classes `--counts` prints, in this order.
+const ORDER: [&str; 14] = [
+    "token",
+    "name",
+    "home",
+    "host",
+    "git-name",
+    "git-email",
+    "path",
+    "home-path",
+    "mail",
+    "ip",
+    "mac",
+    "metadata",
+    "metadata-offset",
+    "binary",
+];
+
+pub fn check(run: &mut Run) -> Result<(), Fail> {
+    let mut ledger = Ledger::default();
+    // The next check looks for claims in the same old files: they are read once for both.
+    let mut old = run.wording_follows.then(wording::Old::default);
+    let (paths, tagged) = history(run, &mut ledger, old.as_mut())?;
+    run.old_claims = old;
+    if !run.staged {
+        commits(run, &mut ledger)?;
+    }
+    let names = &run.names;
+    for (number, line) in run.pkgbuild_text.as_deref().map(lines).into_iter().flatten().enumerate() {
+        ledger.all(&names.hits(line), &format!("aur PKGBUILD:{}", number + 1), b"");
+    }
+    // A commit hook has a second, and exiftool alone takes longer: a picture is looked into before the push.
+    if !run.staged {
+        embedded(run, &mut ledger, &paths, tagged)?;
+    }
+
+    // The accept rows: a path's rows rule it at their exact count. That count holds the history's versions too, so
+    // over the staged files alone it is the most they may have.
+    let (mut ruled, mut accepted, mut fails, mut warns, mut lists) = (HashSet::new(), 0, 0, 0, 0);
+    if run.names.public_listed {
+        fails += 1;
+        run.out.say("FAIL", "setup", "the clone's public name or login is on the tokens list or the label map");
+    }
+    for row in run.rulings.accept.iter().filter(|row| !matches!(row.class.as_str(), "wording" | "licence" | "vendored")) {
+        let key = (row.class.clone(), row.path.clone());
+        let found = ledger.per_path.get(&key).copied().unwrap_or(0);
+        if found == row.count || (run.staged && found < row.count) {
+            accepted += found;
+            ruled.insert(key);
+        } else {
+            fails += 1;
+            run.out.say(
+                "FAIL",
+                "accept-mismatch",
+                &format!("{} {}: ruled {}, found {found}", row.class, text(&row.path), row.count),
+            );
+        }
+    }
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    for finding in &ledger.findings {
+        if !ruled.is_empty() && ruled.contains(&(finding.class.clone(), finding.path.clone())) {
+            continue;
+        }
+        *count.entry(finding.class.split(':').next().unwrap_or_default()).or_default() += 1;
+        let level = level(&finding.class);
+        match level {
+            "FAIL" => fails += 1,
+            "WARN" => warns += 1,
+            _ => lists += 1,
+        }
+        // Every binary, at every commit, is a list nobody reads: the summary counts them.
+        if !(run.staged && level == "LIST") {
+            run.out.say(level, &finding.class, &finding.place);
+        }
+    }
+    if run.out.counts {
+        for class in ORDER {
+            run.out.line(&format!("count {class} {}", count.get(class).unwrap_or(&0)));
+        }
+    }
+    run.out.line(&format!("private data: {fails} FAIL, {warns} WARN, {lists} LIST, {accepted} accepted"));
+    Ok(())
+}
+
+/// Every blob once. What it was called and where it is: HEAD's tree, or only the history.
+fn history(run: &Run, ledger: &mut Ledger, mut old: Option<&mut wording::Old>) -> Result<(Masked, Vec<metadata::File>), Fail> {
+    let names = &run.names;
+    let mut listed: Vec<Vec<u8>> = run.tree.entries.iter().map(|e| e.path.clone()).collect();
+    let mut objects = Vec::new();
+    if run.has_commits {
+        let log = run.git.read(&run.revisions(&["log", "-z", "--name-only", "--format="]))?;
+        listed.extend(log.split(|b| *b == 0).filter(|p| !p.is_empty()).map(<[u8]>::to_vec));
+        objects = run.git.read(&run.revisions(&["rev-list", "--objects", "--filter=object:type=blob"]))?;
+    }
+    listed.sort_unstable();
+    listed.dedup();
+    let known: HashSet<Vec<u8>> = listed.iter().cloned().collect();
+    let mut paths = Masked::new("path", listed, names, ledger);
+
+    let mut in_tree: HashMap<&[u8], &[u8]> = HashMap::new();
+    for entry in run.tree.entries.iter().filter(|e| e.kind == b"blob") {
+        in_tree.entry(&entry.id).or_insert(&entry.path);
+    }
+    let split = |line| <[u8]>::splitn(line, 2, |b| *b == b' ');
+    let mut ids: Vec<(&[u8], &[u8])> = Vec::new();
+    if run.staged {
+        ids.extend(in_tree.iter().map(|(id, path)| (*id, *path)));
+        ids.sort_unstable_by_key(|(_, path)| *path);
+    }
+    for line in lines(&objects) {
+        let mut fields = split(line);
+        let (id, path) = (fields.next().unwrap_or_default(), fields.next().unwrap_or_default());
+        // A name only a merge brought in is in no list `git log` gives.
+        if !path.is_empty() && !known.contains(path) {
+            paths.add(path.to_vec(), names, ledger);
+        }
+        ids.push((id, path));
+    }
+    let mut with_metadata = Vec::new();
+    let wanted: Vec<&[u8]> = ids.iter().map(|(id, _)| *id).collect();
+    run.git.each(&wanted, |index, object| {
+        let Some((id, old_path)) = ids.get(index) else { return Ok(()) };
+        if object.kind != b"blob" {
+            return Ok(());
+        }
+        let short = text(id.get(..12).unwrap_or(id));
+        let (kind, path) = in_tree.get(id).map_or(("history", *old_path), |path| ("tree", *path));
+        let binary = object.data.contains(&0);
+        if binary || path.to_ascii_lowercase().ends_with(b".pdf") {
+            with_metadata.push(metadata::File {
+                id: id.to_vec(),
+                short: short.clone(),
+                path: path.to_vec(),
+                size: object.data.len(),
+            });
+        }
+        if binary {
+            ledger.add("binary", format!("binary {short} {}", paths.show(path)), path);
+            return Ok(());
+        }
+        if let Some(old) = old.as_mut().filter(|_| kind == "history") {
+            old.look(run, index, id, path, &object.data);
+        }
+        names.scan(&object.data, |number, hits| {
+            let place = match kind {
+                "tree" => format!("tree {}:{number}", paths.show(path)),
+                _ => format!("history {short} {}:{number}", paths.show(path)),
+            };
+            ledger.all(&hits, &place, path);
+        });
+        Ok(())
+    })?;
+    Ok((paths, with_metadata))
+}
+
+/// Commit and tag messages, and who made them, each person once.
+fn commits(run: &Run, ledger: &mut Ledger) -> Result<(), Fail> {
+    let names = &run.names;
+    let refs = run.git.read(&["for-each-ref", "--format=%(objecttype) %(refname)"])?;
+    let named: Vec<(&[u8], &[u8])> =
+        lines(&refs).filter_map(|l| l.iter().position(|b| *b == b' ').map(|at| (&l[..at], &l[at + 1..]))).collect();
+    let masked =
+        Masked::new("ref", named.iter().filter(|(_, name)| run.reads_ref(name)).map(|(_, name)| name.to_vec()), names, ledger);
+    if run.has_commits {
+        let log = run.git.read(&run.revisions(&["log", "--format=%x00%h%n%B"]))?;
+        for commit in log.split(|b| *b == 0).skip(1) {
+            let at = commit.iter().position(|b| *b == b'\n').unwrap_or(commit.len());
+            let (short, message) = commit.split_at(at);
+            names.scan(message.get(1..).unwrap_or_default(), |number, hits| {
+                ledger.all(&hits, &format!("message {}:{number}", text(short)), b"");
+            });
+        }
+        let people = run.git.read(&run.revisions(&["log", "--reverse", "--format=%h%x1f%an <%ae>%x1f%cn <%ce>"]))?;
+        let mut seen = HashSet::new();
+        for line in lines(&people) {
+            let mut fields = line.split(|b| *b == 0x1f);
+            let short = text(fields.next().unwrap_or_default());
+            for (role, person) in ["author", "committer"].into_iter().zip(fields) {
+                if seen.insert((role, person)) {
+                    ledger.all(&names.hits(person), &format!("{role} {short}"), b"");
+                }
+            }
+        }
+    }
+    let mut batch = Batch::start(&run.git)?;
+    for (_, name) in named.iter().filter(|(kind, name)| *kind == b"tag" && name.starts_with(b"refs/tags/")) {
+        let tag = batch.get(name)?.ok_or("a tag cannot be read")?.data;
+        let end = tag.windows(2).position(|pair| pair == b"\n\n").unwrap_or(tag.len());
+        for line in lines(tag.get(..end).unwrap_or_default()).filter_map(|l| l.strip_prefix(b"tagger ")) {
+            let person = re!(r" [0-9]+ [-+][0-9]+$").replace(line, b"".as_slice());
+            ledger.all(&names.hits(&person), &format!("tagger {}", masked.show(name)), b"");
+        }
+        names.scan(tag.get(end + 2..).unwrap_or_default(), |number, hits| {
+            ledger.all(&hits, &format!("tag-message {}:{number}", masked.show(name)), b"");
+        });
+    }
+    Ok(())
+}
+
+/// The metadata of binary files, the pictures inside them included.
+fn embedded(run: &mut Run, ledger: &mut Ledger, paths: &Masked, files: Vec<metadata::File>) -> Result<(), Fail> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let Some(found) = metadata::read(&run.git, files)? else {
+        run.out.say("FAIL", "metadata", "exiftool not found: a check that could not run");
+        return Ok(());
+    };
+    if !found.complete {
+        run.out.say("FAIL", "metadata", "exiftool did not open every file: a check that could not run");
+    }
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    for (number, value) in found.values.iter().enumerate() {
+        // The tag of a free-form comment is the file's own text: numbered when it holds a hit itself.
+        let tag = if run.names.hits(value.tag.as_bytes()).is_empty() { value.tag.clone() } else { format!("tag#{}", number + 1) };
+        let place = format!("metadata {} {}:{tag}", value.short, paths.show(&value.path));
+        let whole = [value.tag.as_bytes(), b" ", &value.text].concat();
+        for class in value.class().into_iter().chain(run.names.hits(&whole)) {
+            if seen.insert((class.to_string(), place.clone())) {
+                ledger.add(class, place.clone(), &value.path);
+            }
+        }
+    }
+    Ok(())
+}

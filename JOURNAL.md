@@ -6,6 +6,7 @@ is in the private standard; this journal starts with the public cut.
 ## Index (newest first)
 | #    | date       | title | commits | decisions |
 |------|------------|-------|---------|-----------|
+| 0012 | 2026-12-23 | The thirteenth cut, 2.38.0: release-check is a program in Rust | this | D-035 |
 | 0011 | 2026-12-23 | The twelfth cut, 2.37.0: less output in the chat, files a prompt pulls in, and a public name taken for a private one | this | D-034 |
 | 0010 | 2026-12-22 | The eleventh cut, 2.36.0: how to make a project public, and two actions that ask when they start | this | D-031, D-032 |
 | 0009 | 2026-12-22 | The tenth cut, 2.35.0: rule 45, walkthroughs on request, and rule 43 in the lists | this | D-030 |

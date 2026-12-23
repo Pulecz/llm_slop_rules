@@ -560,8 +560,10 @@ expect ok "make tag on a clock outside UTC" \
 git -C "$T/std" for-each-ref --format='%(taggerdate:iso)' refs/tags | grep -q ' +0000$' \
     || { echo "FAIL make tag cut its tag outside UTC"; bad=1; }
 printf 'h=a\necho "$h[x]"\n' >> "$T/std/templates/commit-msg.sh"
+# No label map either: the names check would build its matcher in the copy first (8 s, 2.38.0).
 expect ok "make check fails on SC1087 in a shipped script" \
-    -- sh -c '! make -s -C "$1" check >"$1.out" 2>&1 && grep -q SC1087 "$1.out"' _ "$T/std"
+    -- env PUBLIC_RELEASE_LABELS="$T/no-map.tsv" \
+    sh -c '! make -s -C "$1" check >"$1.out" 2>&1 && grep -q SC1087 "$1.out"' _ "$T/std"
 
 # 27. 2.14.0: config files count as code, and a template is read as the file it becomes
 fresh "$T/x"

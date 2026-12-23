@@ -3,7 +3,7 @@
 # credit.sh - release-check's credit, dependencies, metadata and AUR checks, each on
 # a small repo of its own: one that passes, then one planted fault at a time.
 #
-#   sh tests/release-check/credit.sh [nawk]    with `nawk`, every awk is the one-true-awk
+#   sh tests/release-check/credit.sh
 #
 # Prints one line per assertion, `ok` or `FAIL`; exit 1 on any FAIL. Runs the real cargo-deny,
 # exiftool and makepkg, offline.
@@ -24,10 +24,6 @@ has() { if grep -q -x -E -e "$2" "$dir/out"; then say ok "$1"; else say fail "$1
 hasnt() { if grep -q -E -e "$2" "$dir/out"; then say fail "$1: a line matches '$2'"; else say ok "$1"; fi; }
 run() { set +e; sh "$check" "$@" > "$dir/out" 2> "$dir/err"; set -e; [ ! -s "$dir/err" ] || { say fail "stderr: $(head -n 1 "$dir/err")"; }; }
 runpkg() { PUBLIC_RELEASE_PKGBUILD="$1"; export PUBLIC_RELEASE_PKGBUILD; run "$r"; unset PUBLIC_RELEASE_PKGBUILD; }
-if [ "${1:-}" = nawk ]; then
-    mkdir "$dir/nawk"; ln -s "$(command -v nawk || echo /nonexistent/nawk)" "$dir/nawk/awk"; PATH="$dir/nawk:$PATH"; export PATH
-    is "every awk is the one-true-awk" "$(awk --version 2>&1 | cut -c1-12 | head -n 1)" "awk version "
-fi
 
 r="$dir/demo"; git init -q -b main "$r"; cd "$r"
 git config user.name pubname; git config user.email 1234567+Pubhandle@users.noreply.github.com
@@ -121,9 +117,6 @@ pyproject "a list in a tool's own table" "$none"'[tool.poetry.dependencies]\nreq
 pyproject "a group in a tool's own table" "$none"'[tool.poetry.group.dev]\nx = 1\n' fail
 pyproject "no project table" '[tool.ruff]\nline-length = 120\n' fail
 pyproject "a file that does not parse" "$none"'dependencies = [\n' fail
-mkdir "$dir/badpy"; printf '#!/bin/sh\nexit 1\n' > "$dir/badpy/python"; chmod +x "$dir/badpy/python"
-set +e; env PATH="$dir/badpy:$PATH" sh "$check" "$r" > "$dir/out" 2> "$dir/err"; set -e
-has "pyproject: a python that cannot read it is a check that could not run" "FAIL licence pyproject.toml: python exited 1: a check that could not run.*"
 git rm -q pyproject.toml; commit -m clean
 
 # --- Vendored code.
@@ -171,7 +164,7 @@ s=$(wc -c < "$dir/cover.png")
   printf '\206'; be $((s + 41)) | tail -c 3; be 3; be 9; printf 'image/png'; be 0; be 1; be 1; be 24; be 0; be "$s"; cat "$dir/cover.png"; } > media/a.flac
 commit -m cover; run "$r"
 has "metadata: the EXIF of a cover inside an audio file" "FAIL metadata metadata $B media/a.flac:OwnerName"
-mkdir "$dir/nobin"; for c in sh git awk sed grep sort cut tr cat dirname basename mktemp mkdir rm uname head tail wc cmp cp ls python tar sha256sum env; do ln -s "$(command -v $c)" "$dir/nobin/$c"; done
+mkdir "$dir/nobin"; for c in sh git dirname mktemp rm uname python tar sha256sum; do ln -s "$(command -v $c)" "$dir/nobin/$c"; done
 set +e; env PATH="$dir/nobin" sh "$check" "$r" > "$dir/out" 2> "$dir/err"; set -e
 has "metadata: no exiftool is a check that could not run" "FAIL metadata exiftool not found: a check that could not run.*"
 

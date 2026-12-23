@@ -98,13 +98,24 @@ is "a line removed" "$(d show main:turn.json | tr '\n' '|')" '{|  "bleed": 0.6,|
 is "a CRLF line replaced, its CR kept" "$(d cat-file blob main:crlf-note.txt | od -An -c -w64 | tr -s ' ')" " k e e p \r \n c l e a n l i n e \r \n k e e p \r \n"
 is "report: the directory row" "$(grep '^drop list line 2 ' "$dir/out-drop/report")" "drop list line 2 (path): left out of 2 changes"
 is "report: the line rows" "$(grep -c '^drop list line [456] (line): rewrote 1 lines$' "$dir/out-drop/report")" 3
+is "report: the message rows" "$(grep -c '^drop list line [78] (message): rewrote 1 lines$' "$dir/out-drop/report")" 2
+# Against the run without a drop list: the message lines that differ, each hash made one word.
+said() { git -C "$1/repo.git" log --topo-order --all --format=%B | sed -E 's/[0-9a-f]{7,40}/HASH/g'; }
+said "$dir/out" > "$dir/said"; said "$dir/out-drop" > "$dir/said-drop"
+is "a message's line replaced, another's removed, and the same line elsewhere kept" \
+    "$(diff "$dir/said" "$dir/said-drop" | grep '^[<>]' | tr '\n' '|')" \
+    '< HASH opens this body line.|< notes for a photo tool|> first notes for a photo tool|'
+is "  a hash cited in a file follows the commit" "$(d show main:journal.md | sed -n 's/^fixed in //p')" \
+    "$(awk -v k="$(fact cited)" '$1 == k { print $2 }' "$dir/out-drop/commit-map")"
 is "report: a commit left with no change" "$(grep '^commits left with no change' "$dir/out-drop/report")" "commits left with no change: 1"
 grep -q -F -e 'zorblax' -e 'leaked line' "$dir/out-drop/report" && say fail "the report prints drop list text" || say ok "the report prints no drop list text"
-{ cat "$f/drops"; printf 'path\tnothere.md\nline\tturn.json\tno such line\n'; } > "$dir/drops-miss"
+{ cat "$f/drops"; printf 'path\tnothere.md\nline\tturn.json\tno such line\n'
+  printf 'message\t%s\tno such line\nmessage\t1234567\tnotes for zorblax\n' "$(fact cited)"; } > "$dir/drops-miss"
 status sh "$scrub" --drop "$dir/drops-miss" "$f/source" "$dir/o-miss" "$f/owners" "$f/foreign"
 is "a drop row that matches nothing fails a check (exit 1)" "$st" 1
-is "  both rows counted" "$(grep 'drop list rows that matched nothing' "$dir/o-miss/report")" "FAIL  drop list rows that matched nothing: old 0, new 2"
-for row in 'path\t/abs.md' 'path\tdocs/../x' 'line\tturn.json' 'line\tdocs/\tx' 'drop\tx' 'path\ta\tb'; do
+is "  each such row counted" "$(grep 'drop list rows that matched nothing' "$dir/o-miss/report")" "FAIL  drop list rows that matched nothing: old 0, new 4"
+for row in 'path\t/abs.md' 'path\tdocs/../x' 'line\tturn.json' 'line\tdocs/\tx' 'drop\tx' 'path\ta\tb' \
+    'message\t1234567' 'message\t123456\tx' 'message\tHEAD\tx'; do
     printf "$row\n" > "$dir/badrow"
     status sh "$scrub" --drop "$dir/badrow" "$f/source" "$dir/o-row" "$f/owners"
     is "the drop row '$row' is refused (exit 2)" "$st" 2

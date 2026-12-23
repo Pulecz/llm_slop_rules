@@ -99,31 +99,11 @@ hasnt "quotes, backticks, a blockquote, a fence, near misses pass" "FAIL wording
 hasnt "a string literal in code passes" "FAIL wording tree w\.sh:3$"
 hasnt "a quoted claim in a subject passes" "FAIL wording message $H:1$"
 has "planted wording without an accept row" "FAIL wording tree plants/wording.md:1"
-has "the wording summary" "wording: 6 FAIL, 0 accepted"
+has "the wording summary" "wording: 6 FAIL, [0-9]+ LIST, 0 accepted"
 leaked=0
 while IFS= read -r p; do grep -q -i -F -e "$p" "$dir/out" && leaked=$((leaked + 1)); done < "$f/plants"
 is "no planted string in the output" "$leaked" 0
 grep -q -F 'private data:' "$dir/out" && say ok "a summary per check" || say fail "no private data summary"
-
-# The same run under the one-true-awk: its C strings once made every text blob
-# binary. `nawk` on Arch; macOS's own awk is it ("awk version 2..."). Neither found fails; a
-# stand-in that fakes its version line would not reproduce it.
-sort "$dir/out" > "$dir/out.gawk"; gawk_st=$st
-nawk=$(command -v nawk || true)
-[ -n "$nawk" ] || ! awk --version 2>&1 | grep -q '^awk version [0-9]' || nawk=$(command -v awk)
-if [ -n "$nawk" ]; then
-    mkdir -p "$dir/nawk"; ln -s "$nawk" "$dir/nawk/awk"
-    is "the shim's awk is the one-true-awk" "$(env PATH="$dir/nawk:$PATH" awk --version 2>&1 | cut -c1-12 | head -n 1)" "awk version "
-    runwith "PATH=$dir/nawk:$PATH" "$r"
-    is "the same exit under the one-true-awk" "$st" "$gawk_st"
-    is "the same lines under the one-true-awk" "$(sort "$dir/out" | diff - "$dir/out.gawk" | grep -c '^[<>]' || true)" 0
-    has "the one-true-awk reads a text blob" "FAIL token:1 tree a.md:1"
-    has "the one-true-awk reads a real \\001 byte as text" "FAIL token:1 tree soh.md:2"
-    has "the one-true-awk lists a NUL past byte 8000 as binary" "LIST binary binary $H late.bin"
-    has "the one-true-awk lists a NUL file as binary" "LIST binary binary $H logo.png"
-else
-    say fail "no one-true-awk (nawk, or an awk printing 'awk version'): its run needs one"
-fi
 
 # .release-check: accept rows at the exact count, the read-through record.
 cd "$r"
@@ -138,7 +118,7 @@ g add .release-check; g commit -q -m 'release-check rows'
 run "$r"
 hasnt "accepted planted hits are not listed" "plants/(fixture\.txt|wording\.md)"
 has "the summary counts them" "private data: [0-9]+ FAIL, [0-9]+ WARN, [0-9]+ LIST, 2 accepted"
-has "a wording accept row counts apart" "wording: 5 FAIL, 1 accepted"
+has "a wording accept row counts apart" "wording: 5 FAIL, [0-9]+ LIST, 1 accepted"
 hasnt "a record covers HEAD when only .release-check changed since" "no read-through|read-through record"
 hasnt "a committed .release-check is no warning" "WARN setup"
 # A commit gate's repo (a hook that checks a commit before it exists): no working tree, the
@@ -150,7 +130,7 @@ git -C "$dir/c" config user.name "$(git config user.name)"; git -C "$dir/c" conf
 is "the gate's repo has no working tree" "$(ls -A "$dir/c")" .git
 run "$dir/c"
 has "with no working tree, HEAD's accept rows apply" "private data: [0-9]+ FAIL, [0-9]+ WARN, [0-9]+ LIST, 2 accepted"
-has "and its wording row" "wording: 5 FAIL, 1 accepted"
+has "and its wording row" "wording: 5 FAIL, [0-9]+ LIST, 1 accepted"
 has "the presence checks read HEAD's tree" "presence: 0 FAIL"
 hasnt "and the read-through record" "no read-through|read-through record"
 # An uncommitted edit in a checkout rules nothing, and is named.
@@ -252,6 +232,111 @@ git config user.email someone@fixturebox.test; run "$r"; git config user.email 1
 has "a user.email not noreply fails" "FAIL setup the clone's user.email is not a GitHub noreply address"
 git config --unset user.email; runwith GIT_CONFIG_GLOBAL=/dev/null "$r"; git config user.email 1234567+Pubhandle@users.noreply.github.com
 has "an unset user.email fails" "FAIL setup git config user.name or user.email unset in this clone"
+# --only: the named checks alone, nothing of the others started, and a verdict that says so.
+mkdir "$dir/shim"; printf '#!/bin/sh\n: > "%s"\nexit 1\n' "$dir/started" | tee "$dir/shim/python" > "$dir/shim/cargo-deny"
+chmod +x "$dir/shim/python" "$dir/shim/cargo-deny"
+set +e; env PATH="$dir/shim:$PATH" sh "$check" --only private-data,identity "$r" > "$dir/out" 2> "$dir/err"; st=$?; set -e
+is "--only: its checks' failures fail" "$st" 1
+is "--only: the summary lines of the named checks" "$(sed -n 's/^\([a-z][a-z ]*\): [0-9].*/\1/p' "$dir/out" | tr '\n' ',')" "private data,identity,"
+has "--only: the verdict names them" "release-check: FAIL \([0-9]+\), only private-data, identity"
+is "--only: no program of another check is started" "$(ls "$dir/started" 2>/dev/null)" ""
+n="$dir/clean"; git init -q "$n"; git -C "$n" config user.name pubname
+git -C "$n" config user.email 1234567+Pubhandle@users.noreply.github.com
+c() { TZ=UTC git -C "$n" "$@"; }
+printf 'plain\n' > "$n/a.md"; c add a.md; c commit -q -m first
+run --only private-data,identity "$n"
+has "--only: a clean repo passes, and the verdict is no plain PASS" "release-check: PASS, only private-data, identity"
+is "  exit 0" "$st" 0
+for bad in nonsense private-data,nonsense ''; do run --only "$bad" "$r"; is "--only '$bad': usage error" "$st" 2; done
+run --authors --only credit "$r"; is "--authors with --only: usage error" "$st" 2
+# --rev: a commit no branch has, as a commit hook builds it. HEAD and the branches beside it are not read.
+printf 'a zorblax secret\n' > "$n/a.md"; c add a.md; new=$(echo candidate | c commit-tree "$(c write-tree)" -p HEAD)
+run --only private-data,identity --rev "$new" "$n"
+is "--rev: a planted word in the candidate fails" "$st" 1
+has "  by its place" "FAIL token:1 tree a\.md:1"
+run --only private-data,identity "$n"; is "  and HEAD stays clean" "$st" 0
+c update-ref refs/heads/kip "$new"
+run --only private-data,identity "$n"; is "  a branch beside HEAD is read" "$st" 1
+run --only private-data,identity --rev HEAD "$n"; is "--rev: a branch beside the commit is not read" "$st" 0
+c tag -a -m 'a zorblax secret' v1; run --only private-data,identity --rev HEAD "$n"
+has "--rev: a tag is" "FAIL token:1 tag-message refs/tags/v1:1"
+c tag -d v1 > /dev/null
+c tag side "$new"; run --only private-data --rev HEAD "$n"
+has "--rev: a commit only a tag leads to is read" "FAIL token:1 history $H a\\.md:1"
+c tag -d side > /dev/null
+run --only gate --rev "$new" "$n"
+has "--rev: the stamp is HEAD's, so it did not run" "FAIL gate auditer stamp: it is verified at HEAD, and --rev names another commit"
+run --only gate --rev HEAD "$n"; hasnt "  but for HEAD itself" "FAIL gate auditer stamp"
+# settings: the project's own check script is asked, in a folder with the commit's files alone. This one answers in the form
+# of the real one; the owner's file is $HOME/own.toml.
+mkdir -p "$n/scripts"; cat > "$n/scripts/check-standard.sh" <<'EOF'
+case "${1:-}" in
+    --settings) [ "$(ls | tr '\n' ' ')" = 'check-standard.sh standard.toml ' ] || exit 1
+        ! grep -q '^\[auditer\]' standard.toml || { echo 'auditer.path belongs in the global file' >&2; exit 1; }
+        for f in standard.toml "$HOME/own.toml"; do
+            grep -q '^email' "$f" && { echo "settings: commits.email = \"an address\" ($f:2)"; break; }
+        done
+        echo 'settings: close.commits = "off" (own.toml:9)'; exit 0 ;;
+esac
+: > "$HOME/ran"
+EOF
+printf 'email = "an address"\n' > "$HOME/own.toml"; printf '[commits]\n' > "$n/standard.toml"
+c add scripts standard.toml; c commit -q -m settings; run --only settings "$n"
+has "settings: one from the owner's own file fails" "FAIL settings commits\.email is not from standard\.toml: .*"
+has "  and only that one, without its value" "settings: 1 FAIL"
+printf '[commits]\nemail = "an address"\n' > "$n/standard.toml"; run --only settings "$n"
+has "  the commit counts, not the working tree" "settings: 1 FAIL"
+c commit -q -a -m own; run --only settings "$n"; has "  in standard.toml it passes" "settings: 0 FAIL"
+printf '[auditer]\npath = "/x"\n' >> "$n/standard.toml"; c commit -q -a -m path; run --only settings "$n"
+has "settings: a path of this machine in standard.toml fails" "FAIL settings standard\.toml is refused; .*"
+echo ': > "$HOME/ran"' > "$n/scripts/check-standard.sh"; c commit -q -a -m old; run --only settings "$n"
+has "settings: a script from before them has none" "settings: 0 FAIL"; is "  and is not run" "$(ls "$HOME/ran" 2>/dev/null)" ""
+# --staged: what the next commit would hold, for a pre-commit hook. The history and the working tree are not read.
+printf 'plain\n' > "$n/a.md"; printf 'a zorblax secret\n' > "$n/b.md"; c add a.md b.md; printf 'plain\n' > "$n/b.md"
+run --staged "$n"
+is "--staged: a private word fails" "$st" 1
+has "  by its place, as it is staged" "FAIL token:1 tree b\.md:1"
+has "  the verdict says what was read" "release-check: FAIL \(1\), only private-data in what is staged"
+c commit -q -m 'a zorblax secret'; printf 'a zorblax secret\n' > "$n/b.md"; c rm -q --cached b.md
+printf 'GIF89a\000' > "$n/p.gif"; c add p.gif
+began=$(date +%s%N); run --staged "$n"; took=$((($(date +%s%N) - began) / 1000000))
+is "--staged: a clean index passes, whatever the history holds" "$st" 0
+hasnt "  no binary is listed one by one" "^LIST"; has "  but counted" "private data: 0 FAIL, 1 WARN, 1 LIST, 0 accepted"
+if [ "$took" -lt 1000 ]; then say ok "  in under a second"; else say fail "  in under a second: $took ms"; fi
+c add b.md; printf 'accept\ttoken:1\tb.md\t2\tplanted\n' > "$n/.release-check"; c add .release-check; run --staged "$n"
+is "--staged: an accept row's count is the most there may be" "$st" 0
+printf 'a zorblax secret\n%.0s' 1 2 3 > "$n/b.md"; c add b.md; run --staged "$n"; is "  and one more fails" "$st" 1
+c rm -q --cached b.md .release-check; mv "$n/b.md" "$n/.release-check" "$dir/"
+run --staged --only gate "$n"; is "--staged with --only: usage error" "$st" 2
+# wording: a claim in a line only the history still has is listed, once, and fails nothing.
+printf 'x\nI wrote this\nand here I\nbuilt more\nI made it, "I coded it"\n' > "$n/w.md"; c add w.md; c commit -q -m old
+printf '1\n' >> "$n/w.md"; c commit -q -a -m 'a second version'
+run --only wording "$n"; has "wording: in HEAD the three fail" "wording: 3 FAIL, 0 LIST, 0 accepted"
+printf 'x\nand here I\nread\n"I made it", "I coded it"\n' > "$n/w.md"; c commit -q -a -m reworded; run --only wording "$n"
+is "wording: a reworded HEAD passes" "$st" 0
+has "  the old claims are listed, each once" "wording: 0 FAIL, 3 LIST, 0 accepted"
+is "  by place" "$(sed -n 's/^LIST wording history [0-9a-f]\{12\} //p' "$dir/out" | sort | tr '\n' ' ')" "w.md:2 w.md:3 w.md:5 "
+hasnt "  never by text" "wrote|built|made"
+run --only private-data,wording "$n"; has "  the same when the private-data check reads the history for both" \
+    "wording: 0 FAIL, 3 LIST, 0 accepted"
+printf 'x\n```\nI wrote this\n```\n' > "$n/w.md"; c commit -q -a -m quoted; run --only wording "$n"
+has "  a line HEAD has in a quotation is not listed" "wording: 0 FAIL, 2 LIST, 0 accepted"
+# presence: a film nobody can pause is noted, and a GIF in its place is not.
+printf '# x\n![demo](film.gif)\n' > "$n/README.md"; c add README.md; c commit -q -m film; run --only presence "$n"
+has "a GIF in the README is noted" "WARN presence README\.md:2: a GIF, which nobody can pause: .*"
+fails=$(sed -n 's/^presence: //p' "$dir/out")
+printf '# x\n[![demo](film.gif)](film.webm)\n' > "$n/README.md"; c commit -q -a -m linked; run --only presence "$n"
+hasnt "  one that links to the film is not" "GIF"
+is "  and no FAIL is counted for it" "$(sed -n 's/^presence: //p' "$dir/out")" "$fails"
+# --names: the label map's names in files; with none named, in every tracked file as the working tree holds it.
+printf 'one zorblax-player\n' > "$n/a.md"; printf 'one zorblax-player\n' > "$n/untracked.md"
+names() { set +e; (cd "$n" && sh "$check" --names "$@") > "$dir/out" 2> "$dir/err"; st=$?; set -e; }
+names; is "--names: a tracked file with a relabelled name fails" "$st" 1
+is "  by place, and an untracked one is not read" "$(cut -d' ' -f3- "$dir/out" | tr '\n' ' ')" "tree a.md:1 "
+names untracked.md; is "--names: a named file is read" "$(cut -d' ' -f3- "$dir/out")" "tree untracked.md:1"
+c checkout -q a.md; names; is "--names: none is there" "$st" 0
+run --rev nosuch "$n"; is "--rev: no such commit ends the run" "$st" 2
+run --rev --counts "$n"; is "--rev without a commit: usage error" "$st" 2
 cd "$dir"; run "$dir/nothere"
 is "not a repo: usage error" "$st" 2
 

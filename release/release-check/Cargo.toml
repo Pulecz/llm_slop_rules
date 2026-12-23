@@ -1,0 +1,24 @@
+# release-check - the check before a project's first push. ../scripts/release-check builds and starts it.
+[package]
+name = "release-check"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+description = "What must not go out, or is missing, before a project's first push (vibecoded)"
+publish = false
+
+[dependencies]
+regex = { version = "1.13", default-features = false, features = ["std", "perf"] }
+toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[lints.rust]
+unsafe_code = "forbid"
+let_underscore_drop = "warn"
+
+[lints.clippy]
+string_slice = "warn"
+let_underscore_must_use = "warn"

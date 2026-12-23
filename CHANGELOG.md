@@ -3,6 +3,18 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.38.0] - 2026-12-23
+### Changed
+- `release-check` is one program in Rust, in `release/release-check/` (D-035). It is called as before and prints the same
+  lines, 30 to 100 times faster. The first run builds it: that needs `cargo` 1.88 or newer and the network once.
+### Added
+- `release-check --staged` for a pre-commit hook, `--only <check>[,<check>]` and `--rev <commit>`.
+- `release-check` fails when a setting that changes the project's checks stands only in your own file of settings, lists a claim
+  "I wrote this" that only the history still has, and warns about a GIF in a README that links to no film.
+- `release/README.md` says how a README shows a film. `scrub-history --drop` can take out one line of a commit message.
+### Asked of adopters
+- Nothing, unless you use `release/`: install `cargo`. A script that reads the line `wording:` finds a number more in it.
+
 ## [2.37.0] - 2026-12-23
 ### Changed
 - Rule 33: a file is read with the agent's own file tool, never printed by a shell command, and a command prints about 20

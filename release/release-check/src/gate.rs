@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The short checks: the identity of every commit, the files HEAD must have, and the gate, which is the owner's
+//! read-through record and auditer's stamp.
+use crate::git::{Fail, lines, text};
+use crate::{Run, re};
+use std::collections::HashSet;
+use std::process::{Command, Stdio};
+
+/// Every author, committer and tagger is the clone's public address, at +0000. Once per value.
+pub fn identity(run: &mut Run) -> Result<(), Fail> {
+    let before = run.out.fails;
+    let mail = if run.public.mail.is_empty() { "unset".to_string() } else { run.public.mail.clone() };
+    if run.has_commits {
+        let log = text(&run.git.read(&run.revisions(&[
+            "log",
+            "--reverse",
+            "--date=format:%z",
+            "--format=%h%x09%ae%x09%ad%x09%ce%x09%cd",
+        ]))?);
+        let mut seen = HashSet::new();
+        for line in log.lines() {
+            let mut fields = line.split('\t');
+            let short = fields.next().unwrap_or_default();
+            for (kind, value) in
+                ["identity author", "offset author", "identity committer", "offset committer"].into_iter().zip(fields)
+            {
+                let right = if kind.starts_with("identity") { mail.as_str() } else { "+0000" };
+                if value != right && seen.insert((kind, value)) {
+                    let (class, role) = kind.split_once(' ').unwrap_or_default();
+                    run.out.say("FAIL", class, &format!("{role} {short}"));
+                }
+            }
+        }
+    }
+    let tags = run.git.read(&[
+        "for-each-ref",
+        "--format=%(objecttype)%09%(refname)%09%(taggeremail)%09%(taggerdate:format:%z)",
+        "refs/tags",
+    ])?;
+    for line in lines(&tags).filter_map(|l| l.strip_prefix(b"tag\t")) {
+        let fields: Vec<&[u8]> = line.split(|b| *b == b'\t').collect();
+        let [name, address, offset] = fields[..] else { continue };
+        let name = run.shown(name);
+        if address != format!("<{mail}>").as_bytes() {
+            run.out.say("FAIL", "identity", &format!("tagger {name}"));
+        }
+        if offset != b"+0000" {
+            run.out.say("FAIL", "offset", &format!("tagger {name}"));
+        }
+    }
+    run.out.line(&format!("identity: {} FAIL", run.out.fails - before));
+    Ok(())
+}
+
+/// The lines of a README that show a GIF, unless it stands in for a film it links to. Markdown and HTML, not in a
+/// fenced block.
+fn unpausable(readme: &[u8]) -> Vec<usize> {
+    // What is allowed is blanked, its line breaks kept, so that the numbers stay.
+    let mut shown = readme.to_vec();
+    for allowed in [
+        re!(r"(?ms)^ *```.*?^ *```"),
+        re!(r"(?i)\[!\[[^\]]*\]\([^)]*\.gif[^)]*\)\]\([^)]*\.(?:webm|mp4)[^)]*\)"),
+        re!(r#"(?i)<a\s[^>]*\.(?:webm|mp4)[^>]*>\s*<img\s[^>]*\.gif[^>]*>\s*</a>"#),
+    ] {
+        shown = allowed
+            .replace_all(&shown, |found: &regex::bytes::Captures| {
+                found[0].iter().filter(|b| **b == b'\n').copied().collect::<Vec<u8>>()
+            })
+            .into_owned();
+    }
+    let gif = re!(r"(?i)!\[[^\]]*\]\([^)]*\.gif\b[^)]*\)|<img\s[^>]*\.gif\b[^>]*>");
+    gif.find_iter(&shown).map(|found| shown[..found.start()].iter().filter(|b| **b == b'\n').count() + 1).collect()
+}
+
+pub fn presence(run: &mut Run) -> Result<(), Fail> {
+    let before = run.out.fails;
+    match run.file("LICENSE")? {
+        None => run.out.say("FAIL", "presence", "LICENSE missing"),
+        Some(licence)
+            if !re!(r"GNU (?:AFFERO )?GENERAL PUBLIC LICENSE").is_match(&licence) || !re!(r"Version 3").is_match(&licence) =>
+        {
+            run.out.say("FAIL", "presence", "LICENSE is not GPL-3.0 or AGPL-3.0; a base licence's D-row is not checked yet");
+        }
+        Some(_) => {}
+    }
+    for name in ["CLAUDE.md", "DESIGN.md", "JOURNAL.md"] {
+        if !run.tree.has(name) {
+            run.out.say("FAIL", "presence", &format!("{name} missing"));
+        }
+    }
+    if !run.tree.entries.iter().any(|e| e.path.starts_with(b"docs/journal/")) {
+        run.out.say("FAIL", "presence", "docs/journal/ missing");
+    }
+    let foreign = run.tree.entries.iter().filter(|e| re!(r"(?:^|/)reference/").is_match(&e.path)).count();
+    if foreign > 0 {
+        run.out.say(
+            "FAIL",
+            "presence",
+            &format!("{foreign} files tracked under a reference/ directory (read-only checkouts stay untracked)"),
+        );
+    }
+    let readmes: Vec<Vec<u8>> =
+        run.tree.entries.iter().map(|e| e.path.clone()).filter(|p| re!(r"(?:^|/)README\.md$").is_match(p)).collect();
+    for path in readmes {
+        for number in unpausable(&run.file(&text(&path))?.unwrap_or_default()) {
+            let what = "a GIF, which nobody can pause: link it to the film, a .webm or .mp4";
+            run.out.say("WARN", "presence", &format!("{}:{number}: {what}", run.shown(&path)));
+        }
+    }
+    run.out.line(&format!("presence: {} FAIL", run.out.fails - before));
+    Ok(())
+}
+
+pub fn gate(run: &mut Run) -> Result<(), Fail> {
+    let before = run.out.fails;
+    let head = run.head.clone().unwrap_or_default();
+    match run.rulings.read_through.clone() {
+        None => run.out.say(
+            "FAIL",
+            "gate",
+            "no read-through record in .release-check: a candidate pass over the whole repo, ruled by the owner",
+        ),
+        Some(record) => {
+            let commit = run.git.line(&["rev-parse", "-q", "--verify", &format!("{record}^{{commit}}")])?;
+            match commit {
+                Some(commit) if run.git.ask(&["merge-base", "--is-ancestor", &commit, &head])?.is_some() => {
+                    let since = run.git.read(&["log", "-z", "--format=", "--name-only", &format!("{commit}..{head}")])?;
+                    if since.split(|b| *b == 0).any(|p| !matches!(p, b"" | b".release-check" | b".auditer-stamp")) {
+                        let short = |id: &str| run.git.line(&["rev-parse", "--short=12", id]).map(Option::unwrap_or_default);
+                        let range = format!("{}..{}", short(&commit)?, short(&head)?);
+                        run.out.say(
+                            "FAIL",
+                            "gate",
+                            &format!("commits after the read-through record change more than .release-check and .auditer-stamp: a candidate pass over the lines added in {range}"),
+                        );
+                    }
+                }
+                _ => run.out.say("FAIL", "gate", "read-through record names no ancestor of HEAD"),
+            }
+        }
+    }
+    stamp(run)?;
+    run.out.line(&format!("gate: {} FAIL", run.out.fails - before));
+    Ok(())
+}
+
+/// auditer's verify call: exit 0 the stamp holds, 1 it does not (one reason per stderr line, no finding text), anything
+/// else a check that could not run. -P keeps the current directory off sys.path.
+fn stamp(run: &mut Run) -> Result<(), Fail> {
+    if run.named && run.head != run.git.line(&["rev-parse", "-q", "--verify", "HEAD^{commit}"])? {
+        run.out.say("FAIL", "gate", "auditer stamp: it is verified at HEAD, and --rev names another commit");
+        return Ok(());
+    }
+    let Some(auditer) = std::env::var_os("PUBLIC_RELEASE_AUDITER").filter(|a| std::path::Path::new(a).is_dir()) else {
+        run.out.say("FAIL", "gate", "auditer stamp: no auditer checkout (PUBLIC_RELEASE_AUDITER)");
+        return Ok(());
+    };
+    let done = Command::new("python")
+        .args(["-P", "-m", "fuguhiki", "own", "stamp", "verify", "--repo"])
+        .arg(&run.git.dir)
+        .env("PYTHONPATH", auditer)
+        .stdin(Stdio::null())
+        .output();
+    let (code, reasons) = match done {
+        Ok(done) => (done.status.code(), text(&done.stderr)),
+        Err(_) => (Some(127), String::new()),
+    };
+    match code {
+        Some(0) => {}
+        Some(1) if reasons.is_empty() => run.out.say("FAIL", "gate", "auditer stamp: does not hold, no reason given"),
+        Some(1) => reasons.lines().for_each(|reason| run.out.say("FAIL", "gate", &format!("auditer stamp: {reason}"))),
+        code => {
+            let code = code.map_or_else(|| "on a signal".to_string(), |c| c.to_string());
+            run.out.say("FAIL", "gate", &format!("auditer stamp: the verify call exited {code}"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unpausable;
+
+    #[test]
+    fn a_gif_is_named_unless_it_links_to_the_film() {
+        for (readme, lines) in [
+            ("# x\n![demo](demo/film.gif)\n", vec![2]),
+            ("![a](a.GIF \"title\") and ![b](b.gif?raw=1)", vec![1, 1]),
+            ("<p>\n<img src=\"a.gif\" width=\"3\">\n</p>", vec![2]),
+            ("[![demo](demo/film.gif)](demo/film.webm)\n![x](x.gif)", vec![2]),
+            ("<a href=\"film.mp4\">\n  <img src=\"film.gif\">\n</a>\n![x](x.gif)", vec![4]),
+            ("[![demo](demo/film.gif)](https://example.org/page)", vec![1]),
+            ("[![demo](demo/film.png)](demo/film.webm)\n![p](p.png)\n[a link](x.gif)\n", vec![]),
+            ("```\n![demo](film.gif)\n```\ntext\n![y](y.gif)\n", vec![5]),
+            ("![a](my.gifts.png)", vec![]),
+        ] {
+            assert_eq!(unpausable(readme.as_bytes()), lines, "{readme}");
+        }
+    }
+}

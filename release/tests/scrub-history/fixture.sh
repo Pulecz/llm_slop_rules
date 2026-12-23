@@ -91,11 +91,14 @@ printf 'Standard: kitbag_ 1.2.0\nStandard: kitbag_ v2\na kitbag_ or other repo s
 printf 'built in %s/src, not in %sz/src\n' "$scrub_home" "$scrub_home" > build.md
 printf 'more of the analysis\n' >> third/leaked/analysis.md
 printf 'zorblax_view and zorblax-lens, zorblax, zorblax_view_pro\nzorblax_view_test.py, xzorblax_view\n' > zorblax_view-notes.md
-commit "journal; follow-up to $(short "$c_x" 7)
+c_j=$(commit "journal; follow-up to $(short "$c_x" 7)
 
 $(short "$c_x" 7) opens this body line.
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" >/dev/null
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")
+# Two lines of messages to drop: one replaced (a name in both, its commit cited later), one removed.
+{ printf 'message\t%s\tnotes for zorblax\tfirst notes for zorblax\n' "$(short "$c_x" 12)"
+  printf 'message\t%s\t%s opens this body line.\n' "$c_j" "$(short "$c_x" 7)"; } >> "$dir/drops"
 
 # An outside contributor, kept as is, offset included.
 who 'Ada Contributor' ada@example.org; when '2026-01-03T10:00:00-0500'
@@ -119,7 +122,9 @@ printf 'resolved for zorblax\n' > merge.txt
 commit 'merge feat' >/dev/null
 g checkout -q -b zorblax-player-dev
 printf 'dev\n' > dev.txt; commit 'dev work' >/dev/null
-printf '\treturn 1\n' >> derived.gd; commit 'only the derived file' >/dev/null
+printf '\treturn 1\n' >> derived.gd; commit 'only the derived file
+
+notes for zorblax' >/dev/null
 g checkout -q main
 g branch -D feat >/dev/null
 
