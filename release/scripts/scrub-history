@@ -12,7 +12,8 @@
 # The label map is PUBLIC_RELEASE_LABELS, or
 # ${XDG_CONFIG_HOME:-$HOME/.config}/public_release_standard/labels.tsv: `name<TAB>label<TAB>flag`
 # rows, `#` comments; a flag is empty, `ruled` or `stamp`, anything else refuses the run;
-# a row whose label is its name replaces nothing. <owner addresses>: one per line; an author,
+# a row whose label is its name replaces nothing, and no shorter row's name inside it is replaced
+# (`foo_viewer` kept as it is, `foo` relabelled). <owner addresses>: one per line; an author,
 # committer or tagger with one of them becomes the public identity at the same instant in
 # +0000; anyone else is kept, offset included. The public identity is the source clone's `git
 # config user.name` and `user.email`: both set, the address a GitHub noreply one, the
@@ -71,10 +72,17 @@ awk -F '\t' -v n="$pub_name" '!/^#/ && $1 != $2 && tolower($1) == tolower(n) { f
 mkdir -p "$out"; out=$(cd "$out" && pwd)
 w="$out/work"; mkdir "$w" "$w/cache"
 trap 'rm -rf -- "$w"' EXIT
-# Rows: name, label, rule (0 as written, 1 stamp, 2 whole: ends where a word ends), map line.
+# Rows: name, label, rule (0 as written, 1 stamp, 2 whole: ends where a word ends, 3 kept), map line.
+# A kept name (its label is itself) is a row only when a relabelled name lies inside it: it then
+# matches first, being longer, and comes back unchanged.
 # The home directory is a derived row: `~`, wherever the map does not list it itself.
 {
-    awk -F '\t' '/^#/ || /^$/ || $1 == $2 { next } { print length($1) "\t" $1 "\t" $2 "\t" ($3 == "stamp") "\t" NR }' "$map"
+    awk -F '\t' '/^#/ || /^$/ { next }
+        { k++; name[k] = $1; label[k] = $2; rule[k] = ($1 == $2) ? 3 : ($3 == "stamp"); line[k] = NR }
+        END { for (i = 1; i <= k; i++) {
+                  use = (rule[i] != 3)
+                  for (j = 1; !use && j <= k; j++) use = (rule[j] != 3 && index(name[i], name[j]) > 0)
+                  if (use) print length(name[i]) "\t" name[i] "\t" label[i] "\t" rule[i] "\t" line[i] } }' "$map"
     case $HOME in
         /?*) awk -F '\t' -v h="$HOME" '!/^#/ && $1 == h { found = 1 } END { exit found }' "$map" &&
              printf '%s\t%s\t~\t2\thome\n' "${#HOME}" "$HOME" ;;

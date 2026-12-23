@@ -137,7 +137,7 @@ if [ -r "$tokens" ]; then cp "$tokens" "$w/tokens"; else say FAIL setup "tokens 
 if [ -r "$map" ]; then
     bad=$(awk -F '\t' '/^#/ || /^$/ { next } NF < 2 || NF > 3 || $1 == "" || $2 == "" || ($3 != "" && $3 != "ruled" && $3 != "stamp") { n++ } END { print n + 0 }' "$map")
     [ "$bad" -eq 0 ] || say FAIL setup "label map: $bad rows malformed or unruled"
-    awk -F '\t' '/^#/ || /^$/ || $1 == $2 { next } { print $1 "\t" ($3 == "stamp") "\t" NR }' "$map" > "$w/names"
+    awk -F '\t' '/^#/ || /^$/ { next } { print $1 "\t" ($1 == $2 ? 2 : ($3 == "stamp")) "\t" NR }' "$map" > "$w/names"
 else say FAIL setup "label map missing or unreadable"; fi
 # The public identity: the clone's own user.name and user.email. The name and the
 # address's login are not tokens of their own, but either on the tokens list or the label map

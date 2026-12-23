@@ -4,9 +4,10 @@
 # Usage: sh tools/names-check.sh [<file>...]
 #   No file: every tracked text file of this repo, as the working tree holds it. release-check (the folder
 #   `release/` of the public repo) reads the HEAD tree, so it sees a name only once it is committed; this runs before.
-# The never-named set is every label map row whose label differs from its name, the rows release-check
-# reads (`$1 == $2 { next }`), never only the "a private repo" ones: until 2.21.0 this repo checked those 8
-# of 32 rows and 81 names of the other rows went into tracked text and 200 handoffs.
+# The never-named set is every label map row whose label differs from its name, as release-check reads
+# them, never only the "a private repo" ones: until 2.21.0 this repo checked those 8
+# of 32 rows and 81 names of the other rows went into tracked text and 200 handoffs. A row whose label is its
+# name goes along too (kind 2): a relabelled name inside such a longer one is no hit (2.37.0).
 # The matcher is release-check's own awk, so the two cannot disagree on a hit. Prints
 # `FAIL name:<map line> tree <file>:<line>`, never the name, as release-check does; the label is
 # `sed -n '<map line>p' <map> | cut -f2`. Exit 1 on a hit; 0 on none. A missing map or matcher prints a
@@ -22,7 +23,7 @@ if [ ! -r "$map" ]; then echo "names-check: no label map at $map; names not chec
 if [ ! -r "$matcher" ]; then echo "names-check: no matcher at $matcher; names not checked" >&2; exit 0; fi
 w=$(mktemp -d); trap 'rm -rf -- "$w"' EXIT INT TERM
 : > "$w/empty"
-awk -F '\t' '/^#/ || /^$/ || $1 == $2 { next } { print $1 "\t" ($3 == "stamp") "\t" NR }' "$map" > "$w/names"
+awk -F '\t' '/^#/ || /^$/ { next } { print $1 "\t" ($1 == $2 ? 2 : ($3 == "stamp")) "\t" NR }' "$map" > "$w/names"
 if [ $# -eq 0 ]; then
     cd "$HERE"
     git ls-files -z | xargs -0 grep -I -l '' > "$w/files" || true

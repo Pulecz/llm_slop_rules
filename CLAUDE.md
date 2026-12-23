@@ -11,8 +11,8 @@ llm_slop_rules, the public cut of the owner's private standard: its rules, one p
 `rules/`, a questionnaire that adopts them, and the kit that runs them. The rules are written and
 tested in the owner's private repo; this repo carries 44, each recommended, 40 to 43 and 45 on trial
 (D-013, D-030).
-**Status (2026-12-22):** eleventh cut, 2.36.0, 44 rules (rule 45: two actions ask at their start), and
-the folder `release/`; waiting for the first strangers' feedback.
+**Status (2026-12-23):** twelfth cut, 2.37.0, 44 rules (rule 45: another session is asked for before the plan),
+and the folder `release/`; waiting for the first strangers' feedback.
 
 ## Self-test (before the first edit of a session)
 Answer from the docs, not from memory; a miss means re-read, not edit.

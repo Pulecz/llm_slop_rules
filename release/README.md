@@ -105,8 +105,9 @@ file is committed, and `makepkg` for a PKGBUILD. `release-files` needs `syft`. I
   `PUBLIC_RELEASE_TOKENS` names another place. A session never opens it, and no tool prints a word of it.
 - `labels.tsv`: the names of your projects that are not public, each with the phrase that replaces it, as
   `name<TAB>phrase<TAB>flag`. The flag is empty; or `ruled` once you have looked at a short or ordinary word; or `stamp` for
-  a name that is replaced only before a version number. A row whose phrase is the name itself keeps the name.
-  `PUBLIC_RELEASE_LABELS` names another place.
+  a name that is replaced only before a version number. A row whose phrase is the name itself keeps the name: give one to
+  each public project whose name contains a private one (`foo_viewer` beside `foo`), or its name is read as the private
+  one. `PUBLIC_RELEASE_LABELS` names another place.
 
 Then:
 1. Keep llm_slop_rules beside the project, or set `PUBLIC_RELEASE_STANDARD` to this folder. Copy `templates/release.mk`
@@ -135,8 +136,9 @@ published as fuguhiki. It is looked for in a directory called `auditer` beside l
 publish without it is your decision.
 
 ## 4. Push day
-Before the first one, the accounts you publish from are on two-factor authentication with hardware keys: one stolen login
-undoes every check. Then, in this order:
+Advice, not a condition: put the accounts you publish from on two-factor authentication, with a hardware key if you have
+one. It protects against one thing, a stolen login that replaces your code under your name, which no check here can see.
+The order:
 
 | step | who | what |
 |---|---|---|

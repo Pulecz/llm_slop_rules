@@ -18,7 +18,8 @@ mkdir -p "$HOME"
 
 tab=$(printf '\t')
 # Rows: a long name and its prefix, a short name, a name kept as is, a contributor's name, a home
-# path, a short name inside its own label, and a kit flagged `stamp`.
+# path, a short name inside its own label, a kit flagged `stamp`, two kept names that begin with a
+# relabelled one, and a relabelled name that begins with a kept one.
 cat > "$dir/labels.tsv" <<EOF
 # name${tab}label${tab}flag
 zorblax-player${tab}a music player${tab}
@@ -29,6 +30,9 @@ Quentin Vexmoor${tab}a contributor${tab}
 /home/fixtureuser${tab}~${tab}
 tune${tab}a tune finder${tab}ruled
 kitbag_${tab}kitbag_kit${tab}stamp
+zorblax_view${tab}zorblax_view${tab}
+zorblax-lens${tab}zorblax-lens${tab}
+zorblax_view_pro${tab}a viewer add-on${tab}
 EOF
 printf '%s\n' owner@fixturebox.test OLDNICK@fixturebox.test 1234567+Pubhandle@users.noreply.github.com > "$dir/owners"
 foreign_old=1111111111111111111111111111111111111111
@@ -86,6 +90,7 @@ printf '# journal\nfixed in %s\nsee %s and %s\nupstream at %s\nnot a hash: deadb
 printf 'Standard: kitbag_ 1.2.0\nStandard: kitbag_ v2\na kitbag_ or other repo skips this\n' > stamp.md
 printf 'built in %s/src, not in %sz/src\n' "$scrub_home" "$scrub_home" > build.md
 printf 'more of the analysis\n' >> third/leaked/analysis.md
+printf 'zorblax_view and zorblax-lens, zorblax, zorblax_view_pro\nzorblax_view_test.py, xzorblax_view\n' > zorblax_view-notes.md
 commit "journal; follow-up to $(short "$c_x" 7)
 
 $(short "$c_x" 7) opens this body line.

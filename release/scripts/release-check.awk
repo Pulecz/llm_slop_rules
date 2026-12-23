@@ -4,8 +4,9 @@
 # tag-message, author, committer, tagger, binary, aur (the PKGBUILD), and metadata or media:
 # one metadata value of a binary, `line` its tag, media for audio and video. Variables:
 #   tokens  the owner's tokens file, one fixed string per line
-#   names   the label map's relabelled rows `name<TAB>stamp<TAB>map line` (stamp 1: a hit only
-#           before a version)
+#   names   the label map's rows `name<TAB>kind<TAB>map line`: 0 a relabelled name, 1 one that is a
+#           hit only before a version, 2 a name kept as it is, which is no hit and covers any
+#           relabelled name inside it (`foo` in `foo_viewer`); it never covers a row of tokens
 #   home, host, gname, gemail   derived tokens ($HOME, the host name, git's global identity)
 #   pubname, publogin   the clone's public name and its noreply login: never tokens; on
 #           the tokens list or the label map they fail setup instead
@@ -26,6 +27,27 @@ function add_token(t, cls, st, listed) {
     }
     nt++; tok[nt] = t; tcls[nt] = cls; tst[nt] = st
 }
+# cover(name, first): the kept name covers each place inside it where a relabelled name, tokens
+# first..nt, stands: per token the kept name and the offset, read by covered().
+function cover(name, first,   i, p, off) {
+    name = tolower(name); sub(/\r$/, "", name)
+    for (i = first; i <= nt; i++) {
+        off = 0
+        while ((p = index(substr(name, off + 1), tok[i])) > 0) { off += p; nc[i]++; cname[i, nc[i]] = name; coff[i, nc[i]] = off }
+    }
+}
+# covered(i, low, at): the hit of token i at `at` lies inside a kept name standing there as a word; a
+# kept name of six characters or more may run on, as a relabelled one may.
+function covered(i, low, at,   j, q, c, l) {
+    for (j = 1; j <= nc[i]; j++) {
+        c = cname[i, j]; l = length(c); q = at - coff[i, j] + 1
+        if (q < 1 || substr(low, q, l) != c) continue
+        if (q > 1 && isword(substr(c, 1, 1)) && isword(substr(low, q - 1, 1))) continue
+        if (l < 6 && isword(substr(c, l, 1)) && isword(substr(low, q + l, 1))) continue
+        return 1
+    }
+    return 0
+}
 # hits(text): fills hit[1..nh] with the classes found in text.
 function hits(text,   low, i, t, off, rest, p, before, tail, ok, s, m, user) {
     nh = 0; low = tolower(text)
@@ -37,6 +59,7 @@ function hits(text,   low, i, t, off, rest, p, before, tail, ok, s, m, user) {
             ok = !(isword(substr(t, 1, 1)) && isword(before))
             if (ok && length(t) < 6 && isword(substr(t, length(t), 1)) && isword(substr(tail, 1, 1))) ok = 0
             if (ok && tst[i] && tail !~ /^ v?[0-9]/) ok = 0
+            if (ok && nc[i] && covered(i, low, off + p)) ok = 0
             if (ok) { hit[++nh] = tcls[i]; break }
             off += p; rest = substr(low, off + 1)
         }
@@ -89,8 +112,13 @@ BEGIN {
     FS = US
     n = 0; while ((getline line < tokens) > 0) { n++; add_token(line, "token:" n, 0, 1) }
     close(tokens)
-    while ((getline line < names) > 0) { split(line, f, "\t"); add_token(f[1], "name:" f[3], f[2] + 0, 1) }
+    first = nt + 1; nk = 0
+    while ((getline line < names) > 0) {
+        split(line, f, "\t")
+        if (f[2] + 0 == 2) kept[++nk] = f[1]; else add_token(f[1], "name:" f[3], f[2] + 0, 1)
+    }
     close(names)
+    for (i = 1; i <= nk; i++) cover(kept[i], first)
     if (home != "") add_token(home, "home", 0)
     if (host != "") add_token(host, "host", 0)
     if (gname != "") add_token(gname, "git-name", 0)

@@ -22,7 +22,7 @@ Answer from the docs, not from memory; a miss means re-read, not edit.
 
 ## Rules
 One line per rule of llm_slop_rules this repo follows; the text that binds is in `docs/rules.md`, read
-before the work a rule names (`sed -n '/<!-- rule:N -->/,/<!-- \/rule -->/p' docs/rules.md`). Never
+before the work a rule names (`grep -n 'rule:N -->' docs/rules.md` says where; open it there, never print it). Never
 `@`-import that file. Each rule's page (why, what happened, how it is checked) is in that repo's `rules/`;
 `[rules] adopted` in `standard.toml` names the rules, and `docs-check` runs the checks of those only.
 - **1.** The design record lives in the repo.
@@ -50,7 +50,7 @@ before the work a rule names (`sed -n '/<!-- rule:N -->/,/<!-- \/rule -->/p' doc
 - **24.** Work for another repo travels as `<source>_handoff.md`, nothing else.
 - **25.** Never kill a process by name or pattern.
 - **26.** Every plan step carries an estimate in minutes, and an overrun is said, never a stop. Calibration
-  (2026-12-22, 13112 steps): a step takes a median 0.14 of its estimate, a step dominated by host commands 0.27.
+  (2026-12-23, 13306 steps): a step takes a median 0.14 of its estimate, a step dominated by host commands 0.28.
 - **27.** No first-person authorship for the owner.
 - **28.** A failure that reached a person or did damage is written down.
 - **29.** A choice offered to the owner argues against every option.

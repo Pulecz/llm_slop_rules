@@ -3,7 +3,7 @@
 # Called by scripts/scrub-history, once per blob, message, set of paths or ref name. Variables:
 #   names   rows `name<TAB>label<TAB>rule<TAB>map line`, longest name first; rule 1 for a row
 #           flagged `stamp`, 2 for a name that must end where a word ends (the derived
-#           home directory), 0 otherwise
+#           home directory), 3 for a name kept as it is with a relabelled one inside it, 0 otherwise
 #   mode    text: names, then cited hashes
 #           path: names only, a label's spaces as '-', stamp rows never apply
 #           left: labels masked, then count what a text pass would still replace (a check)
@@ -16,7 +16,8 @@
 # A name matches where it starts a word; a name under six characters must also end one (a longer
 # name may run on, so a plural is replaced too, unless its rule is 2); a stamp row only where one space and a version
 # (`v` optional, then a digit) follow. Each match becomes a placeholder first and its label only
-# at the end, so a label is never matched again. A cited hash is a 7 to 40 character lowercase
+# at the end, so a label is never matched again; a kept name goes the same way and comes back as
+# written, counted nowhere. A cited hash is a 7 to 40 character lowercase
 # hex word that is the prefix of exactly one old commit; it becomes the new hash at the same
 # length. A cited commit not rewritten yet, or an ambiguous prefix, exits 3.
 function isword(ch) { return ch ~ /^[A-Za-z0-9_]$/ }
@@ -74,7 +75,7 @@ function swap_hashes(s,   out, w, before, after, old) {
 function labels(s,   i, lab) {
     while (match(s, /\001[0-9]+\002/)) {
         i = substr(s, RSTART + 1, RLENGTH - 2) + 0
-        lab = lb[i]; if (mode == "path") gsub(/ /, "-", lab)
+        lab = lb[i]; if (mode == "path" && rule[i] != 3) gsub(/ /, "-", lab)
         s = substr(s, 1, RSTART - 1) lab substr(s, RSTART + RLENGTH)
     }
     return s
@@ -88,7 +89,8 @@ BEGIN {
     FS = "\t"
     while ((getline line < names) > 0) {
         split(line, f, "\t"); nn++; nm[nn] = f[1]; lb[nn] = f[2]; rule[nn] = f[3] + 0; stamp[nn] = (rule[nn] == 1); row[nn] = f[4]
-        if (mode == "left") { ml[++nl] = f[2]; d = f[2]; if (gsub(/ /, "-", d)) ml[++nl] = d }
+        # A kept name is no label to hide: it would hide the start of a longer relabelled name too.
+        if (mode == "left" && rule[nn] != 3) { ml[++nl] = f[2]; d = f[2]; if (gsub(/ /, "-", d)) ml[++nl] = d }
     }
     close(names)
     if (mode == "left") {
@@ -115,6 +117,7 @@ mode == "left" { swap_names(mask($0)); next }
 }
 END {
     for (i = 1; i <= nn; i++) {
+        if (rule[i] == 3) continue
         if (mode == "left") { if (hits[i]) printf "%s\tmissed\t%d\n", row[i], hits[i] >> counts; continue }
         if (hits[i]) printf "%s\t%s\t%d\n", row[i], kind, hits[i] >> counts
         if (kept[i]) printf "%s\tkept\t%d\n", row[i], kept[i] >> counts

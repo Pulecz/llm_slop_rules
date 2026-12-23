@@ -3,6 +3,24 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.37.0] - 2026-12-23
+### Changed
+- Rule 33: a file is read with the agent's own file tool, never printed by a shell command, and a command prints about 20
+  lines at most, no longer 100. The line in CLAUDE.md on the rule texts no longer prints them.
+- Rule 37: a script that puts a stranger's text into a `claude -p` prompt sets `CLAUDE_CODE_DISABLE_ATTACHMENTS=1`, since an
+  `@path` in the prompt sends that file along.
+- Rules 26 and 45: the start of another agent session is asked before the plan begins, as a question that quotes the
+  command, and no longer in the middle of it (D-034). A run that needs the PC free still asks when it starts.
+- `release/README.md`: hardware keys are advice, no longer a condition of the first push.
+### Fixed
+- `release-check` and `scrub-history`: a public name that begins with a private one (`foo_viewer` beside `foo`) was read as the
+  private one, and `scrub-history` would have misspelt it in the whole new history. List each such public project in
+  `labels.tsv` with its own name as the phrase.
+### Asked of adopters
+- `make upgrade` rewrites `docs/rules.md`. In CLAUDE.md, the bracket that prints a rule with `sed -n` becomes: (`grep -n
+  'rule:N -->' docs/rules.md` says where; open it there, never print it).
+- `git grep -n -e 'claude -p' -e 'claude --print'`: a script whose prompt can hold a stranger's text sets the switch of rule 37.
+
 ## [2.36.0] - 2026-12-22
 ### Added
 - `release/`, optional: how to make a project public, the files a public project carries, and three tools (`release-check`,

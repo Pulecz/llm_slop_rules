@@ -52,6 +52,16 @@ is "a home path" "$(n show main:notes.md | sed -n 2p)" "path ~/music"
 is "the home directory, derived, only where it ends" "$(n show main:build.md)" "built in ~/src, not in ${HOME}z/src"
 is "names inside longer words stay (nearmiss.md byte for byte)" "$(n rev-parse main:nearmiss.md)" "$(fact nearmiss_blob)"
 is "a kept name replaces nothing (README.md byte for byte)" "$(n rev-parse main:README.md)" "$(fact readme_blob)"
+kept=$(n cat-file blob main:zorblax_view-notes.md 2>/dev/null || true)    # the file name itself is kept too
+is "a kept name that begins with a relabelled one stays, by _ and by -; the relabelled one and a longer one go" \
+    "$(printf '%s\n' "$kept" | sed -n 1p)" "zorblax_view and zorblax-lens, a photo tool, a viewer add-on"
+is "a kept name may run on, and starts a word" "$(printf '%s\n' "$kept" | sed -n 2p)" "zorblax_view_test.py, xzorblax_view"
+# The script's two other passes, alone: the check for what is left, and a path whose kept name has a space.
+printf 'zorblax_view_pro\ta viewer add-on\t0\t1\nzorblax_view\tzorblax_view\t3\t2\nzorblax two\tzorblax two\t3\t3\nzorblax\ta photo tool\t0\t4\n' > "$dir/rows"
+echo 'zorblax_view_pro beside zorblax_view' | awk -v names="$dir/rows" -v mode=left -v kind=check -v counts="$dir/left" -f "$here/../../scripts/scrub-history.awk"
+is "the check for what is left sees a relabelled name that begins with a kept one, and no kept one" "$(tr '\t\n' ' |' < "$dir/left")" "1 missed 1|"
+is "a kept name keeps its space in a path" \
+    "$(echo 'zorblax two/zorblax.md' | awk -v names="$dir/rows" -v mode=path -v kind=name -v counts="$dir/left" -f "$here/../../scripts/scrub-history.awk")" "zorblax two/a-photo-tool.md"
 is "a binary stays, a name inside it too (logo.png)" "$(n rev-parse main:logo.png)" "$(fact logo_blob)"
 is "CRLF line ends stay (crlf.txt)" "$(n rev-parse main:crlf.txt)" "$(fact crlf_blob)"
 is "no trailing newline added" "$(n cat-file blob main:nonl.txt | od -An -c | tr -s ' ')" " a p h o t o t o o l"

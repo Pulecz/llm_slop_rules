@@ -23,6 +23,13 @@ cat > "$dir/labels.tsv" <<EOF
 zorblax-player${tab}a music player${tab}
 kitbag_${tab}kitbag_kit${tab}stamp
 publicproj${tab}publicproj${tab}
+zorblax-player_view${tab}zorblax-player_view${tab}
+Zorblax-player-lens${tab}Zorblax-player-lens${tab}
+zorblax-player_view_pro${tab}a viewer add-on${tab}
+kip-reader${tab}kip-reader${tab}
+my-zorblax-player${tab}my-zorblax-player${tab}
+zed${tab}an editor${tab}ruled
+zed-x${tab}zed-x${tab}
 EOF
 cat > "$dir/plants" <<EOF
 zorblax secret
@@ -69,6 +76,13 @@ printf 'lan 192.168.1.10, not 8.8.8.8\nmac aa:bb:cc:dd:ee:ff\n' > d.md
 printf 'Standard: kitbag_ 1.2.0\na kitbag_ or other repo, publicproj too\n' > e.md
 mkdir -p docs plants; printf 'player notes from fixturebox\n' > docs/zorblax-player.md
 printf 'xfixturebox, a kipper, skip it\n' > nearmiss.md
+# Names kept as they are that begin with a relabelled one (1, 2), a longer relabelled one (3), the
+# relabelled one beside a kept one (4), a token inside a kept name (5), the relabelled one running on
+# (6), a relabelled one at a kept one's end (7), the same where the kept one starts no word (8), a
+# short kept one (9), and running on, which a short one may not (10).
+printf '%s\n' 'zorblax-player_view, public' 'Zorblax-Player-Lens, public, zorblax-player_view_test.py too' \
+    'zorblax-player_view_pro' 'zorblax-player_view beside zorblax-player' 'a kip-reader' 'zorblax-players' \
+    'my-zorblax-player' 'xmy-zorblax-player' 'zed-x' 'zed-xy' > kept.md
 printf 'planted: fake@plant.test and 10.0.0.1\n' > plants/fixture.txt
 printf '\211PNG\r\n\032\n\000\000\001' > logo.png
 # Binary means a NUL byte, under every awk: a real \001 byte is text and its lines are

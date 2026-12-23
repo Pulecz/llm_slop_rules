@@ -6,7 +6,7 @@ Claude Opus 5.6 and Claude Fable 5.1 (Fable 5 and Opus 5 for four commits), foll
 No human wrote it line by line. Treat it as potentially wrong, with hallucinated content possible, and check what
 it tells you before you rely on it.
 
-Version: 2.36.0 (cut from the private standard's 2.36.0: all 44 of its public rules, DESIGN D-001)
+Version: 2.37.0 (cut from the private standard's 2.37.0: all 44 of its public rules, DESIGN D-001)
 
 ## What is different here
 - **Estimates are checked against the clock.** Every plan step carries `(~N min)`; a Claude Code
