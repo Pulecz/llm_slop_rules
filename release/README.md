@@ -108,7 +108,7 @@ that runs nothing, before a session reads it or anyone builds it.
 ## 3. A clean release-check
 `release-check` is a program in Rust: the first run builds it, which needs `cargo` 1.88 or newer, the network once, and about
 ten seconds. It needs git, `cargo-deny` for a Rust project, `exiftool` where a binary file is committed, `makepkg` for a
-PKGBUILD, and Python 3.11 or newer as `python` for auditer's stamp. `scrub-history` needs awk, `release-files` needs `syft`. All
+PKGBUILD, and Python 3.11 or newer as `python` for auditer's stamp. `scrub-history` is the same program, `release-files` needs `syft`. All
 of it was made and tested on Arch Linux only.
 
 **Two private files, outside every repo**, in `~/.config/public_release_standard/`, mode 600. Both must exist, even empty:
@@ -133,8 +133,11 @@ Then:
 
 **In a hook.** `release-check --staged` reads what the next commit would hold, in under a second: the pre-commit hook of a
 fresh start is `exec sh <llm_slop_rules>/release/scripts/release-check --staged`. `--only <check>[,<check>]` runs the named
-checks alone, `--rev <commit>` checks another commit than the last. The first lines of `scripts/release-check` describe every
-option and every check.
+checks alone. `--next <commit>` checks a commit of your own that a hook is about to make. The first lines of
+`scripts/release-check` describe every option and every check.
+
+**A contributor's commit** is checked from your own branch, before the merge: `release-check --rev <commit>`. Nothing in it is
+run, and your `.release-check` counts, not the one it brings: a WARN says when the two differ.
 
 What is right and still fails is ruled in `.release-check`, a tracked file, its fields separated by tabs:
 
@@ -160,7 +163,7 @@ The order:
 | step | who | what |
 |---|---|---|
 | 1 | session | no FAIL is left whose place is in the current files |
-| 2 | session, on a copy | `scripts/scrub-history <project> <new directory> <file with your old addresses>`. It leaves the new history, a bundle of the old one and the map of old to new hashes; every check at the end of its report says ok. `--drop <list>` takes out files, lines of files and lines of commit messages; its form is in the script's first lines. A fresh start skips this |
+| 2 | session, on a copy | `scripts/scrub-history <project> <new directory> <file with your old addresses>`. It leaves the new history, a bundle of the old one and the map of old to new hashes; every check at the end of its report says ok. `--drop <list>` takes out files, lines of files and lines of commit messages; its form is in the script's first lines. A name is found in any case. `--after <earlier directory>` adds the commits since to an earlier result, in seconds. A fresh start skips this |
 | 3 | owner | looks at the report, stores the bundle and the map with the private backups, and puts the new history in place of the old |
 | 4 | session, then auditer | asks for auditer's scanners and its review of the whole tree on the new last commit |
 | 5 | session, owner | every finding is fixed, or accepted with a written reason; an open one blocks |

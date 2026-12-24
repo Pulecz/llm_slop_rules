@@ -26,10 +26,19 @@ ssh-keygen -q -t ed25519 -N '' -C fixture -f "$dir/key"
 git -C "$r" tag light
 git -C "$r" tag -a v0.9.0 -m unsigned
 git -C "$r" -c gpg.format=ssh -c user.signingkey="$dir/key" tag -s v1.0.0 -m signed
+git config --global user.signingKey "$dir/key"
+{ echo text; git -C "$r" cat-file tag v1.0.0 | sed -n '/^-----BEGIN/,$p'; } > "$dir/forged"
+git -C "$r" tag -a --cleanup=verbatim -F "$dir/forged" v0.9.1
 printf 'not committed\n' >> "$r/README.md"; printf 'stray\n' > "$r/stray.txt"
 
 run light "$r"; is "a lightweight tag is refused" "$st $(cat "$dir/err")" "1 release-files: light is not an annotated tag"
 run v0.9.0 "$r"; is "an unsigned tag is refused" "$st $(cat "$dir/err")" "1 release-files: v0.9.0 is not signed with an SSH key"
+run v0.9.1 "$r"; is "a tag whose text only looks signed is refused" "$st $(cut -d: -f1,2 "$dir/err")" "1 release-files: the signature of v0.9.1 does not hold"
+ssh-keygen -q -t ed25519 -N '' -C other -f "$dir/other"
+git -C "$r" config user.signingKey "$dir/other"; run v1.0.0 "$r"; is "a tag somebody else signed is refused" "$st" 1
+git -C "$r" config --unset user.signingKey; git config --global --unset user.signingKey; run v1.0.0 "$r"
+is "with no key to check it against it is refused" "$st $(cut -d: -f1,2 "$dir/err")" "1 release-files: the signature of v1.0.0 cannot be checked"
+sed 's/^/fixture@example.com /' "$dir/key.pub" > "$dir/signers"; git config --global gpg.ssh.allowedSignersFile "$dir/signers"
 is "a refusal writes nothing" "$(ls "$r/dist" 2>/dev/null | wc -l)" 0
 run v1.0.0 "$r"; is "a signed tag passes" "$st" 0
 o=$r/dist/release-v1.0.0
@@ -39,6 +48,17 @@ is "the archive holds the tag's files, not the working tree's" "$(tar -tzf "$o/d
 is "and the tag's text" "$(tar -xzOf "$o/demo-1.0.0.tar.gz" demo-1.0.0/README.md)" hello
 is "the SBOM names the locked dependency" "$(grep -c '"name": *"itoa"' "$o/demo-1.0.0.spdx.json" || true)" 1
 is "the SBOM holds no path of this machine" "$(grep -c -F "$dir" "$o/demo-1.0.0.spdx.json" || true)" 0
+# The templates hand a tag over as one word: git takes one with a quote in it.
+for t in 'v1;touch${IFS}ran' "v1'\$(touch\${IFS}ran)'"; do
+    git -C "$r" tag "$t"; p="$dir/p"; mkdir -p "$p/std/scripts"; printf '#!/bin/sh\nprintf "%%s\\n" "$1"\n' > "$p/std/scripts/release-files"
+    chmod +x "$p/std/scripts/release-files"; printf 'include release.mk\n' > "$p/Makefile"; printf "import 'release.just'\n" > "$p/justfile"
+    cp "$here/../../templates/release.mk" "$here/../../templates/release.just" "$p/"
+    is "release.mk: a tag with a quote is one word" "$(cd "$p" && make -s release-files PUBLIC_RELEASE_STANDARD=std TAG="$t")" "$t"
+    is "release.just: too" "$(cd "$p" && PUBLIC_RELEASE_STANDARD=std just release-files "$t" 2> /dev/null)" "$t"
+done
+make -s -C "$p" release-files PUBLIC_RELEASE_STANDARD=std TAG='$(shell touch ran)' > "$dir/out"
+is "release.mk: a tag make could work out is not worked out" "$(cat "$dir/out")" '$(shell touch ran)'
+is "  and nothing ran" "$(ls "$p" | tr '\n' ' ')" "Makefile justfile release.just release.mk std "
 run v1.0.0 "$r"; is "an existing output is never overwritten" "$st" 1
 is "nothing is left in TMPDIR" "$(ls -A "$TMPDIR" | wc -l)" 0
 [ "$rc" -eq 0 ] && echo "test: PASS" || echo "test: FAIL"

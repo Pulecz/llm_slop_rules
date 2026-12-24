@@ -75,6 +75,7 @@ fact crlf_blob "$(git rev-parse HEAD:crlf.txt)"
 
 printf 'the zorblax-player and zorblax, kip time, tune in\npath /home/fixtureuser/music\n' > notes.md
 mkdir -p docs; printf 'zorblax notes\n' > docs/zorblax-notes.md
+printf 'Zorblax opens, ZORBLAX shouts.\nKIP, Kip-1 and skip, Tune in, Publicproj\n' > Zorblax-Player.md
 printf 'zorblax' > nonl.txt
 ln -s docs/zorblax-notes.md link
 printf '\treturn 30000\n' >> derived.gd

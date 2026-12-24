@@ -90,7 +90,9 @@ found=$( [ -n "$files" ] && cd "$DEST" && awk '
     }' $files)
 set_n=$(printf '%s\n' "$found" | grep -c '^set	')
 moved=$(printf '%s\n' "$found" | awk -F '\t' '$1 == "set" { printf "%s%s (%s, %s)", s, $2, $4, $5; s = ", " }')
-if [ -e "$DEST/standard.toml" ]; then
+if [ -L "$DEST/standard.toml" ] && [ ! -e "$DEST/standard.toml" ]; then
+    echo "upgrade: $DEST/standard.toml is a link to nothing; take it away first" >&2; exit 1
+elif [ -e "$DEST/standard.toml" ]; then
     echo "upgrade: standard.toml exists, left as it is"
     [ "$set_n" -gt 0 ] && echo "upgrade: the build files still set: $moved; move what standard.toml lacks, delete the lines"
 else

@@ -10,10 +10,13 @@ says so and asks for it apart. A standing instruction in the owner's own CLAUDE.
 a yes. What git brings back, and what the session itself made this session, needs none.
 Two actions need a yes of their own; a plan that lists them is not enough:
 - Starting another agent session, in this repository or another, from a shell, a script, a schedule or the
-  cloud: never, unless the session offers that one start and the owner says yes to it. The offer names the
+  cloud: never, unless the session offers that start and the owner says yes to it. The offer names the
   repository, what the session does there, how many minutes, and what the PC must be free of. A plan with
-  such a start asks it before the plan begins, as a question of its own that quotes the command, while the
-  owner is there: that yes holds for that command, and nothing waits for one in the middle of the plan.
+  such a start asks it before the plan begins, as a question of its own, while the owner is there, and
+  nothing waits for one in the middle of the plan. A yes to a question that names the repository ("May I
+  start Claude sessions in `other-repo`?") holds for every start there until this session ends; a yes to one
+  that quotes a command holds for that command. A standing yes names two repositories, the one a session
+  works in and the one it may start others in, and the owner alone writes it.
   Drawing a design with the agent's own tools starts no session and needs no such yes.
 - A run whose result other work on the PC would spoil, or that loads the PC for more than 30 minutes:
   asked at the moment it starts, since it depends on what the PC does then. The question says what runs,
@@ -44,6 +47,9 @@ answer they give.
 - 2026-12-22: the hook below took the word "claude" in a script that drew pictures for a start. Its prompt held an
   approved plan for over 8 hours, with nobody there. The human: "it should have asked at the start of the plan where I
   could confirm". So another session is asked for before the plan begins, and the hook lost its false alarms.
+- 2026-12-24: a project starts sessions in nine others, and its human had said yes to that several times. The hook knew
+  only a yes to a quoted command and asked 15 times in two days. A yes that names the repository holds now, and so does
+  a list the human writes.
 
 ## How it is checked
 Check 12 notes a spike's `RUN.md` that speaks of an idle machine and has no `Needs the PC free:` line. The rest is
@@ -55,4 +61,4 @@ A plan shows a hard-to-undo action before it is approved, as a step of its own t
 
 ## Feedback so far
 New in 2.35.0, on trial until the next feedback round; the two actions in 2.36.0, the first asked before the plan
-since 2.37.0.
+since 2.37.0, with a yes to a repository since 2.39.0.

@@ -28,8 +28,9 @@ want() { [ "$adopted" = all ] || case " $adopted " in *" $1 "*) ;; *) return 1 ;
 # Paths are read whole (2.31.0, an adopter's handoff): `--numstat -z` gives "added<TAB>deleted<TAB>path" per
 # record, and for a rename or copy an empty path followed by the source and the destination records; the
 # destination is the one counted. Plain --numstat wrote a rename as `docs/{a.md => b.md}` and awk cut a path at
-# its first space, so a renamed or spaced *.md counted as code. Bytes, not characters: LC_ALL=C (BSD tr).
-stat=$(git diff --cached --numstat -z | LC_ALL=C tr '\000' '\n' \
+# its first space, so a renamed or spaced *.md counted as code. Bytes, not characters: LC_ALL=C (BSD tr). A newline
+# inside a path becomes \001, or it would end the record and hide the lines after it (2.39.0, auditer's review).
+stat=$(git diff --cached --numstat -z | LC_ALL=C tr '\n\000' '\001\n' \
     | LC_ALL=C awk 'BEGIN { FS = "\t" }
            function tally(p) {
                if (p ~ /\.md$/) return
@@ -53,7 +54,7 @@ if want 15 && grep -qE '^Tier: *1([^0-9]|$)' "$msg" && [ -n "$(git diff --cached
     fi
 fi
 if want 5 && grep -qE '^Tier: *2([^0-9]|$)' "$msg" && [ "$f" -gt 0 ]; then
-    git diff --cached --name-only | grep -qE '(^|/)docs/journal/[0-9]' \
+    git diff --cached --name-only -z | LC_ALL=C tr '\n\000' '\001\n' | LC_ALL=C grep -qE '(^|/)docs/journal/[0-9]' \
         || { echo "commit-msg: Tier: 2 with $f non-markdown files staged and no docs/journal/NNNN-* staged" >&2
              echo "commit-msg: rule 5: the journal entry ships in the same commit." >&2; rc=1; }
 fi

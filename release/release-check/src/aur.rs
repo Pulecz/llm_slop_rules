@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The PKGBUILD as makepkg reads it. It is the owner's own file, so its top-level lines may run.
-use crate::git::{Fail, Scratch, lines, text};
+use crate::git::{Fail, Git, Scratch, lines, text};
 use crate::{Run, credit, re};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -64,12 +64,19 @@ fn package(run: &mut Run, path: &Path, file: &[u8]) -> Result<(), Fail> {
     Ok(())
 }
 
-/// The sha256 of the tag's archive, as makepkg takes it.
+/// The sha256 of the tag's archive, as makepkg takes it: in a clone, where no setting of this repo is and so none of
+/// the filters it may name.
 fn archive_sum(run: &Run, tag: &str) -> Result<String, Fail> {
-    let mut git = Command::new("git")
-        .arg("-C")
-        .arg(&run.git.dir)
-        .args(["-c", "core.abbrev=no", "archive", "--format=tar", tag])
+    let ask = |args: &[&str]| run.git.line(args).map(Option::unwrap_or_default);
+    let folder = Scratch::new("archive")?;
+    let clone = Git { dir: folder.path().to_path_buf() };
+    let format = format!("--object-format={}", ask(&["rev-parse", "--show-object-format"])?);
+    clone.read(&["init", "-q", "--bare", "--template=", &format])?;
+    let objects = ask(&["rev-parse", "--path-format=absolute", "--git-path", "objects"])?;
+    std::fs::create_dir_all(folder.path().join("objects/info"))?;
+    std::fs::write(folder.path().join("objects/info/alternates"), objects + "\n")?;
+    let mut git = clone
+        .command(&["-c", "core.abbrev=no", "archive", "--format=tar", &ask(&["rev-parse", tag])?])
         .stdout(Stdio::piped())
         .spawn()?;
     let archive = git.stdout.take().ok_or("no pipe from git")?;

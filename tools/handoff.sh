@@ -24,6 +24,9 @@
 # judge is checked against the repo and, when it has nothing to do there, replaced by one line saying
 # why (the numbers stay, so the steps' cross-references hold); the CHANGELOG is given as a path, and
 # only its entries' "Asked of", "Report back" and "Migration" sections are copied.
+# The kit (2.39.0, T-067): a repo stamped with the standard's other name got its files from the public copy, and
+# `make upgrade` of this repo refuses them, so its handoff is made from that copy, beside this folder or at
+# STANDARD_OTHER_KIT, and names its path. Not there, or at another version: said, nothing written, exit 1.
 # --out DIR (2.33.0): every listed repo's handoff rendered into DIR, named by its path, no repo
 # touched and no existing file consulted; prints the count, the median and the largest size.
 set -u
@@ -44,12 +47,15 @@ done
 # vge A B: version A is B or later.
 vge() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, ".")
     for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 > y[i] + 0); exit 0 }'; }
-HOOK_AWK='/^hook:/ { on = 1; print; next } on && /^[^ \t]/ { exit } on'
+# The hook's text as check-standard.sh writes it: step 9 is only for a hook somebody wrote, and only when that text
+# changed; `make upgrade` renews the others itself (2.39.0).
+HOOK_AWK='/^hook_text[(][)]/ { on = 1 } on; on && /^}/ { exit }'
+gitr() { sh "$HERE/tools/git-read.sh" "$@"; }
 # skips <repo> <its version>: one "N<TAB>why" line per step with nothing to do there. Each test reads the
 # repo's root files or `git ls-files`/`git grep`; a test it cannot run keeps the step.
 skips() {
     sd=$1; sv=$2; git=0
-    git -C "$sd" rev-parse --is-inside-work-tree > /dev/null 2>&1 && git=1
+    gitr -C "$sd" rev-parse --is-inside-work-tree > /dev/null 2>&1 && git=1
     chk=0; stv=0
     for b in Makefile makefile GNUmakefile justfile Justfile; do
         [ -f "$sd/$b" ] || continue
@@ -58,27 +64,34 @@ skips() {
     done
     [ "$chk" -eq 0 ] && printf '3\tno build file here names a `check` target\n'
     if [ "$git" -eq 1 ]; then
-        [ -z "$(git -C "$sd" ls-files -- Cargo.toml '*/Cargo.toml' pyproject.toml '*/pyproject.toml' package.json \
+        [ -z "$(gitr -C "$sd" ls-files -- Cargo.toml '*/Cargo.toml' pyproject.toml '*/pyproject.toml' package.json \
             '*/package.json' go.mod '*/go.mod' | head -n 1)" ] && printf '5\tno dependency manifest is tracked here\n'
-        [ -z "$(git -C "$sd" ls-files -- STATUS.md)" ] && printf '6\tno STATUS.md is tracked here\n'
+        [ -z "$(gitr -C "$sd" ls-files -- STATUS.md)" ] && printf '6\tno STATUS.md is tracked here\n'
     fi
     case "$(basename "$sd")" in research_game*) ;; learn_*|research_*) printf '7\ta learn_ or research_ repo skips it\n' ;;
         *) grep -qiE '^[|] *D-[0-9]+ *[|].*[^a-z]class[^a-z]' "$sd/DESIGN.md" 2>/dev/null \
             && printf '7\tDESIGN holds a class D-row already\n' ;; esac
     if [ "$git" -eq 1 ]; then
-        if git -C "$sd" grep -q -I 'Benchmarks by id' -- '*.md' 2>/dev/null; then
+        if gitr -C "$sd" grep -q -I 'Benchmarks by id' -- '*.md' 2>/dev/null; then
             printf '8\tthe "Benchmarks by id" table is here already\n'
-        elif ! git -C "$sd" ls-files | grep -qiE 'bench|(^|/)RESULTS\.md$'; then
+        elif ! gitr -C "$sd" ls-files | grep -qiE 'bench|(^|/)RESULTS\.md$'; then
             printf '8\tno benchmark file is tracked here\n'
         fi
     fi
-    hk=unchanged
-    for b in standard.mk standard.just; do
-        [ -f "$sd/$b" ] || continue
-        [ "$(awk "$HOOK_AWK" "$sd/$b")" = "$(awk "$HOOK_AWK" "$HERE/templates/$b")" ] || hk=changed
-    done
-    [ "$hk" = unchanged ] && printf '9\tthe hook recipe is unchanged, so step 1 prints "unchanged"\n'
-    [ "$git" -eq 1 ] && ! git -C "$sd" grep -q -I -E 'podman (build|run)|docker (build|run)|--userns|virt-install' \
+    if [ "$git" -eq 1 ]; then
+        # Plain git: git-read.sh would answer with the hooks folder it sets itself, and this call starts nothing.
+        hk=$(git -C "$sd" rev-parse --git-path hooks); case $hk in /*) ;; *) hk=$sd/$hk ;; esac
+        hand=0
+        for h in pre-commit commit-msg; do
+            [ -e "$hk/$h" ] || continue
+            sed -n 2p "$hk/$h" | grep -qE '[(]installed by (make|just) hook[)]' || hand=1
+        done
+        if [ "$hand" -eq 0 ]; then printf '9\tno hook written by hand is here; step 1 renews the others itself\n'
+        elif [ "$(awk "$HOOK_AWK" "$sd/scripts/check-standard.sh" 2>/dev/null)" \
+            = "$(awk "$HOOK_AWK" "$HERE/templates/check-standard.sh")" ]
+        then printf '9\tthe text of the hooks is unchanged\n'; fi
+    fi
+    [ "$git" -eq 1 ] && ! gitr -C "$sd" grep -q -I -E 'podman (build|run)|docker (build|run)|--userns|virt-install' \
         -- . ':!*.md' 2>/dev/null && printf '10\tno container or VM build in the tracked files\n'
     [ -f "$sd/TASKS.md" ] || printf '11\tno TASKS.md\n'
     vge "$sv" 2.22.0 && [ "$stv" -eq 0 ] && printf '13\tthe settings moved to standard.toml in an earlier upgrade\n'
@@ -87,12 +100,14 @@ skips() {
 }
 HEAD1='# Handoff: llm_slop_rules '
 base=$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null)
-list=$(mktemp); new=$(mktemp); hits=$(mktemp)
-trap 'rm -f "$list" "$new" "$hits"' EXIT
+list=$(mktemp); new=$(mktemp); hits=$(mktemp); nerr=$(mktemp); unread=0
+trap 'rm -f "$list" "$new" "$hits" "$nerr"' EXIT
 TAB=$(printf '\t')
 sh "$HERE/tools/status.sh" --behind | awk '{ print $0 "\tupgrade\t-" }' >| "$list"
 sh "$HERE/tools/status.sh" --due >> "$list"
 wrote=0; refreshed=0; kept=0; foreign=0; refused=0; adopt=0
+name_of() { sed -n 's/^Standard: \([a-z_]*\) v.*/\1/p' "$1" 2>/dev/null | head -n 1; }
+own=$(name_of "$HERE/templates/CLAUDE.md")
 while IFS="$TAB" read -r d kind why; do
     [ -d "$d" ] || continue
     out="$d/standard_handoff.md"
@@ -101,9 +116,23 @@ while IFS="$TAB" read -r d kind why; do
         v=$(grep -o '^Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v[0-9.]*' "$d/CLAUDE.md" 2>/dev/null \
             | grep -o '[0-9][0-9.]*$')
         [ -n "$v" ] || v=pre-1.0
-        tpl="$HERE/templates/handoff-upgrade.md"; step=7
-    else v=adoption; tpl="$HERE/templates/handoff-adopt.md"; step=6; fi
+        kit=$HERE; stamp=$(name_of "$d/CLAUDE.md")
+        if [ -n "$stamp" ] && [ -n "$own" ] && [ "$stamp" != "$own" ]; then
+            kit=${STANDARD_OTHER_KIT:-$(dirname "$(realpath "$HERE")")/llm_slop_rules_public}
+            if [ "$(name_of "$kit/templates/CLAUDE.md")" != "$stamp" ] \
+                    || [ "$(cat "$kit/VERSION" 2>/dev/null)" != "$CUR" ]; then
+                refused=$((refused + 1))
+                echo "handoff: refused $out: $d is stamped $stamp, and $kit is no copy of it at $CUR (STANDARD_OTHER_KIT)" >&2
+                continue
+            fi
+        fi
+        tpl="$kit/templates/handoff-upgrade.md"; step=7
+    else kit=$HERE; v=adoption; tpl="$HERE/templates/handoff-adopt.md"; step=6; fi
     was=
+    if [ -L "$out" ]; then
+        foreign=$((foreign + 1)); echo "handoff: $out is a link, left alone: a handoff is never written through one" >&2
+        continue
+    fi
     if [ -z "$outdir" ] && [ -e "$out" ]; then
         h=$(head -n 1 "$out")
         case "$h" in
@@ -122,7 +151,7 @@ while IFS="$TAB" read -r d kind why; do
     [ -r "$MAP" ] && label=$(awk -F '\t' -v n="$(basename "$d")" '!/^#/ && $1 == n && $2 != $1 { print $2; exit }' "$MAP")
     # Path to this repo: its real path, the same for every receiver (2.17.1, owner: "not relative,
     # real path"; "../" held only for siblings, and repos sit outside ~/playground/claude too).
-    std=$(realpath "$HERE")
+    std=$(realpath "$kit")
     # The slice ends at the receiver's version; [Unreleased] is not part of any version.
     if [ "$v" = adoption ]; then changes=
     elif [ "$v" = pre-1.0 ]; then
@@ -134,7 +163,7 @@ The steps above are the whole upgrade; \`$std/README.md\` is the current text of
             /^## \[/ { rel = 1; on = 0; ver = $2; gsub(/[][]/, "", ver); next }
             rel && /^### / { on = $0 ~ /^### (Asked of|Report back|Migration)/
                 if (on) print "### " ver ": " substr($0, 5); next }
-            rel && on' "$HERE/CHANGELOG.md")
+            rel && on' "$kit/CHANGELOG.md")
         changes="The full record is the standard's CHANGELOG, its entries above \`## [$v]\`, read there:
 \`$std/CHANGELOG.md\`. What they ask of this repo, copied:"
         [ -n "$asks" ] && changes="$changes
@@ -147,7 +176,7 @@ $asks" || changes="$changes nothing; the steps above are the whole upgrade."
     # (the dry run warned 202 times and the handoffs would have lost it).
     # The class step of an adoption: the upgrade template's block for this class, its "7. " dropped.
     classtext=$(awk -v c="$class" '$0 == "<!-- class-" c " -->" { on = 1; next }
-        $0 == "<!-- /class-" c " -->" { exit }  on { if (!n++) sub(/^7\. /, ""); print }' "$HERE/templates/handoff-upgrade.md")
+        $0 == "<!-- /class-" c " -->" { exit }  on { if (!n++) sub(/^7\. /, ""); print }' "$kit/templates/handoff-upgrade.md")
     # An adoption handoff opens on what the repo holds: a CLAUDE.md with no stamp, or a DESIGN.md alone (2.25.0).
     cm=claude; [ -f "$d/CLAUDE.md" ] || cm=noclaude
     CHANGES=$changes CLASSTEXT=$classtext WHY=$why SKIP=$skip awk -v from="$v" -v to="$CUR" -v here="$std" \
@@ -185,7 +214,10 @@ $asks" || changes="$changes nothing; the steps above are the whole upgrade."
         sn=$(printf '%s\n' "$skip" | cut -f1 | tr '\n' ' ' | sed 's/ $//')
         case $sn in *" "*) what="$what; nothing to do in steps $sn" ;; *) what="$what; nothing to do in step $sn" ;; esac
     fi
-    if ! sh "$HERE/tools/names-check.sh" "$new" >| "$hits"; then
+    nrc=0; sh "$HERE/tools/names-check.sh" "$new" >| "$hits" 2>| "$nerr" || nrc=$?
+    if [ "$nrc" -eq 3 ]; then unread=$((unread + 1))
+    elif [ "$nrc" -ne 0 ]; then
+        cat "$nerr" >&2
         refused=$((refused + 1))
         echo "handoff: refused $out: the text names a relabelled project, label map line(s)" \
             "$(sed -n 's/^FAIL name:\([0-9]*\) .*/\1/p' "$hits" | sort -un | tr '\n' ' ')- write the label in CHANGELOG.md" >&2
@@ -220,4 +252,5 @@ elif [ "$dry" -eq 1 ]; then verb="would write"
 else verb=wrote; fi
 [ -n "$outdir" ] || echo "handoff: $verb $wrote new, $refreshed rewritten (stale); kept $kept current, left $foreign alone;" \
     "$adopt of the written ones ask to adopt"
+[ "$unread" -eq 0 ] || echo "handoff: names were not checked in $unread of them: $(tail -n 1 "$nerr")" >&2
 [ "$refused" -eq 0 ] || { echo "handoff: refused $refused (a relabelled name in the text)" >&2; exit 1; }

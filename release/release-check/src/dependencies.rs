@@ -4,7 +4,7 @@
 use crate::git::{Fail, Scratch, lines, text};
 use crate::{Run, re};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Write;
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const LICENCES: &str = include_str!("../../scripts/release-check-licences.toml");
@@ -84,17 +84,60 @@ fn rule(run: &mut Run, class: &str, found: &Findings) -> usize {
     accepted
 }
 
+/// A file that says how cargo or cargo-deny runs: it may name a program in the compiler's place, or a licence that is
+/// let through. A project cannot have either decided for its own check.
+fn steers(path: &[u8]) -> bool {
+    path.split(|b| *b == b'/').any(|part| part.eq_ignore_ascii_case(b".cargo"))
+        || re!(r"(?i)(?:^|/)(?:rust-toolchain(?:\.toml)?|\.?deny\.exceptions\.toml)$").is_match(path)
+}
+
+/// The files of the commit in `folder`, but for those that steer cargo. Blob by blob: `git archive` would run a filter
+/// the repo's settings name, and leave out what the commit's .gitattributes says.
+fn unpack(run: &Run, folder: &Path) -> Result<(), Fail> {
+    use std::os::unix::ffi::OsStrExt;
+    let files: Vec<_> = run.tree.entries.iter().filter(|e| e.kind == b"blob" && !steers(&e.path)).collect();
+    let ids: Vec<&[u8]> = files.iter().map(|e| e.id.as_slice()).collect();
+    let mut links: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    run.git.each(&ids, |index, object| {
+        let Some(entry) = files.get(index) else { return Ok(()) };
+        let path = Path::new(std::ffi::OsStr::from_bytes(&entry.path));
+        // git refuses such a name in an index, and a tree can be made without one.
+        if !path.components().all(|part| matches!(part, Component::Normal(_))) {
+            return Err("a file's path leads out of the repo".into());
+        }
+        let path = folder.join(path);
+        std::fs::create_dir_all(path.parent().unwrap_or(folder))?;
+        if entry.link {
+            links.push((path, object.data));
+        } else {
+            std::fs::write(&path, object.data)?;
+        }
+        Ok(())
+    })?;
+    // Last, so that no file is written through one.
+    for (path, to) in links {
+        std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(&to), path)?;
+    }
+    Ok(())
+}
+
+/// cargo and rustc as they are, not a name that a file in a folder above could lead elsewhere: rustup's programs look
+/// for such a file, and are asked in the root folder, where nobody else can put one.
+fn toolchain() -> Result<(PathBuf, PathBuf), Fail> {
+    let said = Command::new("rustc").args(["--print", "sysroot"]).current_dir("/").stdin(Stdio::null()).output();
+    let root = said.ok().filter(|said| said.status.success()).map(|said| PathBuf::from(text(&said.stdout).trim_end()));
+    let bin = root.ok_or("rustc not found, which cargo-deny needs")?.join("bin");
+    let real = |name: &str| Some(bin.join(name)).filter(|p| p.is_file()).or_else(|| crate::program(name));
+    Ok((real("cargo").ok_or("cargo not found, which cargo-deny needs")?, real("rustc").ok_or("rustc not found")?))
+}
+
 /// The crates of each lock whose licence is not on the list, by cargo-deny.
 fn crates(run: &Run, locks: &[String], found: &mut Findings) -> Result<(), Fail> {
     let scratch = Scratch::new("crates")?;
     let source = scratch.path().join("src");
     std::fs::create_dir(&source)?;
-    let mut tar = Command::new("tar").args(["-x", "-C"]).arg(&source).stdin(Stdio::piped()).spawn()?;
-    let archive = run.git.read(&["archive", "--format=tar", run.head.as_deref().unwrap_or("HEAD")])?;
-    tar.stdin.take().ok_or("no pipe to tar")?.write_all(&archive)?;
-    if !tar.wait()?.success() {
-        return Err("tar cannot unpack HEAD".into());
-    }
+    unpack(run, &source)?;
+    let (cargo, rustc) = toolchain()?;
     let own = run.file("LICENSE")?.is_some_and(|l| re!(r"GNU AFFERO").is_match(&l));
     let config = scratch.path().join("deny.toml");
     std::fs::write(&config, LICENCES.replace("# @AGPL@", if own { r#""AGPL-3.0-or-later", "AGPL-3.0-only","# } else { "" }))?;
@@ -105,6 +148,11 @@ fn crates(run: &Run, locks: &[String], found: &mut Findings) -> Result<(), Fail>
             .arg(&config)
             .args(["check", "licenses"])
             .current_dir(folder)
+            // Over what a cargo config names, in a folder above too.
+            .env("CARGO", &cargo)
+            .env("RUSTC", &rustc)
+            .env("RUSTC_WRAPPER", "")
+            .env("RUSTC_WORKSPACE_WRAPPER", "")
             .stdin(Stdio::null())
             .output()?;
         // Exit 4: findings, each a JSON line whose graph starts at the crate.
@@ -217,7 +265,24 @@ fn vendored(run: &mut Run) -> Result<Findings, Fail> {
 
 #[cfg(test)]
 mod tests {
-    use super::installs_nothing;
+    use super::{installs_nothing, steers};
+
+    #[test]
+    fn what_steers_cargo_is_left_out() {
+        for path in [
+            ".cargo/config.toml",
+            "a/.Cargo/config",
+            "rust-toolchain",
+            "a/rust-toolchain.toml",
+            "deny.exceptions.toml",
+            "x/.deny.exceptions.toml",
+        ] {
+            assert!(steers(path.as_bytes()), "{path}");
+        }
+        for path in ["cargo/config.toml", "a.cargo/x", "deny.toml", "my-rust-toolchain", "src/rust-toolchain.rs"] {
+            assert!(!steers(path.as_bytes()), "{path}");
+        }
+    }
 
     #[test]
     fn a_manifest_that_installs_nothing_says_so() {

@@ -7,11 +7,11 @@ PUBLIC_RELEASE_STANDARD := env("PUBLIC_RELEASE_STANDARD", "../llm_slop_rules/rel
 # what must not go out or is missing before a release; lists every failure, exit 1 on any
 release-check:
     #!/bin/sh
-    rc='{{PUBLIC_RELEASE_STANDARD}}/scripts/release-check'
+    rc={{quote(PUBLIC_RELEASE_STANDARD)}}/scripts/release-check
     if [ -x "$rc" ]; then exec "$rc"; fi
     echo "release-check: $rc not found: PUBLIC_RELEASE_STANDARD is wrong" >&2
     exit 1
 
 # the signed tag's source archive, SBOM and SHA256SUMS, into dist/
 release-files tag:
-    '{{PUBLIC_RELEASE_STANDARD}}/scripts/release-files' '{{tag}}' .
+    {{quote(PUBLIC_RELEASE_STANDARD)}}/scripts/release-files {{quote(tag)}} .

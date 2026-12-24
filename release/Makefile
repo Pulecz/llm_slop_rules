@@ -7,7 +7,7 @@ help: ## list targets (default; builds nothing)
 
 # The parts share nothing (each its own mktemp dir), so they run at the same time. They are not .PHONY:
 # a name in TESTS without a recipe would then pass, having run nothing.
-TESTS := test-scrub test-files test-check test-credit test-unit
+TESTS := test-scrub test-files test-check test-credit test-strangers test-unit
 .PHONY: test
 test: ## run the tools' tests, on made-up repos, all parts at the same time
 	@sh scripts/release-check --names Makefile > /dev/null || [ $$? -eq 1 ] # built once, before two tests need it
@@ -20,5 +20,7 @@ test-check:
 	sh tests/release-check/test.sh
 test-credit:
 	sh tests/release-check/credit.sh
+test-strangers:
+	sh tests/release-check/strangers.sh
 test-unit:
 	cargo test --quiet --locked --manifest-path release-check/Cargo.toml --target-dir release-check/target

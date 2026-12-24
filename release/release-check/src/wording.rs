@@ -237,7 +237,8 @@ pub fn check(run: &mut Run) -> Result<(), Fail> {
             ruled.insert(row.path.clone());
         } else {
             fails += 1;
-            run.out.say("FAIL", "accept-mismatch", &format!("wording {}: ruled {}, found {got}", text(&row.path), row.count));
+            let place = run.shown(&row.path);
+            run.out.say("FAIL", "accept-mismatch", &format!("wording {place}: ruled {}, found {got}", row.count));
         }
     }
     for (_, place) in found.iter().filter(|(path, _)| !path.as_ref().is_some_and(|p| ruled.contains(p))) {

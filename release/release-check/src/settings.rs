@@ -1,24 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The settings of the project's own checks (llm_slop_rules' `standard.toml`). Its check script is asked, never the file
-//! read here: the script alone knows which file wins. It runs in a folder of its own with the files of the commit.
+//! The settings of the project's own checks (llm_slop_rules' `standard.toml`). The standard's check script is asked,
+//! never the file read here: the script alone knows which file wins. It is the one beside this program, never the
+//! project's own copy, which a stranger may have changed, and runs in a folder that holds the commit's standard.toml.
 use crate::git::{Fail, Scratch, lines, text};
 use crate::{Run, re};
 use std::process::{Command, Stdio};
 
+/// Where a project keeps its copy.
 const SCRIPT: &str = "scripts/check-standard.sh";
 
 pub fn check(run: &mut Run) -> Result<(), Fail> {
     let before = run.out.fails;
-    // A script from before `--settings` would run all its checks instead; it has no settings either.
-    if let Some(script) = run.file(SCRIPT)?.filter(|script| re!(r"(?m)^ *--settings\)").is_match(script)) {
+    let own = run.file("standard.toml")?;
+    // A project whose copy is from before `--settings` has none.
+    let has_any = own.is_some() || run.file(SCRIPT)?.is_some_and(|script| re!(r"(?m)^ *--settings\)").is_match(&script));
+    let script = std::env::var_os("RELEASE_CHECK_STANDARD").filter(|path| std::path::Path::new(path).is_file());
+    if has_any && script.is_none() {
+        run.out.say("FAIL", "settings", "no templates/check-standard.sh beside release/: a check that could not run");
+    }
+    if let Some(script) = script.filter(|_| has_any) {
         let folder = Scratch::new("settings")?;
-        std::fs::write(folder.path().join("check-standard.sh"), script)?;
-        if let Some(own) = run.file("standard.toml")? {
+        if let Some(own) = own {
             std::fs::write(folder.path().join("standard.toml"), own)?;
         }
         let said = Command::new("sh")
-            .args(["check-standard.sh", "--settings"])
+            .arg(script)
+            .arg("--settings")
             .current_dir(folder.path())
+            .env("GIT_CEILING_DIRECTORIES", folder.path().parent().unwrap_or(folder.path()))
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()?;

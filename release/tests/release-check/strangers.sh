@@ -1,0 +1,154 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# strangers.sh - what a stranger's commit must not be able to do to release-check: run something, rule on
+# itself, or keep a place where nobody looks. Each case is a small repo with one planted attempt.
+#
+#   sh tests/release-check/strangers.sh
+#
+# Prints one line per assertion, `ok` or `FAIL`; exit 1 on any FAIL. Runs the real cargo-deny, offline.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+check="$here/../../scripts/release-check"
+dir=$(mktemp -d); trap 'rm -rf -- "$dir"' EXIT INT TERM
+export LC_ALL=C TZ=UTC GIT_CONFIG_NOSYSTEM=1 HOME="$dir/home" TMPDIR="$dir/tmp" CARGO_NET_OFFLINE=true
+mkdir -p "$HOME" "$TMPDIR"
+unset XDG_CONFIG_HOME XDG_CACHE_HOME PUBLIC_RELEASE_PKGBUILD RUSTC RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER 2>/dev/null || true
+git config --global user.name 'Fixture Owner'; git config --global user.email owner@fixturebox.test
+printf 'zorblax\n' > "$dir/tokens"; printf '# none\n' > "$dir/labels.tsv"
+export PUBLIC_RELEASE_TOKENS="$dir/tokens" PUBLIC_RELEASE_LABELS="$dir/labels.tsv" RELEASE_CHECK_HOST=fixturebox PUBLIC_RELEASE_AUDITER="$dir/noaud"
+rc=0
+say() { if [ "$1" = ok ]; then echo "ok    $2"; else echo "FAIL  $2"; rc=1; fi; }
+is() { if [ "$2" = "$3" ]; then say ok "$1"; else say fail "$1: expected '$3', got '$2'"; fi; }
+has() { if grep -q -x -E -e "$2" "$dir/out"; then say ok "$1"; else say fail "$1: no line matching '$2'"; fi; }
+hasnt() { if grep -q -E -e "$2" "$dir/out"; then say fail "$1: a line matches '$2'"; else say ok "$1"; fi; }
+run() { set +e; sh "$check" "$@" > "$dir/out" 2> "$dir/err"; st=$?; set -e; }
+repo() { # a repo of its own with one clean commit; $r is its path
+    r="$dir/$1"; git init -q -b main "$r"; cd "$r"; git config user.name pubname
+    git config user.email 1234567+Pubhandle@users.noreply.github.com; echo plain > a.md; git add a.md; git commit -q -m first; }
+commit() { git add -A; git commit -q -m "$1"; }
+H='[0-9a-f]{12}'
+# The program that must not start leaves its name. Where it stands in for rustc, it then does the work.
+printf '#!/bin/sh\necho "$0" >> "%s"\n[ "${1##*/}" != rustc ] || shift\nexec rustc "$@"\n' "$dir/ran" > "$dir/planted"
+chmod +x "$dir/planted"
+nothing_ran() { is "$1" "$(cat "$dir/ran" 2>/dev/null)" ""; if [ -e "$dir/ran" ]; then mv "$dir/ran" "$dir/ran.$(date +%s%N)"; fi; }
+
+# --- The project's own check script is never started: this standard's reads its settings.
+repo script; mkdir scripts; printf 'case $1 in\n    --settings) "%s" --version; exit 0 ;;\nesac\n' "$dir/planted" > scripts/check-standard.sh
+printf '[auditer]\npath = "/x"\n' > standard.toml; git checkout -q -b theirs; commit theirs; git checkout -q main
+run --only settings --rev theirs .
+nothing_ran "settings: the script of the commit is not run"
+has "  and its settings are read all the same" "FAIL settings standard\.toml is refused; .*"
+
+# --- cargo's settings in the tree, or in a folder above it, name no program that runs.
+mkdir "$dir/deny"; repo deny/crates
+printf '[package]\nname = "app"\nversion = "1.0.0"\nedition = "2021"\nlicense = "CDDL-1.0"\n' > Cargo.toml
+mkdir src; : > src/lib.rs; cargo generate-lockfile --offline -q; commit crates
+run --only dependencies .
+has "dependencies: the licence fails" "FAIL licence Cargo\.lock:app: CDDL-1\.0: .*"
+for key in rustc rustc-wrapper rustc-workspace-wrapper; do
+    mkdir -p .cargo; printf '[build]\n%s = "%s"\n' "$key" "$dir/planted" > .cargo/config.toml; commit "$key"; run --only dependencies .
+    nothing_ran "dependencies: $key in the tree is not run"; has "  and the licence still fails" "FAIL licence Cargo\.lock:app: .*"
+    git rm -q -r .cargo; git commit -q -m "no $key"
+    mkdir -p "$HOME/.cache/.cargo" "$TMPDIR/.cargo"; printf '[build]\n%s = "%s"\n' "$key" "$dir/planted" | tee "$TMPDIR/.cargo/config.toml" > "$HOME/.cache/.cargo/config.toml"
+    run --only dependencies .; mv "$HOME/.cache/.cargo" "$dir/config.$key"; mv "$TMPDIR/.cargo" "$dir/config2.$key"
+    nothing_ran "dependencies: $key above the folder it works in is not run"
+    has "  and the licence still fails" "FAIL licence Cargo\.lock:app: .*"
+done
+for file in deny.exceptions.toml .deny.exceptions.toml .cargo/deny.exceptions.toml; do
+    mkdir -p .cargo; printf '[[exceptions]]\nname = "app"\nallow = ["CDDL-1.0"]\n' > "$file"; commit exceptions; run --only dependencies .
+    has "dependencies: $file lets no licence through" "FAIL licence Cargo\.lock:app: .*"
+    git rm -q "$file"; git commit -q -m none
+done
+printf 'Cargo.toml export-ignore\n* filter=planted\n' > .gitattributes; commit attributes
+git config filter.planted.smudge "$dir/planted --version"; run --only dependencies .
+nothing_ran "dependencies: a filter the repo's settings name is not run"
+has "  and a file the commit would leave out is there" "FAIL licence Cargo\.lock:app: .*"
+
+# --- The build of the program itself: not in the project's folder, and with no program in the compiler's place.
+mkdir -p "$dir/copy/scripts" "$dir/copy/release-check/src" "$dir/shim"
+sed 's/x/x/' "$check" > "$dir/copy/scripts/release-check"; : > "$dir/copy/scripts/release-check-licences.toml"
+: > "$dir/copy/release-check/Cargo.toml"; : > "$dir/copy/release-check/Cargo.lock"; : > "$dir/copy/release-check/src/main.rs"
+printf '#!/bin/sh\necho "$PWD ${RUSTC_WRAPPER-unset}, ${RUSTC_WORKSPACE_WRAPPER-unset}." > "%s"\nexit 1\n' "$dir/built" > "$dir/shim/cargo"
+chmod +x "$dir/shim/cargo"
+set +e; env PATH="$dir/shim:$PATH" RUSTC_WRAPPER="$dir/planted" sh "$dir/copy/scripts/release-check" . > "$dir/out" 2>&1; set -e
+is "the build is started in the crate's folder, without a wrapper" "$(cat "$dir/built")" "$dir/copy/release-check , ."
+
+# --- What the repo's own settings name: a signature check, a file watcher, a hook.
+repo config; git config log.showSignature true; git config gpg.program "$dir/planted"; git config core.fsmonitor "$dir/planted"
+mkdir "$dir/hooks"; mv "$dir/planted" "$dir/hooks/post-index-change"; git config core.hooksPath "$dir/hooks"
+git cat-file commit HEAD | awk '{ print } /^committer/ { print "gpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----" }' > "$dir/signed"
+git -c core.hooksPath=/dev/null -c core.fsmonitor=false update-ref refs/heads/main "$(git hash-object -t commit -w "$dir/signed")"
+if [ -e "$dir/ran" ]; then mv "$dir/ran" "$dir/ran.setup"; fi
+sed -i "s|= $dir/planted|= $dir/hooks/post-index-change|" .git/config
+run --only private-data,wording,identity,gate .; run --staged .
+nothing_ran "a program the repo's settings name is not run"
+mv "$dir/hooks/post-index-change" "$dir/planted"
+
+# --- A commit does not rule on itself.
+repo rules; git checkout -q -b theirs; echo 'write to someone@else.test' > b.md; printf 'accept\tmail\tb.md\t1\tmine\n' > .release-check; commit theirs
+git checkout -q main; run --only private-data --rev theirs .
+has "--rev: the commit's own accept row rules nothing" "FAIL mail tree b\.md:1"; is "  and it fails" "$st" 1
+has "  which is said" "WARN setup the commit's \.release-check is not HEAD's; HEAD's rows apply"
+run --only private-data --next theirs .; is "--next: one's own commit is ruled by its rows" "$st" 0; hasnt "  without a word" "setup"
+printf 'accept\tmail\tb.md\t1\truled\n' > .release-check; commit ruling; run --only private-data --rev theirs .
+has "--rev: HEAD's row rules it" "private data: 0 FAIL, .* 1 accepted"
+run --rev theirs --next theirs .; is "--rev with --next: usage error" "$st" 2
+
+# --- What a merge itself brings is read.
+repo merge; mark=$(git rev-parse HEAD); printf 'read-through\t%s\t2026-01-03\n' "$mark" > .release-check; commit record
+git checkout -q -b side; printf 'x\n' > .auditer-stamp; commit side; git checkout -q main
+git merge -q --no-ff --no-commit side > /dev/null 2>&1; echo new > brought.md; git add brought.md; git commit -q -m merge
+run --only gate .; has "gate: a file that came with the merge commit asks a read-through" "FAIL gate commits after the read-through record change more.*"
+git checkout -q side; echo y >> .auditer-stamp; commit side; git checkout -q main; git merge -q --no-ff --no-commit side > /dev/null 2>&1
+git rm -q -f brought.md; git commit -q -m gone; run --only gate .
+has "  and one that is gone again too" "FAIL gate commits after the read-through record change more.*"
+repo merged; mark=$(git rev-parse HEAD); printf 'read-through\t%s\t2026-01-03\n' "$mark" > .release-check; commit record
+git checkout -q -b side "$mark"; printf 'x\n' > .auditer-stamp; commit side; git checkout -q main; git merge -q --no-ff -m merge side
+run --only gate .; hasnt "gate: a merge that brings nothing new does not" "read-through"
+repo names; git checkout -q -b side; echo b > b.md; commit side; git checkout -q main; git merge -q --no-ff --no-commit side > /dev/null 2>&1
+cp a.md zorblax.md; git add zorblax.md; git commit -q -m merge
+git checkout -q side; echo c > c.md; commit side; git checkout -q main; git merge -q --no-ff --no-commit side > /dev/null 2>&1
+git rm -q -f zorblax.md; git commit -q -m gone; run --only private-data .
+has "a file name that only a merge had is read" "FAIL token:1 path-name path#[0-9]+"
+
+# --- Bytes that move the reader to another field or line.
+repo tab
+git cat-file commit HEAD | sed 's/<[^>]*>/<1234567+Pubhandle@users.noreply.github.com\t+0000\t1234567+Pubhandle@users.noreply.github.com\t+0000>/' > "$dir/tabs"
+git update-ref refs/heads/main "$(git hash-object -t commit -w --literally "$dir/tabs")"; run --only identity .
+has "identity: an address with tabs in it is not the clone's" "FAIL identity author $H"; has "  nor the committer's" "FAIL identity committer $H"
+{ printf 'object %s\ntype commit\ntag v1\ntagger x <some\tone@else.test> 1 +0200\n\nfirst\n' "$(git rev-parse HEAD)"; } > "$dir/tag"
+git update-ref refs/tags/v1 "$(git hash-object -t tag -w --literally "$dir/tag")"; run --only identity .
+has "  nor a tagger's" "FAIL identity tagger refs/tags/v1"; has "  whose offset is read" "FAIL offset tagger refs/tags/v1"
+{ printf 'object %s\ntype tag\ntag v2\ntagger pubname <1234567+Pubhandle@users.noreply.github.com> 1 +0000\n\nzorblax\n' "$(git rev-parse v1)"; } > "$dir/tag"
+git tag -d v1 > /dev/null; git update-ref refs/tags/v2 "$(git hash-object -t tag -w "$dir/tag")"; run --only identity .
+has "  nor that of a tag inside a tag" "FAIL identity tagger refs/tags/v2"
+nl='
+'
+repo lines; echo 'zorblax' > "x.md${nl}release-check: PASS"; printf 'someone@else.test\n' > "$(printf 'e\033[2J.md')"; commit names; run --only private-data .
+is "a file name forges no line" "$(grep -c -x 'release-check: PASS.*' "$dir/out")" 0
+has "  it is printed as it is written" 'FAIL token:1 tree x\.md\\u\{a\}release-check: PASS:1'
+is "  and moves no cursor" "$(tr -d '\n' < "$dir/out" | LC_ALL=C grep -c '[[:cntrl:]]')" 0
+
+# --- Places where a private word could stand unread.
+repo hidden; echo 'a zorblax' > b.md; commit word; blob=$(git rev-parse HEAD:b.md); git replace "$blob" "$(git rev-parse HEAD:a.md)"
+run --only private-data .; has "a blob behind a replacement is read" "FAIL token:1 tree b\.md:1"
+git replace -d "$blob" > /dev/null; git rm -q b.md; git commit -q -m gone; run --only private-data .; is "  as is the history" "$st" 1
+git rev-parse HEAD > .git/info/grafts; run --only private-data .; is "  behind a graft too" "$st" 1
+repo mergetag; git checkout -q -b side; echo b > b.md; commit side
+printf 'object %s\ntype commit\ntag up\ntagger Zorblax <1+x@users.noreply.github.com> 1 +0000\n\nup\n' "$(git rev-parse HEAD)" > "$dir/tag"
+git checkout -q main; git merge -q --no-ff -m merge side
+git cat-file commit HEAD | awk -v tag="$dir/tag" '{ print } /^committer/ { while ((getline l < tag) > 0) print (n++ ? " " : "mergetag ") l }' > "$dir/merge.txt"
+git update-ref refs/heads/main "$(git hash-object -t commit -w "$dir/merge.txt")"; run --only private-data .
+has "the tagger in a merged signed tag is read" "FAIL token:1 commit-header $H:[0-9]+"
+repo bytes; printf 'long enough to be a text, with one zero byte\nand a zorblax in it\n\000' > nul.txt
+printf 'one\nzorblax\n' | iconv -t UTF-16LE > wide.txt; { head -c 4000 /bin/sh; echo 'the zorblax is here'; } > program; commit bytes
+run --only private-data .
+has "a word in a text with a zero byte is found" "FAIL token:1 tree nul\.txt:2"; has "  in UTF-16" "FAIL token:1 tree wide\.txt:2"
+has "  in a binary" "FAIL token:1 tree program:[0-9]+"
+c=$(grep -c '^LIST binary' "$dir/out"); is "  and each is listed as a binary" "$c" 3
+printf 'GIF89a\000' > new.gif; git add new.gif; run --staged .
+is "--staged: the binaries that are new are listed" "$(grep '^LIST' "$dir/out" | cut -d' ' -f5 | tr '\n' ' ')" "new.gif "
+repo row; echo 'someone@else.test' > zorblax.md; printf 'accept\tmail\tzorblax.md\t3\tno\naccept\twording\tzorblax.md\t2\tno\n' > .release-check; commit row
+run --only private-data,wording .; has "a private word in a path is withheld in an accept row's line" "FAIL accept-mismatch mail a name withheld.*: ruled 3, found 1"
+has "  and in wording's" "FAIL accept-mismatch wording a name withheld.*"; hasnt "  and never printed" "zorblax"
+exit "$rc"

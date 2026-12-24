@@ -14,8 +14,6 @@ DOCS := $(filter-out %_handoff.md %_request.md,$(wildcard *.md)) $(wildcard docs
 	templates/standard.mk templates/standard.just templates/standard.toml templates/check-standard.sh templates/commit-msg.sh
 WIDTH := 128
 VERSION := $(shell cat VERSION)
-# The hook recipe of a build file: its `hook:` line and the indented lines below it (2.18.0).
-HOOK_AWK := '/^hook:/ { on = 1; print; next } on && /^[^ \t]/ { exit } on'
 # PROFILE=code (default) | research: no spikes/, spike and test blocks stripped from
 # CLAUDE.md, width = 0 in standard.toml. README section "Profiles".
 PROFILE ?= code
@@ -94,6 +92,8 @@ adopt: ## copy templates into DEST, stamp the version; refuses to overwrite (MER
 	@test -z "$(MERGE)" || test "$(MERGE)" = 1 || { echo "adopt: MERGE must be 1 or unset, not $(MERGE)" >&2; exit 1; }
 	@test -z "$(RULES)" || test "$(ONLY)" != spikes || { echo "adopt: RULES does not go with ONLY=spikes" >&2; exit 1; }
 	@sh tools/adopt-rules.sh --check $(RULES)
+	@set --; for pair in $(ADOPT_SEL); do set -- "$$@" "$${pair#*:}" "$${pair#*:}.standard"; done; \
+	sh tools/dest-check.sh adopt "$(DEST)" "$$@" standard.just standard.just.standard Makefile docs/rules.md docs/rules.md.standard
 	@for pair in $(ADOPT_SEL); do \
 		dst="$(DEST)/$${pair#*:}"; \
 		if [ "$(MERGE)" = 1 ]; then \
@@ -111,11 +111,11 @@ ifeq ($(ONLY),spikes)
 	@echo "    spikes/README.md and drop '(profile: research)' from the stamp in the same commit"
 else
 	@c="$(DEST)/CLAUDE.md"; { [ "$(MERGE)" = 1 ] && [ -e "$$c.standard" ]; } && c="$$c.standard"; \
-	if [ "$(ONLY)" != tooling ]; then \
+	if [ "$(ONLY)" != tooling ]; then n=$$(mktemp); \
 		sed 's/<STANDARD_VERSION>/$(VERSION)$(if $(filter research,$(PROFILE)), (profile: research))/' "$$c" \
 		| awk -v keep=$(if $(filter research,$(PROFILE)),0,1) \
 		'/^<!-- profile:code -->$$/ { skip = !keep; next } /^<!-- \/profile -->$$/ { skip = 0; next } !skip' \
-		> "$$c.tmp" && cat "$$c.tmp" > "$$c"; rm -f "$$c.tmp"; \
+		> "$$n" && cat "$$n" > "$$c"; rm -f "$$n"; \
 		grep -qxF 'Standard: llm_slop_rules v$(VERSION)$(if $(filter research,$(PROFILE)), (profile: research))' "$$c" \
 		|| { echo "adopt: the stamp in $$c was not written" >&2; exit 1; }; fi
 	@if [ -e "$(DEST)/justfile" ] || [ -e "$(DEST)/Justfile" ]; then \
@@ -140,8 +140,8 @@ else
 		cp templates/Makefile "$(DEST)/Makefile" && echo "templates/Makefile -> $(DEST)/Makefile"; \
 	fi
 	@t="$(DEST)/standard.toml"; { [ "$(MERGE)" = 1 ] && [ -e "$$t.standard" ]; } && t="$$t.standard"; \
-	test "$(PROFILE)" != research || { sed 's/^# width = 128$$/width = 0/' "$$t" > "$$t.tmp" \
-		&& cat "$$t.tmp" > "$$t"; rm -f "$$t.tmp"; grep -qx 'width = 0' "$$t"; } \
+	test "$(PROFILE)" != research || { n=$$(mktemp); sed 's/^# width = 128$$/width = 0/' "$$t" > "$$n" \
+		&& cat "$$n" > "$$t"; rm -f "$$n"; grep -qx 'width = 0' "$$t"; } \
 		|| { echo "adopt: width = 0 was not written to $$t" >&2; exit 1; }; \
 	c="$(DEST)/CLAUDE.md"; { [ "$(MERGE)" = 1 ] && [ -e "$$c.standard" ]; } && c="$$c.standard"; \
 	sh tools/adopt-rules.sh "$(if $(filter tooling,$(ONLY)),,$$c)" "$$t" $(RULES); \
@@ -152,6 +152,8 @@ endif
 upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo edited the tooling
 	@test -n "$(DEST)" || { echo "upgrade: DEST=<repo root> is required" >&2; exit 1; }
 	@test -f "$(DEST)/CLAUDE.md" || { echo "upgrade: $(DEST)/CLAUDE.md missing" >&2; exit 1; }
+	@sh tools/dest-check.sh upgrade "$(DEST)" CLAUDE.md standard.toml standard.mk standard.just scripts/check-standard.sh \
+		scripts/commit-msg.sh docs/rules.md standard_handoff.md
 	@v=$$(grep -o '^Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v[0-9.]*' "$(DEST)/CLAUDE.md" | grep -o '[0-9][0-9.]*$$'); \
 	test -n "$$v" || { echo "upgrade: no stamp in $(DEST)/CLAUDE.md; pre-1.0 repos use: make adopt ONLY=tooling DEST=..." >&2; exit 1; }; \
 	test "$$v" != "$(VERSION)" || { echo "upgrade: $(DEST) already at $(VERSION)"; exit 0; }; \
@@ -173,10 +175,6 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 	[ $$rk -ne 1 ] || [ "$(FORCE)" = 1 ] || { echo "upgrade: $$rd was edited (its sum does not match); a project's" \
 		"rules go in CLAUDE.md or DESIGN; FORCE=1 overwrites it" >&2; rc=1; }; \
 	[ $$rc -eq 0 ] || exit 1; \
-	hk=unchanged; for b in standard.mk standard.just; do \
-		[ -f "$(DEST)/$$b" ] || continue; \
-		[ "$$(awk $(HOOK_AWK) "$(DEST)/$$b")" = "$$(awk $(HOOK_AWK) templates/$$b)" ] || hk=changed; \
-	done; \
 	end=; if git rev-parse -q --verify "refs/tags/v$(VERSION)" >/dev/null 2>&1; then \
 		if git diff --quiet "v$(VERSION)" -- templates/; then end="v$(VERSION)"; \
 		else echo "upgrade: note: this checkout's templates differ from v$(VERSION) (changes not released yet); they are installed as they are, under that stamp"; fi; \
@@ -196,27 +194,25 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 	if [ -f "$(DEST)/standard.mk" ] || { [ ! -e "$(DEST)/justfile" ] && [ ! -e "$(DEST)/Justfile" ]; }; then \
 		cp templates/standard.mk "$(DEST)/standard.mk"; fi; \
 	if [ -f "$(DEST)/standard.just" ] || [ -e "$(DEST)/justfile" ] || [ -e "$(DEST)/Justfile" ]; then cp templates/standard.just "$(DEST)/standard.just"; fi; \
-	c="$(DEST)/CLAUDE.md"; sed -E 's/^(Standard: (llm_vibecoding_standard|llm_slop_rules) v)[0-9.]*/\1$(VERSION)/' "$$c" \
-		> "$$c.tmp" && cat "$$c.tmp" > "$$c"; rm -f "$$c.tmp"; \
+	hk=$$(cd "$(DEST)" && sh scripts/check-standard.sh --hook renew) \
+		|| { echo "upgrade: the hooks were not renewed (above)" >&2; exit 1; }; \
+	hk=$$(printf '%s\n' "$$hk" | sed 's/^/upgrade: /'); \
+	n=$$(mktemp); c="$(DEST)/CLAUDE.md"; \
+	sed -E 's/^(Standard: (llm_vibecoding_standard|llm_slop_rules) v)[0-9.]*/\1$(VERSION)/' "$$c" \
+		> "$$n" && cat "$$n" > "$$c"; rm -f "$$n"; \
 	grep -qE '^Standard: (llm_vibecoding_standard|llm_slop_rules) v$(subst .,\.,$(VERSION))([^0-9.]|$$)' "$$c" \
 		|| { echo "upgrade: tooling refreshed, but the stamp in $$c does not read v$(VERSION); set it by hand" >&2; \
 			exit 1; }; \
-	printf '%s\n' "$$df"; \
+	printf '%s\n%s\n' "$$df" "$$hk"; \
 	if [ -f "$(DEST)/standard_handoff.md" ]; then \
-		printf '\nStep 1 ran on %s (UTC) (`make upgrade`): tooling refreshed, stamp v%s -> v%s, hook recipe %s.\n%s\n%s\n%s\n' \
-			"$$(date -u +%F)" "$$v" '$(VERSION)' "$$hk" "$$mig" "$$df" \
+		printf '\nStep 1 ran on %s (UTC) (`make upgrade`): tooling refreshed, stamp v%s -> v%s.\n%s\n%s\n%s\n%s\n' \
+			"$$(date -u +%F)" "$$v" '$(VERSION)' "$$mig" "$$df" "$$hk" \
 			'Steps 2 onward still to do; the stamp no longer shows how far the docs are.' >> "$(DEST)/standard_handoff.md"; \
 		echo "upgrade: noted step 1 in $(DEST)/standard_handoff.md"; \
 		if command -v sha256sum >/dev/null 2>&1; then hs=$$(sha256sum < "$(DEST)/standard_handoff.md"); \
 		else hs=$$(shasum -a 256 < "$(DEST)/standard_handoff.md"); fi; \
 		echo "upgrade: standard_handoff.md now has sha256 $${hs%% *}; the note changed it, so make handoff-done takes this one"; \
 	fi; \
-	if [ -f "$(DEST)/standard_handoff.md" ]; then \
-		if [ $$hk = changed ]; then echo "upgrade: hook recipe changed since v$$v: handoff step 9 reinstalls the hooks"; \
-		else echo "upgrade: hook recipe unchanged since v$$v: handoff step 9 has nothing to do"; fi; \
-	elif [ $$hk = changed ]; then echo "upgrade: hook recipe changed since v$$v: move .git/hooks/pre-commit and" \
-		".git/hooks/commit-msg aside, then run the hook target again"; \
-	else echo "upgrade: hook recipe unchanged since v$$v: the installed hooks stay as they are"; fi; \
 	grep -qsE 'standard\.(mk|just)' "$(DEST)/Makefile" "$(DEST)/makefile" "$(DEST)/GNUmakefile" "$(DEST)/justfile" \
 		"$(DEST)/Justfile" || echo "upgrade: note: no build file here includes standard.mk or imports standard.just;" \
 		"nothing runs the tooling until one does" >&2; \
@@ -228,7 +224,9 @@ selftest: ## run every check against planted fixtures in a temp dir (needs git, 
 check: ## fail on non-ASCII, wide lines, bad shell syntax, shellcheck in shipped scripts, version mismatch, a relabelled name
 	@rc=0; \
 	sh -n templates/check-standard.sh templates/commit-msg.sh $(wildcard tools/*.sh tools/research/*.sh) || rc=1; \
-	if [ -f tools/names-check.sh ]; then sh tools/names-check.sh \
+	if [ -f tools/names-check.sh ]; then n=0; sh tools/names-check.sh || n=$$?; \
+		[ $$n -ne 3 ] || echo "check: note: project names were not checked (above)" >&2; \
+		[ $$n -eq 0 ] || [ $$n -eq 3 ] \
 		|| { echo "check: a tracked file names a relabelled project (lines above)" >&2; rc=1; }; fi; \
 	if [ -f DESIGN.md ]; then sh templates/check-standard.sh \
 		|| { echo "check: docs-check on this repo itself failed (above)" >&2; rc=1; }; fi; \

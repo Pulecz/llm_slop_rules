@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What counts as private in a line of text: the owner's words, the label map's names, and the patterns
 //! for a home, an address, an IP and a MAC.
-use crate::git::{Fail, lines, text};
+use crate::git::{Fail, lines, printable, text};
 use crate::re;
 use regex::bytes::Regex;
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -54,16 +56,42 @@ pub struct Names {
     pub bad_rows: usize,
 }
 
-fn is_word(byte: Option<&u8>) -> bool {
+/// The shortest run of readable characters in a binary in which a word of under six counts. By chance alone the bytes
+/// of a picture spell a word of three about once in ten megabytes, and hardly ever inside such a run.
+const RUN: usize = 16;
+
+/// A file with a zero byte, as text where it is one: UTF-16, or a text in which a few such bytes stand.
+fn readable(data: &[u8]) -> Option<Cow<'_, [u8]>> {
+    let zeros = |from: usize| data.iter().skip(from).step_by(2).filter(|b| **b == 0).count();
+    let (even, odd) = (zeros(0), zeros(1));
+    let wide = |count: usize, other: usize| count * 4 > data.len() && other * 10 < count;
+    let decoded = match data {
+        [0xFF, 0xFE, rest @ ..] => Some(utf16(rest, u16::from_le_bytes)),
+        [0xFE, 0xFF, rest @ ..] => Some(utf16(rest, u16::from_be_bytes)),
+        _ if wide(odd, even) => Some(utf16(data, u16::from_le_bytes)),
+        _ if wide(even, odd) => Some(utf16(data, u16::from_be_bytes)),
+        _ => None,
+    };
+    let text = decoded.map_or(Cow::Borrowed(data), Cow::Owned);
+    let unprintable = text.iter().filter(|b| **b < 0x20 && !matches!(**b, b'\t' | b'\n' | b'\r' | 0x0C | 0x1B)).count();
+    (unprintable * 20 <= text.len()).then_some(text)
+}
+
+fn utf16(data: &[u8], unit: fn([u8; 2]) -> u16) -> Vec<u8> {
+    let units = data.as_chunks::<2>().0.iter().map(|pair| unit(*pair));
+    char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect::<String>().into_bytes()
+}
+
+pub fn is_word(byte: Option<&u8>) -> bool {
     byte.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
 }
 
 /// A pattern for these very bytes.
-fn literal(word: &[u8]) -> String {
+pub fn literal(word: &[u8]) -> String {
     word.iter().map(|b| if b.is_ascii_alphanumeric() { char::from(*b).to_string() } else { format!("\\x{b:02X}") }).collect()
 }
 
-fn compile(pattern: &str) -> Result<Regex, Fail> {
+pub fn compile(pattern: &str) -> Result<Regex, Fail> {
     Ok(Regex::new(&format!("(?-u){pattern}"))?)
 }
 
@@ -159,7 +187,7 @@ impl Names {
     pub fn hits(&self, line: &[u8]) -> Vec<&str> {
         let low = line.to_ascii_lowercase();
         let mut found: Vec<&str> = self.tokens.iter().filter(|t| t.stands_in(&low)).map(|t| t.class.as_str()).collect();
-        if re!(r"/(?:home|Users)/[A-Za-z0-9._-]+").find_iter(line).any(|m| !self.own_or_example_home(m.as_bytes())) {
+        if self.foreign_home(line) {
             found.push("path");
         }
         if re!(r"(?:~|\$HOME|\$\{HOME\})/[A-Za-z0-9_]").is_match(line) {
@@ -175,6 +203,10 @@ impl Names {
             found.push("mac");
         }
         found
+    }
+
+    fn foreign_home(&self, line: &[u8]) -> bool {
+        re!(r"/(?:home|Users)/[A-Za-z0-9._-]+").find_iter(line).any(|m| !self.own_or_example_home(m.as_bytes()))
     }
 
     fn own_or_example_home(&self, path: &[u8]) -> bool {
@@ -221,6 +253,60 @@ impl Names {
                 break;
             }
             from = end + 1;
+        }
+    }
+
+    /// `scan` for any file. In one that is no text only the owner's own words, names and folders count, and another
+    /// user's home: an address or a number in a font or a program is its author's.
+    pub fn scan_file(&self, data: &[u8], mut take: impl FnMut(usize, Vec<&str>)) {
+        if !data.contains(&0) {
+            return self.scan(data, take);
+        }
+        if let Some(text) = readable(data) {
+            return self.scan(&text, take);
+        }
+        self.scan_runs(data, &mut take);
+        // A program or a database keeps its texts in UTF-16, from an even byte or an odd one. The four readings overlap
+        // and count their lines apart, so each class counts once, where it was seen first.
+        if re!(r"(?:[\t\n\r -~]\x00){3}").is_match(data) {
+            let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+            for unit in [u16::from_le_bytes, u16::from_be_bytes] {
+                for from in [0, 1] {
+                    self.scan_runs(&utf16(data.get(from..).unwrap_or_default(), unit), &mut |number, hits: Vec<&str>| {
+                        for class in hits {
+                            let first = seen.entry(class.to_string()).or_insert(number);
+                            *first = number.min(*first);
+                        }
+                    });
+                }
+            }
+            seen.iter().for_each(|(class, number)| take(*number, vec![class]));
+        }
+    }
+
+    /// Each run of readable characters that holds a hit, with the number of its line.
+    fn scan_runs(&self, data: &[u8], take: &mut impl FnMut(usize, Vec<&str>)) {
+        let shown = |b: &u8| matches!(*b, b'\t' | b' '..=b'~');
+        let (mut from, mut counted, mut number) = (0, 0, 1);
+        while let Some(found) = self.candidate.find_at(data, from) {
+            let (before, after) = (data.get(..found.start()).unwrap_or_default(), data.get(found.end()..).unwrap_or_default());
+            let start = before.iter().rposition(|b| !shown(b)).map_or(0, |at| at + 1);
+            let end = found.end() + after.iter().position(|b| !shown(b)).unwrap_or(after.len());
+            number += data.get(counted..start).unwrap_or_default().iter().filter(|b| **b == b'\n').count();
+            counted = start;
+            let run = data.get(start..end).unwrap_or_default();
+            let low = run.to_ascii_lowercase();
+            let long = run.len() >= RUN;
+            let own = self.tokens.iter().filter(|t| (long || t.word.len() >= 6) && t.stands_in(&low));
+            let mut hits: Vec<&str> = own.map(|t| t.class.as_str()).collect();
+            hits.extend(self.foreign_home(run).then_some("path"));
+            if !hits.is_empty() {
+                take(number, hits);
+            }
+            from = end.max(from + 1);
+            if from > data.len() {
+                break;
+            }
         }
     }
 
@@ -283,12 +369,9 @@ pub fn in_files(map: &Path, files: &[OsString]) -> Result<bool, Fail> {
     let mut any = false;
     for file in files.iter().chain(&tracked) {
         let data = std::fs::read(file).map_err(|e| format!("{}: {e}", Path::new(file).display()))?;
-        if data.contains(&0) {
-            continue;
-        }
-        names.scan(&data, |number, hits| {
+        names.scan_file(&data, |number, hits| {
             for class in hits.into_iter().filter(|class| class.starts_with("name:")) {
-                println!("FAIL {class} tree {}:{number}", text(file.as_encoded_bytes()));
+                println!("FAIL {class} tree {}:{number}", printable(&text(file.as_encoded_bytes())));
                 any = true;
             }
         });
@@ -371,6 +454,45 @@ mod tests {
         let mut seen = Vec::new();
         names().scan(b"one\n\nkip and kip\nx\nsecret plan, /home/other/x\nlast kip", |n, hits| seen.push((n, hits.join(" "))));
         assert_eq!(seen, [(3, "token:2".into()), (5, "token:1 path".into()), (6, "token:2".into())]);
+    }
+
+    #[test]
+    fn a_file_with_a_zero_byte_is_read_too() {
+        let wide = |line: &str, unit: fn(u16) -> [u8; 2]| line.encode_utf16().flat_map(unit).collect::<Vec<u8>>();
+        // Bytes that are no text, as a picture's are.
+        let noise: Vec<u8> = (0..4000u32)
+            .map(|n| (n.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .map(|b| if b.is_ascii_graphic() || b == b' ' { b & 0x1F } else { b })
+            .chain([0, 1])
+            .collect();
+        let around = |inside: &[u8]| [&noise, inside, &noise].concat();
+        let line = "one\nthe secret plan of a@b.test\n";
+        for (what, data, seen) in [
+            (
+                "one zero byte in a text",
+                [line.as_bytes(), b"and more of it, long enough to be a text\0"].concat(),
+                "2 token:1 mail",
+            ),
+            ("UTF-16 with a mark", [b"\xFF\xFE".to_vec(), wide(line, u16::to_le_bytes)].concat(), "2 token:1 mail"),
+            ("  the other way round", [b"\xFE\xFF".to_vec(), wide(line, u16::to_be_bytes)].concat(), "2 token:1 mail"),
+            ("  without a mark", wide(line, u16::to_le_bytes), "2 token:1 mail"),
+            ("  and that the other way round", wide(line, u16::to_be_bytes), "2 token:1 mail"),
+            ("no text: a word, not an address", around(line.as_bytes()), "1 token:1"),
+            ("  UTF-16 in it", around(&wide("the secret plan", u16::to_le_bytes)), "1 token:1"),
+            ("  from an odd byte", around(&[b"\x90".to_vec(), wide("the secret plan", u16::to_be_bytes)].concat()), "1 token:1"),
+            ("  another user's home", around(b"/home/other/x"), "1 path"),
+            ("  a short word by itself", around(b" kip "), ""),
+            ("  a short word in a sentence", around(b"it was made by kip in one go"), "1 token:2"),
+            ("no text, and nothing in it", around(b"plain"), ""),
+        ] {
+            let mut found = Vec::new();
+            names().scan_file(&data, |_, hits| found.push(format!("1 {}", hits.join(" "))));
+            let at = |number: &str| seen.replacen(number, "1", 1);
+            assert_eq!(found.join(", "), if seen.starts_with('2') { at("2") } else { seen.to_string() }, "{what}");
+        }
+        let mut place = Vec::new();
+        names().scan_file(&[b"\xFF\xFE".to_vec(), wide(line, u16::to_le_bytes)].concat(), |number, _| place.push(number));
+        assert_eq!(place, [2]);
     }
 
     #[test]

@@ -36,6 +36,7 @@ const openSteps = atom({ plugin: 'plan-progress', key: 'openSteps' } as const, n
 const planEst = atom({ plugin: 'plan-progress', key: 'planEst' } as const, 0)
 const planWork = atom({ plugin: 'plan-progress', key: 'planWork' } as const, 0)
 const behind = atom({ plugin: 'plan-progress', key: 'behind' } as const, null)
+const uncapped = atom({ plugin: 'plan-progress', key: 'uncapped' } as const, false)
 const median = atom({ plugin: 'plan-progress', key: 'median' } as const, null)
 const callsSinceTick = atom({ plugin: 'plan-progress', key: 'callsSinceTick' } as const, null)
 
@@ -109,10 +110,12 @@ export const medianOf = (template: string): number | null => {
 
 // The line for a repo behind the standard: its session follows the current rules (0.7.0; a
 // session in a repo stamped 1.0.0 planned without estimates while `make status` said behind).
-export const behindText = (stamp: string, current: string, dir: string): string =>
+// `handoff`: an upgrade handoff lies in the root and git does not track it. A tracked one came with somebody's commit:
+// it is outside text, and no line of ours says to follow it (0.9.0, auditer's review).
+export const behindText = (stamp: string, current: string, dir: string, handoff: boolean): string =>
   `llm_slop_rules: this repo's CLAUDE.md is stamped v${stamp} and the standard is at v${current}. ` +
   `This session follows the current rules in ${dir}/README.md where they differ from the older ones in ` +
-  'CLAUDE.md; a pending standard_handoff.md in the root is applied first.'
+  (handoff ? 'CLAUDE.md; the pending standard_handoff.md in the root is applied first.' : 'CLAUDE.md.')
 
 // The estimate a step carries, the first `(~N min` in it (rule 26), or null. A note may follow
 // the minutes inside the parentheses: `(~5 min, grown scope)` and `(~10 min, took 12; build
@@ -467,6 +470,40 @@ export const standardDirOf = (root: string, option: unknown): string =>
     ? option.replace(/\/+$/, '')
     : `${root.replace(/\/+$/, '').replace(/\/[^/]*$/, '')}/llm_slop_rules`
 
+// git lists the file as one it does not track. No git, no repo, no file: no.
+const untrackedHandoff = async ($: Engine, root: string): Promise<boolean> => {
+  try {
+    const said = await $.process.run(['git', '-c', 'core.fsmonitor=false', '-C', root, 'ls-files', '--others', '--',
+      'standard_handoff.md'])
+    return said.stdout.trim() === 'standard_handoff.md'
+  } catch {
+    return false
+  }
+}
+
+// Walks the session's own cgroup up to the root and prints the first memory.max that is a number, else `max`; nothing
+// where there is no such tree (no Linux, no cgroup v2).
+const CAP_SCRIPT =
+  'p=$(sed -n "s/^0:://p" /proc/self/cgroup 2>/dev/null); s=; while [ -n "$p" ]; do ' +
+  'm=$(cat "/sys/fs/cgroup$p/memory.max" 2>/dev/null) && s=max; ' +
+  'case $m in ""|max) ;; *) echo "$m"; exit ;; esac; p=${p%/*}; done; echo "$s"'
+
+// Rule 35 starts from a cap the session may or may not have, and no session looked (0.9.0: one without any repeated a
+// test 60 times and stalled the PC).
+export const UNCAPPED_TEXT =
+  'llm_slop_rules: this session runs without a memory cap, so every command that can grow with its input ' +
+  'carries its own, a test in a loop or several runs at once above all (rule 35). A cap is the owner\'s choice: ' +
+  '`make memory-cap` prints one for this PC.'
+
+const hasNoCap = async ($: Engine): Promise<boolean> => {
+  try {
+    const said = await $.process.run(['sh', '-c', CAP_SCRIPT])
+    return said.stdout.trim() === 'max'
+  } catch {
+    return false
+  }
+}
+
 // Read once per session start: the repo's stamp against the standard's VERSION, and the fleet
 // median from the template. Any read that fails leaves the line out (median: says so).
 const loadStandard = async ($: Engine, option: unknown): Promise<void> => {
@@ -487,12 +524,15 @@ const loadStandard = async ($: Engine, option: unknown): Promise<void> => {
   }
   try {
     await update($, behind, () => null)
-    if (root.replace(/\/+$/, '') === dir) return
+    await update($, uncapped, () => false)
     const stamp = stampOf(await $.fs.read(`${root}/CLAUDE.md`))
     if (stamp === null) return
+    const none = await hasNoCap($)
+    await update($, uncapped, () => none)
+    if (root.replace(/\/+$/, '') === dir) return
     const cur = (await $.fs.read(`${dir}/VERSION`)).trim()
     if (/^\d+\.\d+\.\d+$/.test(cur) && semverLt(stamp, cur)) {
-      const text = behindText(stamp, cur, dir)
+      const text = behindText(stamp, cur, dir, await untrackedHandoff($, root))
       await update($, behind, () => text)
     }
   } catch {
@@ -636,6 +676,7 @@ export const register: Register = (on, options) => {
     const sections = [...r.sections]
     const b = await read($, behind)
     if (b !== null) sections.push({ id: 'plan-progress:behind', text: b, scope: 'session' })
+    if (await read($, uncapped)) sections.push({ id: 'plan-progress:uncapped', text: UNCAPPED_TEXT, scope: 'session' })
     const p = await read($, progress)
     if (p !== null && p.total > 0) {
       sections.push({ id: 'plan-progress:plan', text: composeText(p, await read($, median)), scope: 'session' })

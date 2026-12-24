@@ -80,7 +80,8 @@ RULES_MAX=45
 settings() { # settings <sh|list|get> [section.key]
     r=; [ -f standard.toml ] && r=standard.toml
     g=; [ -f "$STANDARD_GLOBAL" ] && g=$STANDARD_GLOBAL
-    awk -v mode="$1" -v want="${2:-}" -v repo="$r" -v global="$g" -v gpath="$STANDARD_GLOBAL" -v RULES_MAX="$RULES_MAX" \
+    awk -v mode="$1" -v want="${2:-}" -v ram="$(ram_kb)" -v repo="$r" -v global="$g" -v gpath="$STANDARD_GLOBAL" \
+        -v RULES_MAX="$RULES_MAX" \
         -v gitaud="$(git config --path standard.auditer 2>/dev/null)" '
     function err(where, msg) { printf "check: settings: %s: %s\n", where, msg > "/dev/stderr"; bad = 1 }
     function ltrim(s) { sub(/^[ \t]+/, "", s); return s }
@@ -223,7 +224,7 @@ settings() { # settings <sh|list|get> [section.key]
             "close.next_spike bool true both ~ ~|close.commits enum list both list,count,off ~|" \
             "close.failures bool true both ~ ~|close.estimates enum steps both steps,total,off ~|" \
             "disk_free.note_below space 10% both ~ ~|leftovers.report_over size 1G both ~ ~|" \
-            "tmpfs.note_over space 80% both ~ ~|tmpfs.scratchpad_over size 1G both ~ ~|auditer.path str ~ global ~ ~|" \
+            "tmpfs.note_over space 25% both ~ ~|tmpfs.scratchpad_over size 1G both ~ ~|auditer.path str ~ global ~ ~|" \
             "memory.probe_cap size 2G both ~ ~|memory.suite_cap size 8G both ~ ~|todo_human.queue titles ~ both ~ ~|" \
             "rules.adopted rules all both ~ ~|rules.opt_in rules ~ repo ~ ~", row, "|")
         for (i = 1; i <= nk; i++) {
@@ -257,7 +258,11 @@ settings() { # settings <sh|list|get> [section.key]
             else if (("global", k) in VAL) { v = VAL["global", k]; s = SRC["global", k] }
             else if (k == "auditer.path" && gitaud != "") {
                 v = gitaud; s = "git config standard.auditer, the old place"; oldgit = 1 }
-            else { v = DEF[k]; s = "" }
+            else {
+                v = DEF[k]; s = ""
+                # The default cap of a suite is a quarter of the RAM where that is less than 8G (2.39.0).
+                if (k == "memory.suite_cap" && ram > 0) { q = int(ram / 4194304 + 0.5); if (q < 1) q = 1; if (q < 8) v = q "G" }
+            }
             FIN[k] = v; FSRC[k] = s
         }
         if (mode == "get") { print FIN[want]; exit 0 }
@@ -278,12 +283,51 @@ settings() { # settings <sh|list|get> [section.key]
         if (oldgit) print "settings: git config standard.auditer is the old place: [auditer] path in " gpath
     }'
 }
+# --memory-cap (`make memory-cap`, rule 35, 2.39.0): an optional memory cap for Claude Code's sessions, worked out for
+# the PC it runs on: all sessions together 44 % of the RAM, one an eighth of it, at least 4 GB where that fits. It prints
+# a slice file and an alias, and writes nothing. In the alias, `--slice` puts every session under the slice's limit;
+# `OOMPolicy=continue` keeps a session alive when one of its commands is killed at the cap, where systemd's default ends
+# all of it. Both measured with small caps on systemd 262. `--expand-environment=no` (systemd 254 and newer) hands a
+# prompt over as it is: systemd-run fills in `$HOME` and `${x}` in the arguments by itself, also inside single quotes.
+memory_cap() {
+    kb=$(ram_kb)
+    if [ -z "$kb" ] || ! command -v systemd-run >/dev/null 2>&1; then
+        echo "memory-cap: no systemd here, so no cap can be set; a run measures its peak instead (rule 35)" >&2; return 1; fi
+    suite=$(settings get memory.suite_cap) || return 1
+    opts=' -p MemorySwapMax=0 -p OOMPolicy=continue'
+    case $(systemd-run --help 2>/dev/null) in *--expand-environment*) opts=" --expand-environment=no$opts" ;; esac
+    slice=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/claude.slice
+    login=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7); login=${login:-${SHELL:-}}
+    case ${login##*/} in
+        zsh) rc="$HOME/.zshrc" ;; fish) rc="$HOME/.config/fish/config.fish" ;; *) rc="$HOME/.bashrc" ;;
+    esac
+    awk -v kb="$kb" -v suite="$suite" 'BEGIN {
+        gb = kb / 1048576; all = int(gb * 0.88 + 0.5) / 2; if (all >= 4) all = int(gb * 0.44 + 0.5)
+        one = int(gb / 8 + 0.99); if (one < 4) one = 4; if (one > all) one = all - 0.5
+        printf "%.0f %s %s %s\n", gb, size(one), size(all), suite }
+        function size(g) { return g == int(g) ? g "G" : g * 1024 "M" }' | {
+        read -r gb one all suite
+        printf '%s\n' "# An optional memory cap for Claude Code on this PC with $gb GB of RAM (rule 35). Nothing was written." \
+            "# One session $one, all sessions together $all, a test suite $suite. What needs more is killed, not the desktop." \
+            "" "# 1. $slice, a new file:" "[Unit]" "Description=Claude Code sessions and what they start" "" "[Slice]" \
+            "MemoryMax=$all" "MemorySwapMax=0" "" "# 2. one line in $rc:" \
+            "alias claude='systemd-run --user --scope --quiet --slice=claude.slice -p MemoryMax=$one$opts claude'" \
+            "" "# 3. systemctl --user daemon-reload, then a new terminal. Sessions that run now stay without a cap." \
+            "# When all sessions together reach $all, the kernel ends the largest process among them, whoever is at fault."
+    }
+}
+# The RAM in KB, empty where the kernel does not say it this way. STANDARD_MEMINFO is the selftest's fixture.
+ram_kb() {
+    mi=${STANDARD_MEMINFO:-/proc/meminfo}
+    [ ! -r "$mi" ] || awk '/^MemTotal:/ { print $2 }' "$mi"
+}
 # --handoff-done FILE SHA (`make handoff-done`, rules 23 and 24, 2.32.0): removes an applied handoff only when
 # its sha256 is still the one taken at the read it was applied from. A compaction re-attaches file contents as
 # snapshots, and a sender rewrites its handoff without telling the receiver: an adopter's session applied a stale
 # copy of a rewritten handoff and removed the file, which held three asks nothing else held. FILE is a
 # `*_handoff.md` or `*_request.md` in this directory; a missing SHA, another name or a changed file is refused,
 # exit 1, and the file kept; a match prints the file's first line and removes it.
+sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d ' ' -f 1; }
 handoff_done() {
     f=${1:-}; want=${2:-}
     [ -n "$f" ] && [ -n "$want" ] || {
@@ -295,8 +339,7 @@ handoff_done() {
         *) echo "handoff-done: $f is not a *_handoff.md or *_request.md" >&2; return 1 ;;
     esac
     [ -f "$f" ] || { echo "handoff-done: no $f here" >&2; return 1; }
-    if command -v sha256sum >/dev/null 2>&1; then now=$(sha256sum < "$f"); else now=$(shasum -a 256 < "$f"); fi
-    now=${now%% *}; how=
+    now=$(sha256 < "$f"); how=
     if [ "$now" != "$want" ] && [ "$f" = standard_handoff.md ]; then
         # 2.35.0 (an adopter's report back): `make upgrade`, step 1, appends its note after the read, so the read's
         # sha256 also matches the file without it: from the blank line before `Step 1 ran on` to the end, every
@@ -315,9 +358,7 @@ handoff_done() {
                 print 0
             }' "$f")
         if [ "$k" -ge 1 ]; then
-            if command -v sha256sum >/dev/null 2>&1; then pre=$(head -n "$k" "$f" | sha256sum)
-            else pre=$(head -n "$k" "$f" | shasum -a 256); fi
-            [ "${pre%% *}" != "$want" ] || { now=$want; how=", read before make upgrade appended its note"; }
+            [ "$(head -n "$k" "$f" | sha256)" != "$want" ] || { now=$want; how=", read before make upgrade appended its note"; }
         fi
     fi
     [ "$now" = "$want" ] || {
@@ -328,9 +369,84 @@ handoff_done() {
     head -n 1 "$f"
     rm -- "$f"
 }
+# --hook make|just|renew (`make hook`, `just hook`, `make upgrade`; rule 17): writes the pre-commit and the commit-msg
+# hook. They hold the sha256 of the two scripts they start and refuse any other, since a branch of somebody else
+# brings its own scripts and a commit there ran them (2.39.0, auditer's review of the public copy). Run again it
+# accepts the scripts as they are now. A hook somebody wrote is never touched: `make` and `just` refuse, `renew`
+# (after an upgrade) names it. One of ours that was changed by hand is kept beside the new one as `<hook>.old`.
+quoted() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+hook_text() { # hook_text <pre-commit|commit-msg> <make|just> <old settings, as shell words> <sha256 of both scripts>
+    printf '#!/bin/sh\n# llm_slop_rules %s (installed by %s hook); git runs hooks from the repo root\n' \
+        "$([ "$1" = pre-commit ] && echo docs-check || echo 'tier 1 bound')" "$2"
+    printf '%s\n' \
+        'case "${GIT_INDEX_FILE:-/}" in /*) ;; *) GIT_INDEX_FILE=$PWD/$GIT_INDEX_FILE; export GIT_INDEX_FILE ;; esac'
+    [ "$1" = pre-commit ] || printf '%s\n' 'case "$1" in /*) msg=$1 ;; *) msg=$PWD/$1 ;; esac'
+    dir=./$(git rev-parse --show-prefix)
+    printf '[ -f %s ] || exit 0\ncd %s || exit 1\n' "$(quoted "${dir}scripts/check-standard.sh")" "$(quoted "$dir")"
+    printf "want='%s'\n" "$4"
+    printf '%s\n' 'sum() {' \
+        '    if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi < "$1" | cut -d " " -f 1; }' \
+        '[ "$(sum scripts/check-standard.sh) $(sum scripts/commit-msg.sh)" = "$want" ] || { echo \' \
+        "    '$1: check-standard.sh or commit-msg.sh in scripts/ changed, so none was run: read the change, then $2 hook' \\" \
+        "    'accepts it' >&2; exit 1; }"
+    if [ "$1" = commit-msg ]; then printf 'exec %ssh scripts/commit-msg.sh "$msg"\n' "${3:+env $3}"; return; fi
+    printf '%s\n' "$3sh scripts/check-standard.sh || exit \$?" \
+        "e=\$($3sh scripts/check-standard.sh --setting commits.email) || exit 1" 'if [ -n "$e" ]; then' \
+        '    [ "$(git config user.email)" = "$e" ] || { echo "pre-commit: commit as $e" >&2; exit 1; }' \
+        '    [ "$(date +%z)" = "+0000" ] || { echo "pre-commit: commit with TZ=UTC" >&2; exit 1; }' 'fi' \
+        'a=$(sh scripts/check-standard.sh --setting auditer.path) || exit 1' \
+        'if [ -z "$a" ]; then echo "pre-commit: fast pass skipped ([auditer] path unset; README \"Settings\")" >&2' \
+        'elif [ -d "$a/fuguhiki" ]; then PYTHONPATH="$a" python -P -m fuguhiki own fast --repo . || exit $?' \
+        'else echo "pre-commit: [auditer] path is $a, which holds no fuguhiki/" >&2; exit 1; fi'
+}
+hook() {
+    by=${1:-}
+    case $by in make|just|renew) ;; *) echo "hook: --hook takes make, just or renew" >&2; return 1 ;; esac
+    if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        [ "$by" = renew ] && { echo "hook: not a git work tree, none installed"; return 0; }
+        echo "hook: not a git work tree" >&2; return 1
+    fi
+    hooks=$(git rev-parse --git-path hooks); theirs=; ours=
+    for h in pre-commit commit-msg; do
+        [ -e "$hooks/$h" ] || [ -L "$hooks/$h" ] || continue
+        if [ ! -L "$hooks/$h" ] && sed -n 2p "$hooks/$h" | grep -qE '^# llm_[a-z_]+ .*[(]installed by (make|just) hook[)]'
+        then ours="$ours$h "; else theirs="$theirs$h "; fi
+    done
+    if [ "$by" = renew ]; then
+        [ -z "$theirs" ] || echo "hook: ${theirs}in $hooks written by hand, left as it is: its lines come from hook_text in" \
+            "scripts/check-standard.sh, and it should refuse scripts it does not know"
+        [ -n "$ours" ] || { [ -n "$theirs" ] || echo "hook: none installed"; return 0; }
+    elif [ -n "$theirs" ]; then
+        echo "hook: ${theirs}in $hooks written by hand; merge the lines of hook_text in scripts/check-standard.sh into it" >&2
+        return 1
+    else ours="pre-commit commit-msg "; mkdir -p "$hooks" || return 1; fi
+    # The old STANDARD_* variables a build file still sets go on into the hook; a renewal takes them from the hook.
+    vars=
+    for v in SKIP WIDTH TYPOGRAPHY CODE_UNICODE COMMIT_EMAIL FORK_BASE TIER1_FILES TIER1_LINES; do
+        eval "val=\${STANDARD_$v:-}"
+        [ -z "$val" ] || vars="${vars}STANDARD_$v=$(quoted "$val") "
+    done
+    [ "$by" != renew ] || [ ! -f "$hooks/pre-commit" ] || vars=$(sed -n \
+        "s/^\\(\\(STANDARD_[A-Z0-9_]*='[^']*' \\)*\\)sh scripts\\/check-standard.sh || exit .*/\\1/p" "$hooks/pre-commit")
+    sums="$(sha256 < scripts/check-standard.sh) $(sha256 < scripts/commit-msg.sh)" || return 1
+    for h in $ours; do
+        tool=$by
+        [ "$by" != renew ] || tool=$(sed -n '2s/.*(installed by \([a-z]*\) hook).*/\1/p' "$hooks/$h")
+        n=$hooks/$h.new.$$
+        hook_text "$h" "$tool" "$vars" "$sums" > "$n" && chmod +x "$n" || return 1
+        if [ -f "$hooks/$h" ] && [ "$(grep -v '^want=' "$hooks/$h")" != "$(grep -v '^want=' "$n")" ]; then
+            was=$hooks/$h.old; [ ! -e "$was" ] || was=$was.$(date +%s)
+            cp "$hooks/$h" "$was" && echo "hook: the $h before this one is kept as $was"
+        fi
+        mv -f "$n" "$hooks/$h" || return 1
+    done
+    echo "hook: $([ "$by" = renew ] && echo renewed || echo installed) ${ours}in $hooks for the scripts as they are now"
+}
 case "${1:-}" in
+    --hook) hook "${2:-}" || exit 1; exit 0 ;;
     --settings) settings list || exit 1; exit 0 ;;
     --setting) settings get "${2:-}" || exit 1; exit 0 ;;
+    --memory-cap) memory_cap || exit 1; exit 0 ;;
     --handoff-done) handoff_done "${2:-}" "${3:-}" || exit 1; exit 0 ;;
 esac
 settings=$(settings sh) || exit 1
@@ -476,7 +592,7 @@ if [ "${1:-}" = --progress ]; then
                 else if (cls == "wait") hw[h]++; else hu[h]++
                 if (cls == "unread") { u = word == "" ? "(blank)" : word; if (!(u in ucount)) uorder[++nu] = u
                     ucount[u]++; ulist[u] = add(ulist[u], id) }
-                if (out) continue
+                if (out) { if (cls == "open") { xo++; xr += was } else if (cls != "done") xw++; continue }
                 T++; WT += wt
                 if (cls == "done") { D++; WD += wt } else if (cls == "open") { O++; R += was }
                 else if (cls == "wait") { W++; for (x in kset) kc[x]++ } else U++
@@ -530,7 +646,9 @@ if [ "${1:-}" = --progress ]; then
             line = sprintf("Progress: %d of %d rows done (%d%%), %d%% by size; %d open", D, T, pct(D, T), pct(WD, WT), O)
             if (R) line = line " (" R " whose wait is over)"
             line = part(line ", " (W + 0) " waiting", U, "unread")   # always both counts (2.21.0)
-            if (nout) line = line "; " nout " heading" (nout > 1 ? "s" : "") " outside the total"
+            # What lies outside the total is named too (2.39.0, an adopter whose next version waited there read "0 open").
+            if (nout) line = line "; outside the total " (xo + 0) " open" (xr ? " (" xr " whose wait is over)" : "") ", " \
+                (xw + 0) " waiting (" nout " heading" (nout > 1 ? "s)" : ")")
             if (design == "yes") line = line "; " (X ? X : "no") " design item" (X == 1 ? "" : "s") " without a row"
             if (nwk) line = line "; walkthroughs " (wp + 0) " of " nwk " passed"
             print line
@@ -547,30 +665,35 @@ fi
 
 # Space (rule 35, 2.22.0): free space on the drive that holds the repo below [disk_free] note_below, and
 # /tmp held in memory (tmpfs; skipped when /tmp is on disk) used past [tmpfs] note_over, are notes, never
-# failures. A threshold is a percent of the drive or a size, 1024-based. One df each, under a millisecond.
-space_note() { # space_note <dir> <threshold> <free|used> <what> <setting>
-    df -Pk "$1" 2>/dev/null | awk -v t="$2" -v m="$3" -v what="$4" -v key="$5" '
+# failures. A threshold is a percent of the drive or a size, 1024-based. /tmp's is a percent of the RAM (2.39.0, an
+# adopter's handoff: a tmpfs is half the RAM, so 80 % of it left 37 GB of memory gone before any note, and no process
+# monitor shows them). One df each, under a millisecond.
+space_note() { # space_note <dir> <threshold> <free|used> <what> <setting> [<total in KB>]
+    df -Pk "$1" 2>/dev/null | awk -v t="$2" -v m="$3" -v what="$4" -v key="$5" -v ram="${6:-}" '
         function kb(s,    u) { u = substr(s, length(s)); s = substr(s, 1, length(s) - 1)
             return s * (u == "K" ? 1 : u == "M" ? 1024 : u == "G" ? 1048576 : 1073741824) }
         function hs(k) { return k >= 1073741824 ? sprintf("%.1fT", k / 1073741824) \
             : k >= 1048576 ? sprintf("%.1fG", k / 1048576) : sprintf("%.0fM", k / 1024) }
         NR == 2 && $2 > 0 {
+            if (ram != "") $2 = ram
             v = m == "free" ? $4 : $3; lim = t ~ /%$/ ? $2 * (t + 0) / 100 : kb(t)
             if ((m == "free" && v < lim) || (m != "free" && v > lim))
-                printf "check: note: %s: %s %s of %s (%d%%), %s %s \"%s\"\n", what, hs(v), m, hs($2), \
-                    100 * v / $2, (m == "free" ? "below" : "over"), key, t }' \
+                printf "check: note: %s: %s %s of %s%s (%d%%), %s %s \"%s\"\n", what, hs(v), m, hs($2), \
+                    (ram == "" ? "" : " of RAM"), 100 * v / $2, (m == "free" ? "below" : "over"), key, t }' \
         || fail "the space note's awk failed on $1 (above); the note was not given"
 }
 if want 'the space and memory notes' 35; then
 space_note . "$S_disk_free_note_below" free "the drive of this repo" "[disk_free] note_below"
-if [ -r /proc/mounts ] && awk '$2 == "/tmp" && $3 == "tmpfs" { f = 1 } END { exit !f }' /proc/mounts; then
-    tn=$(space_note /tmp "$S_tmpfs_note_over" used "/tmp, held in memory" "[tmpfs] note_over")
-    # With the /tmp note, the share of Claude Code's own temp root, its sessions' scratchpads and tool
-    # output (2.25.0, an adopter's handoff: 33 of 34 GB used there, counted by nothing as memory).
-    # STANDARD_CLAUDE_TMP names another root (the selftest's fixture). One du, under 0.1 s for 13 GB.
+# Claude Code's own temp root, its sessions' scratchpads and tool output, in /tmp or where CLAUDE_CODE_TMPDIR says.
+# STANDARD_CLAUDE_TMP names another root (the selftest's fixture).
+ct=${STANDARD_CLAUDE_TMP:-${CLAUDE_CODE_TMPDIR:-/tmp}/claude-$(id -u)}
+tmpfs=; [ -r /proc/mounts ] && tmpfs=$(awk '$2 == "/tmp" && $3 == "tmpfs" { print 1; exit }' /proc/mounts)
+if [ -n "$tmpfs" ]; then
+    tn=$(space_note /tmp "$S_tmpfs_note_over" used "/tmp, held in memory" "[tmpfs] note_over" "$(ram_kb)")
+    # With the /tmp note, the share of that root (2.25.0, an adopter's handoff: 33 of 34 GB used there, counted by
+    # nothing as memory). One du, under 0.1 s for 13 GB.
     if [ -n "$tn" ]; then
         printf '%s\n' "$tn"
-        ct=${STANDARD_CLAUDE_TMP:-/tmp/claude-$(id -u)}
         # The `?:` in parentheses: unparenthesized, the one-true-awk reads `>` in a printf's arguments as a
         # redirection and stops on a syntax error (2.31.0, found by the whole selftest run under it).
         if [ -d "$ct" ]; then
@@ -580,6 +703,25 @@ if [ -r /proc/mounts ] && awk '$2 == "/tmp" && $3 == "tmpfs" { f = 1 } END { exi
                 || fail "the temp root note's awk failed on $ct (above); the note was not given"
         fi
     fi
+fi
+# Scratchpads nothing was written into for a day, together over [leftovers] report_over (2.39.0, the same handoff: 285
+# of them held 10.3 GB, and each session looked at its own alone). Claude Code removes none when a session ends. The age
+# is that of the newest file: a folder's own date stays old while files inside it change. About 0.05 s for 12000 files.
+if [ -n "$(find "$ct" -prune -type d -user "$(id -u)" 2>/dev/null)" ]; then
+    { find "$ct"/*/*/scratchpad -xdev -type f -mmin -1440 2>/dev/null
+      echo; du -x -s -k "$ct"/*/*/scratchpad 2>/dev/null; } \
+        | D="$ct" awk -v t="$S_leftovers_report_over" '
+        BEGIN { d = ENVIRON["D"] }
+        function pad(p,    r) { r = substr(p, length(d) + 2); match(r, "^[^/]*/[^/]*"); return substr(r, 1, RLENGTH) }
+        $0 == "" { sizes = 1; next }
+        !sizes { if (index($0, d "/") == 1) busy[pad($0)] = 1; next }
+        { k = $1; sub(/^[0-9]+[ \t]+/, ""); if (!(pad($0) in busy)) { n++; sum += k } }
+        END { u = substr(t, length(t)); lim = t + 0
+            lim *= u == "K" ? 1 : u == "M" ? 1024 : u == "G" ? 1048576 : 1073741824
+            if (sum > lim) printf "check: note: %d scratchpads of Claude Code, idle for a day, hold %s in %s, over " \
+                "[leftovers] report_over \"%s\"; the owner removes them (rule 35)\n", n, \
+                (sum >= 1048576 ? sprintf("%.1fG", sum / 1048576) : sprintf("%.0fM", sum / 1024)), d, t }' \
+        || fail "the scratchpad note's awk failed on $ct (above); the note was not given"
 fi
 
 # Kernel OOM kills (rule 35, 2.25.0, an adopter's handoff: a session's probe filled the workstation's
@@ -592,14 +734,16 @@ if [ -n "${STANDARD_KERNEL_LOG:-}" ]; then klog=$(cat "$STANDARD_KERNEL_LOG")
 elif command -v journalctl >/dev/null 2>&1; then
     klog=$(journalctl _TRANSPORT=kernel --since -1d -q --no-pager -g 'oom-kill:' -o short-iso 2>/dev/null)
 else klog=; skip "no journalctl: kernel OOM kills not read (rule 35)"; fi
-printf '%s\n' "$klog" | awk '/oom-kill:/ && /constraint=CONSTRAINT_NONE/ {
+tmpkb=; [ -n "$tmpfs" ] && tmpkb=$(df -Pk /tmp 2>/dev/null | awk 'NR == 2 { print $3 }')
+printf '%s\n' "$klog" | awk -v tmpkb="$tmpkb" '/oom-kill:/ && /constraint=CONSTRAINT_NONE/ {
         task = "?"; mcg = "?"; n++
         if (match($0, /task_memcg=[^,]*/)) mcg = substr($0, RSTART + 11, RLENGTH - 11)
         if (match($0, /,task=[^,]*/)) task = substr($0, RSTART + 6, RLENGTH - 6)
         if (n <= 5) printf "check: note: %s: the kernel OOM killer ended %s in %s, the machine out of " \
             "memory; a run of a session here stops its step and gets a cap (rule 35)\n", $1, task, mcg }
     END { if (n > 5) printf "check: note: %d more such kills in the last day " \
-        "(journalctl _TRANSPORT=kernel --since -1d -g oom-kill:)\n", n - 5 }'
+        "(journalctl _TRANSPORT=kernel --since -1d -g oom-kill:)\n", n - 5
+        if (n && tmpkb != "") printf "check: note: /tmp, memory that no process shows, holds %.1fG now\n", tmpkb / 1048576 }'
 fi # the space and memory notes
 
 # [checks] skip (repo-relative paths; STANDARD_SKIP before 2.22.0): docs and code files this check never
@@ -678,13 +822,41 @@ grepin() { # grepin <list, a path a line> <grep arguments...>: grep over the lis
     gl=$1; shift
     (IFS=$nl; set -f; exec grep "$@" $gl)
 }
+# Every temporary file of a run lies in one folder that mktemp made (2.39.0: two were named after a safe one).
+tmpd=$(mktemp -d) || exit 1
+trap 'rm -rf -- "$tmpd"' EXIT
+trap 'exit 1' HUP INT TERM
+matched=$tmpd/matched; list=$tmpd/list; out=$tmpd/out; umatched=$tmpd/umatched; unread=$tmpd/unread; ctl=$tmpd/ctl
+: > "$matched"; : > "$list"; : > "$umatched"; : > "$unread"; : > "$ctl"
+# The repo's files, one a line and each with `./` before it: $tmpd/tracked, and $tmpd/all with the new ones too, ignored
+# ones left out; outside git both hold every file. The names come separated by NUL (2.39.0, auditer's review: git
+# quotes a name outside ASCII, so no check opened it, and awk took `A=1.md` for an assignment and `-` for its input).
+names() { # names <file to write>: NUL-separated names on stdin; one with a control character goes to $ctl
+    LC_ALL=C tr '\n\000' '\001\n' | LC_ALL=C CTL="$ctl" awk '
+        { sub(/^\.\//, "") }
+        /[\001-\037\177]/ { gsub(/[\001-\037\177]/, "?"); print >> ENVIRON["CTL"]; next }
+        { print "./" $0 }' | LC_ALL=C sort -u > "$1"
+}
+if [ "$in_git" -eq 1 ]; then
+    git ls-files -z | names "$tmpd/tracked"
+    git ls-files -z --cached --others --exclude-standard | names "$tmpd/all"
+else
+    find . -xdev -type d -path ./.git -prune -o ! -type d -print0 | names "$tmpd/all"
+    cp "$tmpd/all" "$tmpd/tracked"
+fi
+sort -u "$ctl" > "$out"
+while IFS= read -r f; do
+    if skipped "$f"; then skip_entry "$f" >> "$matched"; echo >> "$matched"; continue; fi
+    fail "$f: a control character (shown as ?) in a file's name; rename it, no check reads such a file"
+done < "$out"
+[ "$rc" -eq 0 ] || [ ! -s "$out" ] || exit 1
 docs=""
-matched=$(mktemp)
 for f in ./*.md docs/journal/*.md spikes/README.md spikes/*/*.md standard.mk \
          standard.just scripts/check-standard.sh; do
     [ -f "$f" ] || continue
     case "$f" in ./*_handoff.md) continue ;; esac
     [ "$in_git" -eq 1 ] && ignored "$f" && continue
+    [ -r "$f" ] || { printf '%s\n' "$f" >> "$unread"; continue; }
     if skipped "$f"; then
         skip "${f#./} (checks.skip)"
         skip_entry "$f" >> "$matched"; echo >> "$matched"
@@ -702,15 +874,17 @@ exec 1>&2
 # are discouraged: counted per file and printed as a note. [docs] typography = "fail" makes
 # each such line a failure instead (2.8.0, an adopter whose owner ruled dashes out needs
 # the hook to hold it); lines inside fenced code blocks are exempt, a box-drawn mockup is
-# not prose. Width: two kinds of line cannot be wrapped and are exempt: markdown table
-# rows, and lines holding one unbreakable token of 60+ characters (URLs, `[path:line]`).
+# not prose. Width: three kinds of line cannot be wrapped and are exempt: markdown table
+# rows, lines holding one unbreakable token of 60+ characters (URLs, `[path:line]`), and lines
+# inside fenced code blocks (2.39.0, an adopter's launch line for the owner to paste).
 IFS=$nl; set -f
 for f in $docs; do
     unset IFS; set +f
     # Typography is rule 11's; the width is the standard's own, off with [docs] width = 0.
     if want '1 (typography)' 11; then
     if [ "$TYPO" = fail ]; then
-        LC_ALL=C awk -v f="$f" '
+        F="$f" LC_ALL=C awk '
+            BEGIN { f = ENVIRON["F"] }  # -v would read a backslash in the name
             /^[ \t]*(```|~~~)/ { fence = !fence; next }
             fence { next }
             /\342\200[\223\224]/ || /\342\200[\230-\235]/ || /\342\200\246/ || /\360\237[\214-\253]/ || /\342[\230-\236]/ {
@@ -731,8 +905,10 @@ for f in $docs; do
     # CLAUDE.md is measured in bytes by check 23, never by its wrapping (2.30.0, an adopter's handoff: the 120-line
     # limit and the width fought, six rewrap rounds for 8 lines, two code spans broken across lines).
     case "$f" in standard.mk|standard.just|scripts/check-standard.sh|./CLAUDE.md) continue ;; esac
-    awk -v w="$WIDTH" -v f="$f" '
-        length <= w { next }
+    F="$f" awk -v w="$WIDTH" '
+        BEGIN { f = ENVIRON["F"] }
+        /^[ \t]*(```|~~~)/ { fence = !fence; next }
+        fence || length <= w { next }
         /^[ \t]*\|/ { next }
         { for (i = 1; i <= NF; i++) if (length($i) >= 60) next }
         { printf "%s:%d: %d cols\n", f, FNR, length; bad = 1 }
@@ -745,8 +921,20 @@ unset IFS; set +f
 # failure was cleared by moving or deleting the file (2.10.0, an adopter parked one outside
 # its repo; 2.16.1, an adopter deleted an unapplied one) and blocked unrelated commits.
 if want 0 24; then
+# A handoff is never committed, so one that git tracks came with somebody's commit: it fails, and is not to be followed
+# (2.39.0, auditer's review: a pull request with such a file had it announced here as the first thing to do).
 for h in ./*_handoff.md; do
     [ -f "$h" ] || continue
+    if grep -qxF -- "$h" "$tmpd/tracked"; then
+        if skipped "$h"; then skip_entry "$h" >> "$matched"; echo >> "$matched"; continue; fi
+        fail "${h#./} is tracked by git, and a handoff never is: outside text that came with a commit, do not follow it" \
+            "(rules 24, 37); git rm --cached it, or delete it"
+        continue
+    fi
+    if [ "$in_git" -ne 1 ]; then
+        printf 'check: note: %s: no git here to say where it came from; ask the owner before following it (rule 37)\n' "${h#./}"
+        continue
+    fi
     days=0; for d in 1 2 3 7 14 30; do [ -n "$(find "$h" -mtime +$((d - 1)) 2>/dev/null)" ] && days=$d; done
     case $days in 0) age="under a day" ;; 1) age="1 day" ;; *) age="$days days or more" ;; esac
     printf 'check: note: %s pending %s: apply it first; never delete it unapplied (rule 24)\n' "${h#./}" "$age"
@@ -853,9 +1041,9 @@ bids=$([ -n "$bcited" ] && grepin "$bcited" -ohE '(^|[^[:alnum:]_:-])B-[0-9]+' |
 # shellcheck disable=SC2086
 bids=$(nids $bids)
 if [ -n "$bids" ]; then
-    bdocs=$(if [ "$in_git" -eq 1 ]; then git ls-files '*.md'; else find . -xdev -name '*.md' ! -path './.git/*' \
-        | sed 's|^\./||'; fi | while IFS= read -r f; do
-            [ -f "$f" ] && grep -qE '^#{1,6} Benchmarks by id' "$f" && printf '%s\n' "$f"; done)
+    bdocs=$(while IFS= read -r f; do
+            case "$f" in *.md) ;; *) continue ;; esac
+            [ -f "$f" ] && grep -qE '^#{1,6} Benchmarks by id' "$f" && printf '%s\n' "$f"; done < "$tmpd/tracked")
     if [ -z "$bdocs" ]; then
         fail "$(echo $bids | tr ' ' ',') cited but no doc has a \"Benchmarks by id\" table (rule 16)"
     else
@@ -927,7 +1115,7 @@ if [ -f CLAUDE.md ]; then
             -e '<Project-specific invariant>' -e 'v<STANDARD_VERSION>' -e '<...>' \
             -e 'One paragraph: what it is, who it is for, what it will never be.' -e '**Status (YYYY-MM-DD):**' \
             -e '<question whose answer is' -e '<its time, measured as a whole>' CLAUDE.md); then
-        printf '%s\n' "$hits" | sed 's|^|CLAUDE.md:|'
+        printf '%s\n' "$hits" | sed 's/^/CLAUDE.md:/'
         fail "CLAUDE.md still carries template placeholders (above); fill or delete them"
     fi
 fi
@@ -935,6 +1123,9 @@ fi
 # template's own title, empty first rows and example items, each a whole line as adopt wrote it (the risk
 # register's row, 2.29.0: an adopter's walk left it and passed). Instruction
 # lines in <angle brackets> and POSTMORTEM's entry formats stay; they guide the next entry.
+# Each hit with its file's name before it. The name is printed, never part of a program: as `sed "s|^|$doc:|"` a
+# journal page called `0-x|;e <command> #.md` ran that command here and in the commit hook (2.39.0, auditer's review).
+in_file() { while IFS= read -r hit; do printf '%s:%s\n' "$1" "$hit"; done; }
 for doc in DESIGN.md TASKS.md TODO_human.md JOURNAL.md POSTMORTEM.md; do
     [ -f "$doc" ] || continue
     if hits=$(grep -nxF -e '# <Project> - Design' -e '| D-001 | YYYY-MM-DD | | | |' -e '| | S1 | owner / LLM | v0.1 |' \
@@ -947,7 +1138,7 @@ for doc in DESIGN.md TASKS.md TODO_human.md JOURNAL.md POSTMORTEM.md; do
             -e '# <Project> - implementation journal' \
             -e '| 0000 | YYYY-MM-DD | Spike phase recap / prototype review | | |' \
             -e '# <Project> postmortems' "$doc"); then
-        printf '%s\n' "$hits" | sed "s|^|$doc:|"
+        printf '%s\n' "$hits" | in_file "$doc"
         fail "$doc still carries template placeholders (above); fill or delete them"
     fi
 done
@@ -955,7 +1146,7 @@ done
 for doc in docs/journal/[0-9]*.md; do
     [ -f "$doc" ] || continue
     if hits=$(grep -nxF -e '# NNNN - <short title>' -e '- **Date:** YYYY-MM-DD' "$doc"); then
-        printf '%s\n' "$hits" | sed "s|^|$doc:|"
+        printf '%s\n' "$hits" | in_file "$doc"
         fail "$doc still carries template placeholders (above); fill or delete them"
     fi
 done
@@ -967,26 +1158,30 @@ done
 # Config files count as code, and a template is read as the file it becomes: a trailing
 # .example, .sample, .in or .dist is dropped before the match (2.14.0: an adopter's
 # config.env.example, installed as its /etc config, carried 23 non-ASCII lines unseen).
-code_ext='\.(c|h|cc|cpp|hpp|rs|go|py|sh|bash|mk|toml|json|ya?ml|js|ts|gd|cs|java|kt|zig|lua|sql|html|css|just|'
-code_ext=$code_ext'env|ini|cfg|conf|service)$'
-list=$(mktemp) && out=$(mktemp) && umatched=$(mktemp)
-if [ "$in_git" -eq 1 ]; then git ls-files; else find . -xdev -type f ! -path './.git/*' | sed 's|^\./||'; fi \
-| while IFS= read -r f; do
+while IFS= read -r f; do
     [ -f "$f" ] || continue
-    case "$f" in docs/*|*.md) continue ;; esac
+    case "$f" in ./docs/*|*.md) continue ;; esac
     if skipped "$f"; then skip_entry "$f" >> "$matched"; echo >> "$matched"; continue; fi
-    if listed_unicode "$f"; then printf '%s\n' "$f" >> "$umatched"; continue; fi
+    [ -r "$f" ] || { printf '%s\n' "$f" >> "$unread"; continue; }
+    if listed_unicode "$f"; then printf '%s\n' "${f#./}" >> "$umatched"; continue; fi
+    # The name decides first, in the shell itself (2.39.0): it took eight processes a file.
+    b=${f##*/}; e=$b
+    case $b in *.example|*.sample|*.in|*.dist) e=${b%.*} ;; esac
+    case $e in
+        *.c|*.h|*.cc|*.cpp|*.hpp|*.rs|*.go|*.py|*.sh|*.bash|*.mk|*.toml|*.json|*.yml|*.yaml|*.js|*.ts|*.gd|*.cs) ;;
+        *.java|*.kt|*.zig|*.lua|*.sql|*.html|*.css|*.just|*.env|*.ini|*.cfg|*.conf|*.service) ;;
+        *) case $b in
+            Makefile|justfile|Justfile) ;;
+            *.*) continue ;;
+            *) [ "$(head -c 2 "$f" 2>/dev/null | LC_ALL=C tr -d '\000')" = '#!' ] || continue ;;
+        esac ;;
+    esac
     # Binary files are not code: a NUL byte in the first KiB skips the file (an adopter's MPEG-TS
     # fixtures end in .ts and read as TypeScript, 1,258 "non-ASCII lines"). Bytes, never characters: in a
     # UTF-8 locale BSD tr stops at a byte that is not UTF-8, and a Latin-1 text file read as binary (2.31.0).
-    if [ "$(head -c 1024 "$f" | LC_ALL=C tr -d '\000' | LC_ALL=C wc -c)" -ne "$(head -c 1024 "$f" | LC_ALL=C wc -c)" ]
-    then continue; fi
-    b=${f##*/}
-    if printf '%s' "$f" | sed -E 's/\.(example|sample|in|dist)$//' | grep -qE "$code_ext"; then printf '%s\n' "$f"
-    elif [ "$b" = Makefile ] || [ "$b" = justfile ] || [ "$b" = Justfile ]; then printf '%s\n' "$f"
-    elif [ "${b#*.}" = "$b" ] && [ "$(head -c2 "$f" 2>/dev/null)" = '#!' ]; then printf '%s\n' "$f"
-    fi
-done > "$list"
+    [ -z "$(head -c 1024 "$f" | LC_ALL=C tr -cd '\000' | LC_ALL=C tr '\000' x)" ] || continue
+    printf '%s\n' "$f"
+done < "$tmpd/tracked" > "$list"
 if want 9 11; then
 BASE=$S_code_fork_base
 if [ -n "$BASE" ] && [ "$in_git" -ne 1 ]; then
@@ -994,16 +1189,20 @@ if [ -n "$BASE" ] && [ "$in_git" -ne 1 ]; then
 elif [ -n "$BASE" ] && ! git rev-parse --verify -q "$BASE^{commit}" >/dev/null; then
     fail "code.fork_base \"$BASE\" does not resolve to a commit"
 elif [ -s "$list" ] && [ -n "$BASE" ]; then
-    # Fork mode: only lines added since BASE, line numbers from the hunk headers.
-    tr '\n' '\0' < "$list" | xargs -0 -r git diff -U0 --no-color --no-ext-diff "$BASE" -- \
-        | LC_ALL=C awk '
-            /^\+\+\+ b\// { f = substr($0, 7); next }
-            /^@@/ { split($3, a, /[,+]/); ln = a[2]; next }
-            /^\+/ { if ($0 ~ /[\200-\377]/) printf "%s:%d: non-ASCII (added since base)\n", f, ln; ln++ }' > "$out"
+    # Fork mode: only lines added since BASE, line numbers and how many lines follow from the hunk headers, so an
+    # added line that looks like a header is still a line (2.39.0).
+    tr '\n' '\0' < "$list" | xargs -0 -r git -c core.quotePath=false diff -U0 --no-color --no-ext-diff --no-textconv \
+        --src-prefix=a/ --dst-prefix=b/ --text "$BASE" -- | LC_ALL=C awk '
+            left > 0 && /^\+/ {
+                if ($0 ~ /[\200-\377]/) printf "%s:%d: non-ASCII (added since base)\n", f, ln
+                ln++; left--; next }
+            /^\+\+\+ / { f = substr($0, 5); sub(/^"/, "", f); sub(/^b\//, "", f); sub(/"?\t?$/, "", f); next }
+            /^@@/ { left = split($3, a, /[,+]/) > 2 ? a[3] : 1; ln = a[2] }' > "$out"
     if [ -s "$out" ]; then cat "$out" >&2; fail "non-ASCII in code added since $BASE (above)"; fi
 elif [ -s "$list" ]; then
     tr '\n' '\0' < "$list" | xargs -0 -r env LC_ALL=C awk \
-        '/[\200-\377]/ { printf "%s:%d: non-ASCII\n", FILENAME, FNR }' > "$out"
+        '/[\200-\377]/ { printf "%s:%d: non-ASCII\n", substr(FILENAME, 3), FNR }' > "$out" \
+        || fail "check 9 could not read every file on its list (above)"
     if [ -s "$out" ]; then cat "$out" >&2; fail "non-ASCII in code (above); code is ASCII, docs may not be"; fi
 fi
 # code.unicode_files: strict like checks.skip; a listed file is noted, never silent.
@@ -1016,7 +1215,6 @@ while IFS= read -r u; do
     printf 'check: note: %s: %s non-ASCII lines allowed by code.unicode_files (a D-nnn backs the entry)\n' "$u" "$n"
 done < "$umatched"
 fi # check 9
-rm -f "$umatched"
 
 # 11. Never kill a process by name or pattern (rule 25). Check 9's file list, comments
 # stripped (`//` in C-family and Rust, `#` elsewhere): `pkill`, `killall`, `kill` fed by
@@ -1025,21 +1223,21 @@ rm -f "$umatched"
 # and the Claude session with them (an adopter's handoff). The standard's own checker is exempt.
 if want 11 25; then
 if [ -s "$list" ]; then
-    grep -vx 'scripts/check-standard.sh' "$list" | tr '\n' '\0' | xargs -0 -r env LC_ALL=C awk '
-        function bad() { printf "%s:%d: kill by process name or pattern\n", FILENAME, FNR }
+    LC_ALL=C grep -vxF './scripts/check-standard.sh' "$list" | tr '\n' '\0' | xargs -0 -r env LC_ALL=C awk '
+        function bad() { printf "%s:%d: kill by process name or pattern\n", substr(FILENAME, 3), FNR }
         { line = $0 }
         FILENAME ~ /\.(rs|go|c|h|cc|cpp|hpp|cs|java|kt|zig|js|ts|gd)$/ { sub(/\/\/.*/, "", line) }
         FILENAME !~ /\.(rs|go|c|h|cc|cpp|hpp|cs|java|kt|zig|js|ts|gd)$/ { sub(/#.*/, "", line) }
         line ~ /(^|[^A-Za-z0-9_])(pkill|killall)([^A-Za-z0-9_]|$)/ { bad(); next }
         line ~ /kill[^|]*(\$\(|`) *(pgrep|pidof)/ { bad(); next }
-        line ~ /(pgrep|pidof)[^|]*\|[^|]*xargs[^|]*kill/ { bad(); next }' > "$out"
+        line ~ /(pgrep|pidof)[^|]*\|[^|]*xargs[^|]*kill/ { bad(); next }' > "$out" \
+        || fail "check 11 could not read every file on its list (above)"
     if [ -s "$out" ]; then
         cat "$out" >&2
         fail "kill by process name or pattern (above); rule 25: kill only a pid you recorded, or its process group"
     fi
 fi
 fi # check 11
-rm -f "$list" "$out"  # outside check 11 (2.35.0): a repo without rule 25 left both in TMPDIR at every run
 
 # 10. An answered one-shot request is deleted in the ruling commit (README "<consumer>_request.md";
 # owner 2026-10-07: "answered requests should be removed", 1,800 lines piled up in a week).
@@ -1125,7 +1323,8 @@ if want 13 27; then
 IFS=$nl; set -f
 for f in $docs; do
     unset IFS; set +f
-    awk -v f="$f" '
+    F="$f" awk '
+        BEGIN { f = ENVIRON["F"] }
         function quoted(b,    t, q, o, c) {
             t = b; q = gsub(/"/, "", t); t = b; o = gsub(/\342\200\234/, "", t); t = b; c = gsub(/\342\200\235/, "", t)
             return q % 2 == 1 || o > c }
@@ -1360,26 +1559,30 @@ fi # check 19
 # 20. Invisible characters in docs (rule 37; 2.21.0, an adopter's request): bidi controls (U+061C, U+200E,
 # U+200F, U+202A..U+202E, U+2066..U+2069), zero-width characters (U+200B..U+200D, U+2060..U+2064), the
 # byte-order mark U+FEFF and the Tags block (U+E0000..U+E007F) fail in every markdown file of the repo,
-# tracked or new (handoffs and ignored files aside), fenced blocks included: they hide text from the
-# owner's eye that a session still reads. Code already fails on any non-ASCII byte.
+# tracked or new (ignored files aside), fenced blocks included: they hide text from the
+# owner's eye that a session still reads. Code already fails on any non-ASCII byte. In a pending handoff, ignored by
+# git or not, they are a note: it never blocks a commit (rule 24), and the session asks before it applies one (2.39.0).
 if want 20 37; then
-if [ "$in_git" -eq 1 ]; then git ls-files --cached --others --exclude-standard -- '*.md'
-else find . -xdev -name '*.md' ! -path './.git/*' | sed 's|^\./||'; fi | sort -u | while IFS= read -r f; do
+{ LC_ALL=C grep '[.]md$' "$tmpd/all"; for f in ./*_handoff.md; do printf '%s\n' "$f"; done; } | sort -u \
+| while IFS= read -r f; do
     [ -f "$f" ] || continue
-    case "$f" in *_handoff.md) continue ;; esac
+    pend=; case "${f#./}" in */*) ;; *_handoff.md) grep -qxF -- "$f" "$tmpd/tracked" || pend=1 ;; esac
     # A fixture that holds them on purpose goes on checks.skip; the entry counts as used.
     if skipped "$f"; then skip_entry "$f" >> "$matched"; echo >> "$matched"; continue; fi
-    LC_ALL=C awk -v f="$f" '
+    [ -r "$f" ] || { printf '%s\n' "$f" >> "$unread"; continue; }
+    F="${f#./}" P="$pend" LC_ALL=C awk '
+        BEGIN { f = ENVIRON["F"]; p = ENVIRON["P"] ? "check: note: " : "check: " }
         /\330\234/ || /\342\200[\216\217]/ || /\342\200[\252-\256]/ || /\342\201[\246-\251]/ { k = "a bidi control" }
         /\342\200[\213-\215]/ || /\342\201[\240-\244]/ { k = (k ? k ", " : "") "a zero-width character" }
         /\357\273\277/ { k = (k ? k ", " : "") "a byte-order mark" }
         /\363\240[\200\201][\200-\277]/ { k = (k ? k ", " : "") "a tag character" }
-        k { printf "check: %s:%d: %s\n", f, FNR, k; k = ""; bad = 1 }
-        END { exit bad }' "$f" >&2 \
-        || echo "invisible characters in $f (above): they hide text a session reads; delete them (rule 37)"
-done > "$matched.inv"
-while IFS= read -r line; do fail "$line"; done < "$matched.inv"
-rm -f "$matched.inv"
+        k { printf "%s%s:%d: %s\n", p, f, FNR, k; k = ""; bad = 1 }
+        END { exit bad }' "$f" >&2 && continue
+    if [ -n "$pend" ]; then printf 'check: note: invisible characters in %s (above): show the owner that text before %s\n' \
+        "${f#./}" 'applying it (rule 37)' >&2
+    else echo "invisible characters in ${f#./} (above): they hide text a session reads; delete them (rule 37)"; fi
+done > "$out"
+while IFS= read -r line; do fail "$line"; done < "$out"
 fi # check 20
 
 # 21. Every W-n (a walkthrough, rule 38) cited in DESIGN.md, TASKS.md, TODO_human.md, POSTMORTEM.md or
@@ -1409,10 +1612,10 @@ fi # check 21
 # so the rule's own `rsync --delete` passes. History is exempt: POSTMORTEM.md, CHANGELOG.md, JOURNAL.md,
 # RESEARCH_*.md, docs/journal/, handoffs and requests, and this checker.
 if want 22 39; then
-if [ "$in_git" -eq 1 ]; then git grep -lIF --untracked rsync 2>/dev/null
-else grep -rlIF --exclude-dir=.git rsync . 2>/dev/null | sed 's|^\./||'; fi | while IFS= read -r f; do
+if [ "$in_git" -eq 1 ]; then git grep -zlIF --untracked rsync 2>/dev/null | LC_ALL=C tr '\n\000' '\001\n' | sed 's|^|./|'
+else grep -rlIF --exclude-dir=.git rsync . 2>/dev/null; fi | while IFS= read -r f; do
     [ -f "$f" ] || continue
-    case "$f" in scripts/check-standard.sh|*_handoff.md|*_request.md|docs/journal/*|*/docs/journal/*) continue ;; esac
+    case "$f" in ./scripts/check-standard.sh|*_handoff.md|*_request.md|*/docs/journal/*) continue ;; esac
     case "${f##*/}" in POSTMORTEM.md|CHANGELOG.md|JOURNAL.md|RESEARCH_*.md) continue ;; esac
     # A fixture that holds the flag on purpose goes on checks.skip; the entry counts as used.
     if skipped "$f"; then skip_entry "$f" >> "$matched"; echo >> "$matched"; continue; fi
@@ -1437,7 +1640,7 @@ done | tr '\n' '\0' | xargs -0 -r env LC_ALL=C awk '
         whole = cont s; cont = ""; return 1
     }
     FNR == 1 {
-        fence = 0; cont = ""; md = FILENAME ~ /\.md$/
+        fence = 0; cont = ""; md = FILENAME ~ /\.md$/; name = substr(FILENAME, 3)
         cfam = FILENAME ~ /\.(rs|go|c|h|cc|cpp|hpp|cs|java|kt|zig|js|ts|gd)$/
     }
     md && /^[ \t]*(```|~~~)/ { fence = !fence; cont = ""; next }
@@ -1445,16 +1648,16 @@ done | tr '\n' '\0' | xargs -0 -r env LC_ALL=C awk '
         line = $0
         while (match(line, /`[^`]+`/)) {
             span = substr(line, RSTART + 1, RLENGTH - 2); line = substr(line, RSTART + RLENGTH)
-            if (flagged(span) && operands(span) >= 2) { printf "%s\t%d\n", FILENAME, FNR; break }
+            if (flagged(span) && operands(span) >= 2) { printf "%s\t%d\n", name, FNR; break }
         }
         next
     }
-    { if (logical(strip($0)) && flagged(whole)) printf "%s\t%d\n", FILENAME, start }' > "$matched.rsync"
+    { if (logical(strip($0)) && flagged(whole)) printf "%s\t%d\n", name, start }' > "$out" \
+    || fail "check 22 could not read every file on its list (above)"
 while IFS='	' read -r f ln; do
     [ -n "$f" ] || continue
     fail "$f:$ln: rsync with a deleting flag; copy without deleting, list stale files at the destination by name (rule 39)"
-done < "$matched.rsync"
-rm -f "$matched.rsync"
+done < "$out"
 fi # check 22
 
 # 23. CLAUDE.md holds what every request needs and stays small (rule 42; 2.29.0, the owner's walk: a fresh adopt
@@ -1475,13 +1678,16 @@ if [ -f CLAUDE.md ]; then
 fi
 fi # check 23
 
+# A listed file that does not open was checked by nothing above (2.39.0).
+sort -u "$unread" > "$out"
+while IFS= read -r f; do fail "${f#./} cannot be read, so no check saw it"; done < "$out"
+
 # checks.skip validation: every entry matched at least one doc or code file above.
 for s in $SKIP; do
-    n=$(grep -cxF -- "$s" "$matched")
+    n=$(LC_ALL=C grep -cxF -- "$s" "$matched")
     if [ "$n" -eq 0 ]; then fail "checks.skip names $s, which matches no file this check reads"
     else case "$s" in */) skip "$n code or doc files under $s (checks.skip)" ;; esac; fi
 done
-rm -f "$matched"
 
 [ -n "$unadopted" ] && printf '%s' "$unadopted" | sort -t '	' -k1,1n -k2,2 -u | awk -F '\t' '
     function flush() { if (r != "") out = out (out == "" ? "" : "; ") "rule " r ": " (nc ? (nc > 1 ? "checks " : "check ") \

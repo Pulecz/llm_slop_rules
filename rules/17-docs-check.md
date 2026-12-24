@@ -2,11 +2,13 @@
 
 `docs-check` (`make docs-check`, or `just docs-check`) runs before every commit that touches docs, and a
 failure blocks the commit. It reads docs only and finishes in under a second; the project's tests, lint
-and build are its own targets and never run inside it. `make hook` installs it as the pre-commit hook, with
-the commit-msg hook (rules 5, 10 and 15). The hooks run from the adopter's directory, so an adopter nested in
-a larger repository works, and pass on a branch that lacks the standard's files (a fork's pull-request
-branch). In the hook a failure prints in full and the notes as one count line; `make docs-check` lists the
-notes, and `STANDARD_NOTES=all` lists them in the hook too.
+and build are its own targets and never run inside it. `make hook` installs it as the pre-commit hook,
+with the commit-msg hook (rules 5, 10 and 15). Both start only the two scripts they were installed for,
+since a branch of somebody else can bring its own: when they refuse one, the session reads what changed in
+`scripts/`, and `make hook` again accepts it; `make upgrade` renews them itself. The hooks run from the
+adopter's directory, so an adopter nested in a larger repository works, and pass on a branch that lacks
+the standard's files (a fork's pull-request branch). In the hook a failure prints in full and the notes as
+one count line; `make docs-check` lists the notes, and `STANDARD_NOTES=all` lists them in the hook too.
 - A public project sets `[commits] email` in `standard.toml`; the hook then refuses a commit from another
   address, or with a clock outside UTC.
 - With auditer (a security audit tool, released with this standard) named in the global settings file's
@@ -28,6 +30,9 @@ gets skipped.
   takes about 0.1 s.
 - 2026-12-06: 55 note lines on a one-file commit hid its one failure; the hook now counts the
   notes.
+- 2026-12-24: auditer (published as fuguhiki) read this repo and found that the commit hook ran whatever check script a
+  branch brought along, and that a journal page could carry a command in its file name. Both are closed in 2.39.0: a
+  hook starts only the scripts it was installed for.
 
 ## How it is checked
 It is the check. Each of its checks belongs to a rule, and `[rules] adopted` in `standard.toml`

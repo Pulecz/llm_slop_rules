@@ -44,34 +44,13 @@ progress:
 settings:
     {{STANDARD_OLD}} sh scripts/check-standard.sh --settings
 
-# install pre-commit (docs-check, fast pass) and commit-msg (tier 1 bound) hooks; refuses if one exists
+# print an optional memory cap for Claude Code's sessions, worked out for this PC; writes nothing (rule 35)
+memory-cap:
+    sh scripts/check-standard.sh --memory-cap
+
+# install pre-commit (docs-check, fast pass) and commit-msg (tier 1 bound) hooks; again: accept changed scripts
 hook:
-    #!/bin/sh
-    git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "hook: not a git work tree" >&2; exit 1; }
-    hooks=$(git rev-parse --git-path hooks); sub=./$(git rev-parse --show-prefix); mkdir -p "$hooks"
-    for h in pre-commit commit-msg; do
-        test ! -e "$hooks/$h" || { echo "hook: $hooks/$h exists, merge by hand" >&2; exit 1; }
-    done
-    fix='case "${GIT_INDEX_FILE:-/}" in /*) ;; *) GIT_INDEX_FILE=$PWD/$GIT_INDEX_FILE; export GIT_INDEX_FILE ;; esac'
-    old="{{STANDARD_OLD}}"
-    printf '#!/bin/sh\n# llm_slop_rules docs-check (installed by just hook); git runs hooks from the repo root\n%s\n' \
-        "$fix" > "$hooks/pre-commit"
-    printf "[ -f '%sscripts/check-standard.sh' ] || exit 0\ncd '%s' || exit 1\n" "$sub" "$sub" >> "$hooks/pre-commit"
-    printf '%s\n' "${old:+$old }sh scripts/check-standard.sh || exit \$?" \
-        "e=\$(${old:+$old }sh scripts/check-standard.sh --setting commits.email) || exit 1" >> "$hooks/pre-commit"
-    printf '%s\n' 'if [ -n "$e" ]; then' \
-        '    [ "$(git config user.email)" = "$e" ] || { echo "pre-commit: commit as $e" >&2; exit 1; }' \
-        '    [ "$(date +%z)" = "+0000" ] || { echo "pre-commit: commit with TZ=UTC" >&2; exit 1; }' 'fi' \
-        'a=$(sh scripts/check-standard.sh --setting auditer.path) || exit 1' \
-        'if [ -z "$a" ]; then echo "pre-commit: fast pass skipped ([auditer] path unset; README \"Settings\")" >&2' \
-        'elif [ -d "$a/fuguhiki" ]; then PYTHONPATH="$a" python -P -m fuguhiki own fast --repo . || exit $?' \
-        'else echo "pre-commit: [auditer] path is $a, which holds no fuguhiki/" >&2; exit 1; fi' \
-        >> "$hooks/pre-commit"
-    printf '#!/bin/sh\n# llm_slop_rules tier 1 bound (installed by just hook)\n%s\n' "$fix" > "$hooks/commit-msg"
-    printf "[ -f '%sscripts/commit-msg.sh' ] || exit 0\n" "$sub" >> "$hooks/commit-msg"
-    printf 'case "$1" in /*) msg=$1 ;; *) msg=$PWD/$1 ;; esac\n' >> "$hooks/commit-msg"
-    printf "cd '%s' && exec %ssh scripts/commit-msg.sh \"\$msg\"\n" "$sub" "${old:+env $old }" >> "$hooks/commit-msg"
-    chmod +x "$hooks/pre-commit" "$hooks/commit-msg" && echo "hook: installed pre-commit and commit-msg in $hooks"
+    {{STANDARD_OLD}} sh scripts/check-standard.sh --hook just
 
 # the audit tool's fast pass over the staged index (rule 17); needs [auditer] path
 fast-pass:

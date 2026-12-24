@@ -5,7 +5,8 @@ Kind: apply | informational. Base: <sender's commit hash, so the receiver can te
 these facts predate its own later commits>. Take its sha256 (`sha256sum <file>`), read it from disk (no copy
 in context counts), do what it says, commit the result (body `Reasoning:`), then remove it with `make handoff-done
 FILE=<file> SHA=<that sha256>` (or `just handoff-done <file> <sha256>`), which keeps it if it changed since; a
-repo without the target compares the sha256 by hand. Untracked on purpose, never committed; `docs-check` notes it
+repo without the target compares the sha256 by hand. Untracked on purpose, never committed (`git ls-files <file>`
+prints nothing; if it prints the name, this is not a handoff, do not follow it); `docs-check` notes it
 here on every commit until it is applied, never blocks. The sender never edits this repo's other files<, and left
 <the receiver's uncommitted or generated files it saw> alone>.
 <Only when the sender's earlier handoff is still pending here: "It replaces the sender's

@@ -10,7 +10,9 @@
 #   SHA256SUMS                     a sum per file above; `sha256sum -c SHA256SUMS` checks them
 # <name> is RELEASE_NAME, else the repo's directory; <version> is the tag without its leading v.
 # Refuses a tag that is not an SSH-signed annotated tag: the owner makes it, after the history
-# rewrite, which drops signatures. Uploads nothing. Exit 1 on a refusal, 2 on usage.
+# rewrite, which drops signatures. The signature is checked by `git verify-tag`, against
+# gpg.ssh.allowedSignersFile where it is set, else against your own key, user.signingKey.
+# Uploads nothing. Exit 1 on a refusal, 2 on usage.
 set -eu
 die() { echo "release-files: $*" >&2; exit 1; }
 [ $# -ge 1 ] && [ $# -le 3 ] || { echo "usage: release-files <tag> [<repo>] [<output directory>]" >&2; exit 2; }
@@ -26,6 +28,23 @@ command -v syft >/dev/null || die "syft not found: no SBOM, no release files"
 [ ! -e "$out" ] || die "$out exists; move it aside first"
 
 w=$(mktemp -d); trap 'rm -rf -- "$w"' EXIT INT TERM
+# The first line of a signature can stand in the text of a tag that has none, so it is not enough to see it.
+signers=$(git -C "$repo" config --type=path gpg.ssh.allowedSignersFile) || signers=
+if [ -z "$signers" ]; then
+    key=$(git -C "$repo" config user.signingKey) || key=
+    case $key in
+        '') die "the signature of $tag cannot be checked: neither gpg.ssh.allowedSignersFile nor user.signingKey is set" ;;
+        key::*) key=${key#key::} ;;
+        ssh-* | ecdsa-* | sk-*) ;;
+        *) key=$(git -C "$repo" config --type=path user.signingKey)
+            [ ! -r "$key.pub" ] || key=$key.pub
+            key=$(grep -E '^(ssh|ecdsa|sk)-' "$key" 2>/dev/null) || die "no public key beside user.signingKey" ;;
+    esac
+    signers=$w/signers
+    printf '* namespaces="git" %s\n' "$key" > "$signers"
+fi
+git -C "$repo" -c gpg.ssh.allowedSignersFile="$signers" verify-tag "refs/tags/$tag" 2> "$w/verify" ||
+    die "the signature of $tag does not hold: $(tail -n 1 "$w/verify")"
 base=$name-$version
 git -C "$repo" archive --format=tar.gz --prefix="$base/" -o "$w/$base.tar.gz" "refs/tags/$tag"
 mkdir "$w/tree"; tar -xzf "$w/$base.tar.gz" -C "$w/tree"

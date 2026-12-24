@@ -45,6 +45,8 @@ if [ -n "$rules" ]; then
 EOF
 fi
 
+n=$(mktemp) # never a fixed name beside the file: a link can stand at one (2.39.0)
+trap 'rm -f "$n"' EXIT
 if [ -n "$claude" ]; then
     awk -v rules=" $rules" '
         /^<!-- rule:[0-9]+ -->$/ { n = substr($0, 11) + 0; drop = rules != " " && index(rules, " " n " ") == 0; next }
@@ -56,16 +58,15 @@ if [ -n "$claude" ]; then
         one && /^  / { next }
         { one = 0 }
         $0 == "" && blank { next }
-        { blank = $0 == ""; print }' "$claude" > "$claude.tmp"
-    mv "$claude.tmp" "$claude"
+        { blank = $0 == ""; print }' "$claude" > "$n"
+    cat "$n" > "$claude"
 fi
 
 if [ -n "$rules" ]; then
     list=$(printf '%s' "$rules" | sed 's/ $//; s/ /, /g')
     grep -q '^# adopted = "all"$' "$toml" || { echo "adopt: $toml has no '# adopted = \"all\"' line to set" >&2; exit 1; }
     # No sed -i: BSD sed reads the script as a backup suffix (2.31.0, an adopter on macOS); cat keeps the inode.
-    sed "s/^# adopted = \"all\"\$/adopted = [$list]/" "$toml" > "$toml.tmp" && cat "$toml.tmp" > "$toml"
-    rm -f "$toml.tmp"
+    sed "s/^# adopted = \"all\"\$/adopted = [$list]/" "$toml" > "$n" && cat "$n" > "$toml"
     grep -q '^adopted = \[' "$toml" || { echo "adopt: the adopted list was not written to $toml" >&2; exit 1; }
     echo "adopt: rules $list adopted: CLAUDE.md keeps their lines, docs/rules.md their text, $toml lists them"
 fi

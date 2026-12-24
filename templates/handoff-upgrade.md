@@ -94,13 +94,11 @@ backs included, call it that and never by its name (2.21.0).
    first, marking an order you cannot verify UNVERIFIED. A `B-n` this repo uses for anything
    else is renamed: its own ids to another letter, another document's ids with that
    document's prefix (`review:B-6`). `docs-check` fails on a cited `B-n` without its row.
-9. Hooks (rule 17): only when step 1 printed "hook recipe changed" (the note it adds below
-   says it too); "unchanged" leaves this step nothing to do. Then, if `.git/hooks/pre-commit` (in
-   a worktree or a nested repo: `git rev-parse --git-path hooks/pre-commit`) has
-   `# llm_slop_rules docs-check` on its second line, delete `.git/hooks/pre-commit` and
-   `.git/hooks/commit-msg` by those literal paths and rerun `make hook` (or `just hook`). A hook
-   merged by hand takes the changed lines by hand from `<STANDARD>/templates/standard.mk`; no
-   hook, nothing to do. Where CLAUDE.md says the hooks are the owner's, this is an owner step.
+9. Hooks (rule 17): step 1 renews the hooks that `make hook` or `just hook` wrote, and names one
+   that somebody wrote by hand; only that one is work here. Its lines come from `hook_text` in
+   `scripts/check-standard.sh`: since 2.39.0 a hook holds the sha256 of the two scripts it starts and
+   refuses others, for a branch of somebody else can bring its own. Where CLAUDE.md says the hooks
+   are the owner's, this is an owner step.
    With `[auditer] path` set in the owner's global settings file (or the older `git config
    standard.auditer`), the new pre-commit hook runs the fast pass on every commit.
 10. Disk (rule 35): if this repo's tests, spikes, builds or benchmarks make container images,
@@ -139,8 +137,8 @@ backs included, call it that and never by its name (2.21.0).
    repo's old `STANDARD_*` lines; its note below names what moved and any line left to move by
    hand (a make conditional, `+=`, a value built from other variables). Move those by hand,
    then delete every `STANDARD_*` line from the Makefile or justfile; `docs-check` names them
-   ("old variables set: ...") until they go, and a hook installed before 2.22.0 passes its old
-   values on, so step 9 reinstalls the hooks. `make settings` (or `just settings`) prints what
+   ("old variables set: ...") until they go. A hook goes on passing the old values it was
+   installed with, so run `make hook` once more after the lines are gone. `make settings` (or `just settings`) prints what
    differs from the defaults and where from; commit `standard.toml`. In CLAUDE.md, the Session
    close section and the disk rule follow the template: a close-block line with nothing to
    report is left out, the `[close]` settings shorten the rest, and a leftover under

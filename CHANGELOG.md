@@ -3,6 +3,31 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.39.0] - 2026-12-24
+### Security
+Found by auditer (published as fuguhiki) in its review of this repo; each fix has a test. Upgrade soon.
+- The commit hook ran whatever check script a branch brought along. It starts only the scripts it was installed for;
+  `make hook` accepts a change after you have read it.
+- `docs-check`: a journal page's file name could hold a command that then ran; names with unusual characters hid files from
+  four checks; a handoff that git tracks fails.
+- `make handoff-done` and the release targets ran a command written into a name or a tag.
+- `release-check` runs nothing of the project it checks, takes its rulings from the commit you stand on, and reads places it
+  had passed over: merges, replaced objects, tags of tags, UTF-16, the bytes of binaries.
+- `make adopt` and `make upgrade` follow no link out of the project. `scrub-history`'s output is readable by you alone.
+### Changed
+- `scrub-history` is part of the `release-check` program (D-036): the same result, 16 times faster, names found in any case.
+- Rule 35: a test in a loop and several runs at once count as heavy runs. `[tmpfs] note_over` is a percent of the memory.
+- Rule 45: a yes that names a repository holds for every session started there until this one ends.
+- Rule 22: output over 100 MB goes to a disk. Code blocks are free of the width check.
+- The last line of `make progress` names what is open outside the total.
+### Added
+- `make memory-cap` prints an optional memory cap for the agent's sessions on your machine; it writes nothing.
+- `scrub-history --after <earlier output>` adds only the new commits. `release-check --next <commit>` for a hook.
+### Asked of adopters
+- Run `make upgrade`. A hook you wrote yourself is named and left alone: look at it.
+- A `note_over` in percent under `[tmpfs]`: halve it. `release.mk` or `release.just`: copy the new one from
+  `release/templates/`. A handoff that git tracks: `git rm --cached` it.
+
 ## [2.38.0] - 2026-12-23
 ### Changed
 - `release-check` is one program in Rust, in `release/release-check/` (D-035). It is called as before and prints the same

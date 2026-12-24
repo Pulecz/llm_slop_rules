@@ -68,8 +68,8 @@
 
 [tmpfs]
 ## /tmp when it is held in memory (skipped when /tmp is on disk): docs-check notes it once its
-## use passes this, a percent or a size.
-# note_over = "80%"
+## use passes this, a percent of the RAM or a size.
+# note_over = "25%"
 ## One session's own scratchpad: larger than this, the session says so once, with the size.
 # scratchpad_over = "1G"
 
@@ -78,7 +78,7 @@
 ## (`systemd-run --user --scope -p MemoryMax=<cap> -p MemorySwapMax=0 <cmd>`), a size.
 ## Data runs, and probes in a session started without a cap of its own:
 # probe_cap = "2G"
-## Test suites, builds, benchmarks, batch runs:
+## Test suites, builds, benchmarks, batch runs; the default is a quarter of the RAM where that is less:
 # suite_cap = "8G"
 
 [todo_human]

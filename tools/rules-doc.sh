@@ -34,7 +34,10 @@ optin=
     | tr ',' ' ' | tr -s ' ')
 keep=1
 [ "$profile" = code ] || keep=0
+[ ! -L "$out" ] || { echo "rules-doc: $out is a link; the file is written there, never through one" >&2; exit 1; }
 mkdir -p "$(dirname "$out")"
+n=$(mktemp) # never a fixed name beside the file: a link can stand at one (2.39.0)
+trap 'rm -f "$n"' EXIT
 awk -v keep="$keep" -v rules=" $rules " -v optin=" $optin " -v version="$(cat "$HERE/VERSION")" '
     { gsub(/<STANDARD_VERSION>/, version) }
     /^<!-- profile:code -->$/ { skip = !keep; next }
@@ -46,6 +49,6 @@ awk -v keep="$keep" -v rules=" $rules " -v optin=" $optin " -v version="$(cat "$
         if (oin && index(optin, " " n " ") == 0 && index(optin, " all ") == 0) drop = 1 }
     drop { if ($0 == "<!-- /rule -->") drop = 0; next }
     $0 == "" && blank { next }
-    { blank = $0 == ""; print }' "$HERE/templates/rules.md" > "$out.tmp"
-printf '<!-- sum: %s -->\n' "$(sumof < "$out.tmp")" >> "$out.tmp"
-mv "$out.tmp" "$out"
+    { blank = $0 == ""; print }' "$HERE/templates/rules.md" > "$n"
+printf '<!-- sum: %s -->\n' "$(sumof < "$n")" >> "$n"
+cat "$n" > "$out"

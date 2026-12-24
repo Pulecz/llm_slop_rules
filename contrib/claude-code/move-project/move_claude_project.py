@@ -12,8 +12,10 @@ plain `mv` orphans it. This tool moves, after a private backup (dir 0700, files 
   4. ~/.claude/history.jsonl: the lines of this project;
   5. the session scratch dirs /tmp/claude-<uid>/<key>/.
 Every JSON rewrite is done on the text, so the rest stays byte-identical, and is proved
-equal to the same rewrite done on the parsed data; a mismatch refuses. The live files
-(2, 3) are re-read just before they are written. Dry run by default; --apply does it;
+equal to the same rewrite done on the parsed data; a mismatch refuses. Every file is read
+again just before it is written, since a session can write to it while the backup is made.
+A scratch dir is moved only when it is a real folder of this user: /tmp/claude-<uid> is a
+name that anybody can take first. Dry run by default; --apply does it;
 a failure during --apply rolls back what was done. To undo a move, run it again with
 --old and --new swapped.
 Reported, never changed: git worktrees, Python venvs (they hold absolute paths), other
@@ -24,6 +26,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tarfile
 import tempfile
@@ -47,11 +50,29 @@ def is_under(p: str, root: str) -> bool:
     return p == root or p.startswith(root + "/")
 
 
+def shown(x) -> str:
+    """A name for the terminal: what moves the cursor, starts a line or turns the reading order is escaped."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in str(x))
+
+
+def own_dir(p: Path) -> bool:
+    """A real folder of this user that nobody else can write to; never a link to one."""
+    try:
+        st = p.lstat()
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022
+
+
 class Subs:
-    """Bounded string replacements: the old string, not followed by a name character."""
+    """Bounded string replacements: the old string with no name character on either side, so that a move of
+    /tmp/work/p leaves /mnt/tmp/work/p and /tmp/work/p2 alone. The text of a JSON file holds a line break as
+    two characters, whose second is a letter and belongs to no name."""
+
+    LEFT = r"(?:(?<![A-Za-z0-9_.-])|(?<=\\[nrtbf])|(?<=\\u[0-9a-fA-F]{4}))"
 
     def __init__(self, pairs):
-        self.pairs = [(re.compile(re.escape(a) + r"(?![A-Za-z0-9_.-])"), b)
+        self.pairs = [(re.compile(self.LEFT + re.escape(a) + r"(?![A-Za-z0-9_.-])"), b)
                       for a, b in sorted(pairs, key=lambda p: -len(p[0]))]
 
     def text(self, s: str) -> tuple[str, int]:
@@ -105,6 +126,16 @@ def rewrite_jsonl(text: str, subs: Subs, name: str, only=None) -> tuple[str, int
         changed += new != line
         out.append(new)
     return "".join(out), changed, unparsed
+
+
+def rewrite_file(f: Path, subs: Subs) -> tuple[str, str, int, int] | None:
+    """Text, new text, replacements and unparsed lines of a transcript or a memory file; None for any other."""
+    if f.is_symlink() or not f.is_file() or f.suffix not in (".jsonl", ".md"):
+        return None
+    text = f.read_text()
+    if f.suffix == ".md":
+        return (text, *subs.text(text), 0)
+    return (text, *rewrite_jsonl(text, subs, shown(f)))
 
 
 def write_atomic(path: Path, data: str) -> None:
@@ -230,7 +261,8 @@ def main() -> None:
     ap.add_argument("--apply", action="store_true", help="do it; without this flag only report")
     ap.add_argument("--claude-home", default=os.path.expanduser("~/.claude"))
     ap.add_argument("--claude-json", default=os.path.expanduser("~/.claude.json"))
-    ap.add_argument("--tmp-root", default=f"/tmp/claude-{os.getuid()}", help="session scratch dirs")
+    base = os.environ.get("CLAUDE_CODE_TMPDIR") or "/tmp"
+    ap.add_argument("--tmp-root", default=f"{base}/claude-{os.getuid()}", help="session scratch dirs")
     ap.add_argument("--backup-root", default=os.path.join(
         os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "claude-move-project"))
     a = ap.parse_args()
@@ -278,21 +310,13 @@ def run(a) -> None:
     for od, nd in found:
         files = {}
         for f in sorted(od.rglob("*")):
-            if not f.is_file() or f.is_symlink():
-                continue
-            if f.suffix == ".jsonl":
-                text = f.read_text()
-                new_text, n, u = rewrite_jsonl(text, subs, str(f))
-                unparsed += u
-            elif f.suffix == ".md":
-                text = f.read_text()
-                new_text, n = subs.text(text)
-            else:
-                if str(old).encode() in f.read_bytes():
-                    untouched.append(f)
-                continue
-            if n:
-                files[f] = (text, new_text, n)
+            done = rewrite_file(f, subs)
+            if done:
+                unparsed += done[3]
+                if done[2]:
+                    files[f] = done[2]
+            elif f.is_file() and not f.is_symlink() and str(old).encode() in f.read_bytes():
+                untouched.append(f)
         dir_plan.append((od, nd, files))
 
     cj_text, cj_n = rewrite_json(cj.read_text(), subs, str(cj))
@@ -305,10 +329,15 @@ def run(a) -> None:
     if hist.is_file():
         _, hist_n, _ = rewrite_jsonl(hist.read_text(), subs, str(hist), only=ours)
 
-    tmp_plan = []
+    tmp_plan, tmp_left = [], []
     for ok_, nk in pairs[1:]:
         src, dst = tmp_root / ok_, tmp_root / nk
-        if src.is_dir():
+        if not os.path.lexists(src):
+            continue
+        odd = [p for p in (tmp_root, src, dst) if os.path.lexists(p) and not own_dir(p)]
+        if odd:
+            tmp_left.append((src, odd[0]))
+        else:
             tmp_plan.append((src, dst))
 
     cwd_hits, fd_hits, claudes = processes(str(old))
@@ -316,38 +345,40 @@ def run(a) -> None:
     skip = {od for od, _ in found} | {Path(a.backup_root)}
     others = other_mentions(home, str(old), skip)
 
-    print(f"project dir:  {old} -> {new}")
+    print(f"project dir:  {shown(old)} -> {shown(new)}")
     if not found:
         print(f"claude state: no project dir for {exact} under {home / 'projects'}")
     for od, nd, files in dir_plan:
         print(f"claude state: {od.name} -> {nd.name}: {len(files)} files rewritten, "
-              f"{sum(n for _, _, n in files.values())} replacements")
+              f"{sum(files.values())} replacements")
     for d in unproven:
-        print(f"  left alone: {d.name} (its key looks like a subdirectory, its sessions ran elsewhere)")
+        print(f"  left alone: {shown(d.name)} (its key looks like a subdirectory, its sessions ran elsewhere)")
     if unparsed:
         print(f"  {unparsed} transcript lines do not parse (a cut-off write?): left as they are")
     for f in untouched:
-        print(f"  not rewritten (not JSON or markdown): {f}")
+        print(f"  not rewritten (not JSON or markdown): {shown(f)}")
     print(f"{cj}: {cj_n} replacements")
     print(f"{hist}: {hist_n} lines of this project rewritten")
     for src, dst in tmp_plan:
         print(f"scratch:      {src} -> {dst}{' (merge: target exists)' if dst.exists() else ''}")
+    for src, odd in tmp_left:
+        print(f"scratch:      left {src}: {odd} is a link, or not a folder of this user alone")
     for n in notes:
-        print(f"note: {n}")
+        print(f"note: {shown(n)}")
     for p in others[:10]:
-        print(f"note: still names the old path, not changed: {p}")
+        print(f"note: still names the old path, not changed: {shown(p)}")
     if len(others) > 10:
         print(f"note: ... and {len(others) - 10} more files under {home}")
     if claudes:
         print(f"note: {claudes} Claude Code process(es) running; they rewrite {cj}, so it is re-read "
               "just before writing and checked after")
     for h in fd_hits:
-        print(f"warning: {h}")
+        print(f"warning: {shown(h)}")
     if problems:
         raise Refuse("\n  " + "\n  ".join(problems))
     if cwd_hits:
         msg = ("processes still inside the old path (exit the Claude session there, cd out of it):\n    "
-               + "\n    ".join(cwd_hits))
+               + "\n    ".join(map(shown, cwd_hits)))
         if a.apply:
             raise Refuse(msg)
         print("warning, --apply would refuse now: " + msg)
@@ -373,10 +404,12 @@ def run(a) -> None:
     try:
         os.rename(old, new)
         undo.append(lambda: os.rename(new, old))
-        for od, nd, files in dir_plan:
-            for f, (text, new_text, _) in files.items():
-                write_atomic(f, new_text)
-                undo.append(lambda f=f, text=text: write_atomic(f, text))
+        for od, nd, _ in dir_plan:
+            for f in sorted(od.rglob("*")):
+                done = rewrite_file(f, subs)
+                if done and done[2]:
+                    write_atomic(f, done[1])
+                    undo.append(lambda f=f, text=done[0]: write_atomic(f, text))
             os.rename(od, nd)
             undo.append(lambda od=od, nd=nd: os.rename(nd, od))
         for src, dst in tmp_plan:
@@ -386,7 +419,7 @@ def run(a) -> None:
                 continue
             for child in sorted(src.iterdir()):
                 if (dst / child.name).exists():
-                    print(f"scratch: left {child} ({dst / child.name} exists)")
+                    print(f"scratch: left {shown(child)} ({shown(dst / child.name)} exists)")
                     continue
                 os.rename(child, dst / child.name)
                 undo.append(lambda c=child, t=dst / child.name: os.rename(t, c))
@@ -415,7 +448,7 @@ def run(a) -> None:
         bad.append(f"{cj} names the old path again (another session wrote it); rerun this tool's rewrite")
     if bad:
         sys.exit("moved, but the check after it failed: " + "; ".join(bad) + f"; backup at {backup}")
-    print(f"done; to undo: run again with --old {new} --new {old}")
+    print(f"done; to undo: run again with --old {shown(new)} --new {shown(old)}")
 
 
 if __name__ == "__main__":

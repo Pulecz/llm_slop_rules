@@ -26,6 +26,8 @@ declare module 'claude-code' {
       planEst: number
       planWork: number
       behind: string | null
+      // No memory cap above this session, in a repo with the standard (0.9.0).
+      uncapped: boolean
       median: number | null
       // Tool calls since the last tick; null before the first (0.8.0).
       callsSinceTick: number | null

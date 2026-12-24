@@ -13,4 +13,4 @@ sh "$HERE/tools/status.sh" --paths | while IFS= read -r d; do
         printf '== %s/%s\n' "$(basename "$d")" "${j#"$d"/}"
         awk '/^## Standard feedback/ { on = 1; next } /^## / { on = 0 } on && NF' "$j"
     done
-done
+done | sh "$HERE/tools/plain.sh"

@@ -202,10 +202,21 @@ test('stamp, version order, median and the standard dir', async () => {
   expect(standardDirOf('/work/u/playground/claude/x', '')).toBe('/work/u/playground/claude/llm_slop_rules')
   expect(standardDirOf('/work/u/playground/claude/x/', undefined)).toBe('/work/u/playground/claude/llm_slop_rules')
   expect(standardDirOf('/r', '/opt/std/')).toBe('/opt/std')
-  expect(behindText('1.0.0', '2.14.0', '/s').includes('stamped v1.0.0 and the standard is at v2.14.0')).toBe(true)
+  expect(behindText('1.0.0', '2.14.0', '/s', false).includes('stamped v1.0.0 and the standard is at v2.14.0')).toBe(true)
+  expect(behindText('1.0.0', '2.14.0', '/s', false).includes('standard_handoff')).toBe(false)
+  expect(behindText('1.0.0', '2.14.0', '/s', true).includes('standard_handoff.md in the root is applied first')).toBe(true)
 })
 
 test('a repo stamped behind the standard gets a system-prompt line at session start', async ($, on) => {
+  let untracked = ''
+  let asked: readonly string[] = []
+  let cap = 'max\n'
+  on('process.run', async ($, e) => {
+    const argv = (e as { argv: readonly string[] }).argv
+    if (argv[0] === 'sh') return { value: { exitCode: 0, stdout: cap, stderr: '' } }
+    asked = argv
+    return { value: { exitCode: 0, stdout: untracked, stderr: '' } }
+  })
   on('session.root', async () => ({ value: '/pg/repo' }))
   on('session.id', async () => ({ value: 'S1' }))
   on('fs.read', async ($, e) => {
@@ -228,6 +239,20 @@ test('a repo stamped behind the standard gets a system-prompt line at session st
   expect(ids.includes('plan-progress:behind')).toBe(true)
   const line = r.sections.find(x => x.id === 'plan-progress:behind')
   expect(line !== undefined && line.text.includes('/pg/llm_slop_rules/README.md')).toBe(true)
+  // git names no such untracked file, so one that is there came with a commit: the line says nothing of it (0.9.0).
+  expect(asked.join(' ').endsWith('ls-files --others -- standard_handoff.md')).toBe(true)
+  expect(line !== undefined && line.text.includes('standard_handoff')).toBe(false)
+  // The same session has no memory cap; the next one has (0.9.0, rule 35).
+  const none = r.sections.find(x => x.id === 'plan-progress:uncapped')
+  expect(none !== undefined && none.text.includes('without a memory cap')).toBe(true)
+  cap = '12884901888\n'
+  untracked = 'standard_handoff.md\n'
+  await $.session.start({ cwd: '/pg/repo', surface: 'terminal', isInteractive: true })
+  const again = await $.prompt.compose({ model: 'claude-test', promptModel: 'claude-test', surfaces: ['terminal'],
+    tools: [], outputStyle: null, traits: [] })
+  const ours = again.sections.find(x => x.id === 'plan-progress:behind')
+  expect(ours !== undefined && ours.text.includes('standard_handoff.md in the root is applied first')).toBe(true)
+  expect(again.sections.some(x => x.id === 'plan-progress:uncapped')).toBe(false)
 })
 
 test('the plan-approval dialog and the drafting before it are not step 1 work', async ($, on) => {

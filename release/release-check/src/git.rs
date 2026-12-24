@@ -17,11 +17,28 @@ pub struct Object {
     pub data: Vec<u8>,
 }
 
+/// The repo's own settings start nothing (a signature check, a file watcher, a hook) and change no answer.
+const SETTINGS: [&str; 7] = [
+    "core.abbrev=12",
+    "core.quotePath=false",
+    "core.fsmonitor=false",
+    "core.hooksPath=/dev/null",
+    "log.showSignature=false",
+    "log.showRoot=true",
+    "i18n.logOutputEncoding=UTF-8",
+];
+
 impl Git {
     pub fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new("git");
-        command.arg("-C").arg(&self.dir).args(["-c", "core.abbrev=12", "-c", "core.quotePath=false"]).args(args);
-        command.env("LC_ALL", "C").stdin(Stdio::null()).stderr(Stdio::null());
+        command.arg("-C").arg(&self.dir);
+        for setting in SETTINGS {
+            command.args(["-c", setting]);
+        }
+        command.args(args).env("LC_ALL", "C").stdin(Stdio::null()).stderr(Stdio::null());
+        // The objects as they are pushed: no replacement and no graft in front of them, and none fetched. A graft file
+        // that cannot be there is silent; an empty one makes git print advice.
+        command.env("GIT_NO_REPLACE_OBJECTS", "1").env("GIT_GRAFT_FILE", "/dev/null/none").env("GIT_NO_LAZY_FETCH", "1");
         command
     }
 
@@ -134,6 +151,23 @@ pub fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// A text as it may be printed: a character that moves the cursor, starts a line, turns the reading order or cannot be
+/// seen is written out. A file's name is chosen by whoever made the file, and could end in a line of a verdict.
+pub fn printable(line: &str) -> String {
+    let unseen = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+    };
+    line.chars().fold(String::with_capacity(line.len()), |mut shown, c| {
+        if unseen(c) {
+            shown.extend(c.escape_unicode());
+        } else {
+            shown.push(c);
+        }
+        shown
+    })
+}
+
 /// A folder of our own under TMPDIR, gone when the value is.
 pub struct Scratch(pub PathBuf);
 
@@ -163,7 +197,14 @@ impl Drop for Scratch {
 
 #[cfg(test)]
 mod tests {
-    use super::lines;
+    use super::{lines, printable};
+
+    #[test]
+    fn a_name_cannot_forge_a_line() {
+        assert_eq!(printable("a\nrelease-check: PASS\u{1b}[2J"), "a\\u{a}release-check: PASS\\u{1b}[2J");
+        assert_eq!(printable("a\u{202e}b\u{200b}\u{e0041}"), "a\\u{202e}b\\u{200b}\\u{e0041}");
+        assert_eq!(printable("caf\u{e9} \u{4e2d}\\u{a}"), "caf\u{e9} \u{4e2d}\\u{a}");
+    }
 
     #[test]
     fn lines_are_those_of_the_file() {

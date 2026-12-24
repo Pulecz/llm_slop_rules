@@ -267,30 +267,22 @@ c tag -d side > /dev/null
 run --only gate --rev "$new" "$n"
 has "--rev: the stamp is HEAD's, so it did not run" "FAIL gate auditer stamp: it is verified at HEAD, and --rev names another commit"
 run --only gate --rev HEAD "$n"; hasnt "  but for HEAD itself" "FAIL gate auditer stamp"
-# settings: the project's own check script is asked, in a folder with the commit's files alone. This one answers in the form
-# of the real one; the owner's file is $HOME/own.toml.
-mkdir -p "$n/scripts"; cat > "$n/scripts/check-standard.sh" <<'EOF'
-case "${1:-}" in
-    --settings) [ "$(ls | tr '\n' ' ')" = 'check-standard.sh standard.toml ' ] || exit 1
-        ! grep -q '^\[auditer\]' standard.toml || { echo 'auditer.path belongs in the global file' >&2; exit 1; }
-        for f in standard.toml "$HOME/own.toml"; do
-            grep -q '^email' "$f" && { echo "settings: commits.email = \"an address\" ($f:2)"; break; }
-        done
-        echo 'settings: close.commits = "off" (own.toml:9)'; exit 0 ;;
-esac
-: > "$HOME/ran"
-EOF
-printf 'email = "an address"\n' > "$HOME/own.toml"; printf '[commits]\n' > "$n/standard.toml"
-c add scripts standard.toml; c commit -q -m settings; run --only settings "$n"
+# settings: the standard's own check script is asked, in a folder with the commit's standard.toml alone; the owner's
+# file is the one it knows.
+own="$HOME/.config/llm_slop_rules"; mkdir -p "$own"; printf '[commits]\nemail = "a@example.org"\n[close]\ncommits = "count"\n' > "$own/config.toml"
+printf '[commits]\n' > "$n/standard.toml"; c add standard.toml; c commit -q -m settings; run --only settings "$n"
 has "settings: one from the owner's own file fails" "FAIL settings commits\.email is not from standard\.toml: .*"
 has "  and only that one, without its value" "settings: 1 FAIL"
-printf '[commits]\nemail = "an address"\n' > "$n/standard.toml"; run --only settings "$n"
+printf '[commits]\nemail = "b@example.org"\n' > "$n/standard.toml"; run --only settings "$n"
 has "  the commit counts, not the working tree" "settings: 1 FAIL"
 c commit -q -a -m own; run --only settings "$n"; has "  in standard.toml it passes" "settings: 0 FAIL"
 printf '[auditer]\npath = "/x"\n' >> "$n/standard.toml"; c commit -q -a -m path; run --only settings "$n"
 has "settings: a path of this machine in standard.toml fails" "FAIL settings standard\.toml is refused; .*"
-echo ': > "$HOME/ran"' > "$n/scripts/check-standard.sh"; c commit -q -a -m old; run --only settings "$n"
-has "settings: a script from before them has none" "settings: 0 FAIL"; is "  and is not run" "$(ls "$HOME/ran" 2>/dev/null)" ""
+c rm -q standard.toml; mkdir -p "$n/scripts"; echo ': > "$HOME/ran"' > "$n/scripts/check-standard.sh"; c add scripts; c commit -q -m old
+run --only settings "$n"; has "settings: a script from before them has none" "settings: 0 FAIL"
+echo '    --settings) : ;;' >> "$n/scripts/check-standard.sh"; c commit -q -a -m newer; run --only settings "$n"
+has "  and a newer one without the file is asked for" "settings: 1 FAIL"; is "  and never run" "$(ls "$HOME/ran" 2>/dev/null)" ""
+mv "$own/config.toml" "$dir/"
 # --staged: what the next commit would hold, for a pre-commit hook. The history and the working tree are not read.
 printf 'plain\n' > "$n/a.md"; printf 'a zorblax secret\n' > "$n/b.md"; c add a.md b.md; printf 'plain\n' > "$n/b.md"
 run --staged "$n"
@@ -301,7 +293,7 @@ c commit -q -m 'a zorblax secret'; printf 'a zorblax secret\n' > "$n/b.md"; c rm
 printf 'GIF89a\000' > "$n/p.gif"; c add p.gif
 began=$(date +%s%N); run --staged "$n"; took=$((($(date +%s%N) - began) / 1000000))
 is "--staged: a clean index passes, whatever the history holds" "$st" 0
-hasnt "  no binary is listed one by one" "^LIST"; has "  but counted" "private data: 0 FAIL, 1 WARN, 1 LIST, 0 accepted"
+has "  the new binary is listed" "LIST binary binary $H p\.gif"; has "  and counted" "private data: 0 FAIL, 1 WARN, 1 LIST, 0 accepted"
 if [ "$took" -lt 1000 ]; then say ok "  in under a second"; else say fail "  in under a second: $took ms"; fi
 c add b.md; printf 'accept\ttoken:1\tb.md\t2\tplanted\n' > "$n/.release-check"; c add .release-check; run --staged "$n"
 is "--staged: an accept row's count is the most there may be" "$st" 0

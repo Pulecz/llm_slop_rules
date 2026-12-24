@@ -56,12 +56,9 @@ kept=$(n cat-file blob main:zorblax_view-notes.md 2>/dev/null || true)    # the 
 is "a kept name that begins with a relabelled one stays, by _ and by -; the relabelled one and a longer one go" \
     "$(printf '%s\n' "$kept" | sed -n 1p)" "zorblax_view and zorblax-lens, a photo tool, a viewer add-on"
 is "a kept name may run on, and starts a word" "$(printf '%s\n' "$kept" | sed -n 2p)" "zorblax_view_test.py, xzorblax_view"
-# The script's two other passes, alone: the check for what is left, and a path whose kept name has a space.
-printf 'zorblax_view_pro\ta viewer add-on\t0\t1\nzorblax_view\tzorblax_view\t3\t2\nzorblax two\tzorblax two\t3\t3\nzorblax\ta photo tool\t0\t4\n' > "$dir/rows"
-echo 'zorblax_view_pro beside zorblax_view' | awk -v names="$dir/rows" -v mode=left -v kind=check -v counts="$dir/left" -f "$here/../../scripts/scrub-history.awk"
-is "the check for what is left sees a relabelled name that begins with a kept one, and no kept one" "$(tr '\t\n' ' |' < "$dir/left")" "1 missed 1|"
-is "a kept name keeps its space in a path" \
-    "$(echo 'zorblax two/zorblax.md' | awk -v names="$dir/rows" -v mode=path -v kind=name -v counts="$dir/left" -f "$here/../../scripts/scrub-history.awk")" "zorblax two/a-photo-tool.md"
+is "a name in any case, the label with a capital where the name had one" "$(n show main:A-music-player.md | tr '\n' '|')" \
+    "A photo tool opens, A photo tool shouts.|A kit, A kit-1 and skip, A tune finder in, Publicproj|"
+is "the output is readable by its owner alone" "$(find "$dir/out" -perm /077 | wc -l)" 0
 is "a binary stays, a name inside it too (logo.png)" "$(n rev-parse main:logo.png)" "$(fact logo_blob)"
 is "CRLF line ends stay (crlf.txt)" "$(n rev-parse main:crlf.txt)" "$(fact crlf_blob)"
 is "no trailing newline added" "$(n cat-file blob main:nonl.txt | od -An -c | tr -s ' ')" " a p h o t o t o o l"
@@ -139,6 +136,42 @@ is "a name in two rows is refused (exit 2)" "$st" 2
 status env PUBLIC_RELEASE_LABELS="$dir/nomap" sh "$scrub" "$f/source" "$dir/o-nomap" "$f/owners"
 is "a missing map is refused (exit 2)" "$st" 2
 
+# --after: an earlier result takes the new commits. The same ids as a full run gives, whatever the new commits are.
+git clone -q --mirror "$f/source" "$dir/more.git"
+for key in user.name user.email; do git -C "$dir/more.git" config "$key" "$(git -C "$f/source" config "$key")"; done
+git clone -q "$dir/more.git" "$dir/work"
+w() { git -C "$dir/work" -c user.name=x -c user.email=owner@fixturebox.test -c commit.gpgsign=false "$@"; }
+printf 'Zorblax after %s\n' "$(fact cited)" > "$dir/work/later.md"
+w rm -q notes.md; w add later.md; w commit -q -m "later, after $(fact cited | cut -c1-9)"
+w merge -q --no-edit origin/zorblax-player-dev
+w push -q origin main
+reused="taken from the earlier result: $(wc -l < "$dir/out/commit-map") commits; the counts below are those of the other 2"
+for how in after full; do
+    set -- "$dir/more.git" "$dir/o-$how" "$f/owners" "$f/foreign"
+    [ "$how" = full ] || set -- --after "$dir/out" "$@"
+    status sh "$scrub" "$@"
+    is "two commits more, $how: every check PASS" "$st $(tail -n 1 "$dir/o-$how/report")" "0 scrub-history: PASS"
+done
+is "  only the new ones were written" "$(sed -n 2p "$dir/o-after/report")" "$reused"
+is "  the same ids either way" "$(cat "$dir/o-after/commit-map" "$dir/o-after/tag-map")" "$(cat "$dir/o-full/commit-map" "$dir/o-full/tag-map")"
+is "  the same refs" "$(git -C "$dir/o-after/repo.git" for-each-ref)" "$(git -C "$dir/o-full/repo.git" for-each-ref)"
+is "  the new repo stands alone" "$(git -C "$dir/o-after/repo.git" count-objects -v | grep -c '^alternate')" 0
+is "  a hash cited in the new commit" "$(git -C "$dir/o-after/repo.git" show main:later.md)" "A photo tool after $cx"
+status sh "$scrub" --after "$dir/out" --drop "$f/drops" "$f/source" "$dir/o-lists" "$f/owners" "$f/foreign"
+is "other lists: a full run, said" "$st $(cat "$dir/err")" \
+    "0 scrub-history: a full run, the earlier result is not added to: the lists, the identity or this program changed since"
+cmp -s "$dir/o-lists/commit-map" "$dir/out-drop/commit-map" && say ok "  its ids are those of a run by itself" || say fail "  its ids differ"
+head -n 1 "$f/owners" > "$dir/one-owner"
+status sh "$scrub" --after "$dir/out" "$f/source" "$dir/o-owner" "$dir/one-owner" "$f/foreign"
+is "  other owner addresses are other lists" "$st $(grep -c 'the lists, the identity' "$dir/err")" "0 1"
+status env HOME="$dir" sh "$scrub" --after "$dir/out" "$f/source" "$dir/o-home" "$f/owners" "$f/foreign"
+is "  another home directory too" "$st $(grep -c 'the lists, the identity' "$dir/err")" "0 1"
+status sh "$scrub" --after "$dir/o-miss" --drop "$dir/drops-miss" "$f/source" "$dir/o-bad" "$f/owners" "$f/foreign"
+is "an earlier result with a failed check: a full run, said" "$st $(cut -d: -f3 "$dir/err")" "1  a check of it failed"
+status sh "$scrub" --after "$dir/nowhere" "$f/source" "$dir/o-nowhere" "$f/owners"
+is "an earlier result that is not there is refused (exit 2)" "$st" 2
+[ ! -e "$dir/o-nowhere" ] && say ok "  and nothing is written" || say fail "  and $dir/o-nowhere was written"
+
 # Small repos for the inputs only a repo can carry.
 mini() {
     rm -rf -- "$dir/m"; git init -q -b main "$dir/m"
@@ -152,6 +185,44 @@ is "a path with a tab is refused (exit 2)" "$st" 2
 mini 'base'; git -C "$dir/m" -c user.name=x -c user.email=owner@fixturebox.test notes add -m 'a note' HEAD
 status sh "$scrub" "$dir/m" "$dir/o-notes" "$f/owners"
 is "refs/notes is refused (exit 2)" "$st" 2
+git clone -q --depth 1 "file://$dir/more.git" "$dir/shallow"
+for key in user.name user.email; do git -C "$dir/shallow" config "$key" "$(git -C "$f/source" config "$key")"; done
+status sh "$scrub" "$dir/shallow" "$dir/o-shallow" "$f/owners"
+is "a shallow clone is refused (exit 2)" "$st $(grep -c shallow "$dir/err")" "2 1"
+mini 'base, of zorblax'; git -C "$dir/m" checkout -q --detach
+git -C "$dir/m" -c user.name=x -c user.email=owner@fixturebox.test commit -q --allow-empty -m 'on no branch'
+status sh "$scrub" "$dir/m" "$dir/o-detached" "$f/owners"
+is "a commit that only HEAD holds comes along" "$st $(git -C "$dir/o-detached/repo.git" log --format=%s HEAD | tr '\n' '|')" \
+    "0 on no branch|base, of a photo tool|"
+mini 'base'
+git -C "$dir/m" branch other "$(git -C "$dir/m" -c user.name=x -c user.email=owner@fixturebox.test commit-tree \
+    "$(git -C "$dir/m" rev-parse 'HEAD^{tree}')" -m 'a second root')"
+status sh "$scrub" "$dir/m" "$dir/o-roots" "$f/owners"
+is "a second root stays one" "$st $(git -C "$dir/o-roots/repo.git" rev-list --max-parents=0 --all --count)" "0 2"
+add() { git -C "$dir/m" add -A; git -C "$dir/m" -c user.name=x -c user.email=owner@fixturebox.test commit -q -m "$1"; }
+mini 'base'; printf 'run\n' > "$dir/m/run.sh"; add 'a script'; chmod +x "$dir/m/run.sh"; add 'its mode alone'
+status sh "$scrub" "$dir/m" "$dir/o-mode" "$f/owners"
+is "a commit that changes a mode alone" "$st $(git -C "$dir/o-mode/repo.git" ls-tree main run.sh | cut -c1-6)" "0 100755"
+mini 'base'; printf 'x\n' > "$dir/m/kitbag_ 1.0.md"; add 'a name that a path keeps'
+status sh "$scrub" "$dir/m" "$dir/o-left" "$f/owners"
+is "a name that is left fails the last check (exit 1)" "$st $(grep -c '^FAIL  map names left in the new history: old 0, new 1$' "$dir/o-left/report")" "1 1"
+# A history already rewritten comes out as it was, and a hash cited in it is no old one then.
+mini 'base, of zorblax'
+git -C "$dir/m" -c user.name=x -c user.email=owner@fixturebox.test commit -q --allow-empty -m "after $(git -C "$dir/m" rev-parse HEAD)"
+status sh "$scrub" "$dir/m" "$dir/o-once" "$f/owners"
+for key in user.name user.email; do git -C "$dir/o-once/repo.git" config "$key" "$(git -C "$f/source" config "$key")"; done
+status sh "$scrub" "$dir/o-once/repo.git" "$dir/o-again" "$f/owners"
+is "a rewritten history stays as it is" "$st $(awk '$1 == $2' "$dir/o-again/commit-map" | wc -l)" "0 2"
+git init -q -b main --object-format=sha256 "$dir/long"; git -C "$dir/long" config user.name pubname
+git -C "$dir/long" config user.email 1234567+Pubhandle@users.noreply.github.com
+git -C "$dir/long" -c user.email=owner@fixturebox.test commit -q --allow-empty -m 'base'
+long=$(git -C "$dir/long" rev-parse HEAD); printf 'after %s\n' "$long" > "$dir/long/a.md"; git -C "$dir/long" add a.md
+git -C "$dir/long" -c user.email=owner@fixturebox.test commit -q -m 'a line'
+printf 'message\t%s\tbase\tbase of zorblax\n' "$long" > "$dir/drops-long"
+status sh "$scrub" --drop "$dir/drops-long" "$dir/long" "$dir/o-long" "$f/owners"
+is "a repo with ids of 64 characters" "$st $(git -C "$dir/o-long/repo.git" show main:a.md)" \
+    "0 after $(git -C "$dir/o-long/repo.git" rev-parse main~1)"
+is "  a drop row names a commit by all 64" "$(git -C "$dir/o-long/repo.git" log -1 --format=%s main~1)" "base of a photo tool"
 mini 'cites 1111111 upstream'
 { cat "$f/foreign"; echo "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 3333333333333333333333333333333333333333"; } > "$dir/ambig"
 status sh "$scrub" "$dir/m" "$dir/o-ambig" "$f/owners" "$dir/ambig"

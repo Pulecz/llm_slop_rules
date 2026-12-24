@@ -11,40 +11,35 @@ pub fn identity(run: &mut Run) -> Result<(), Fail> {
     let before = run.out.fails;
     let mail = if run.public.mail.is_empty() { "unset".to_string() } else { run.public.mail.clone() };
     if run.has_commits {
-        let log = text(&run.git.read(&run.revisions(&[
-            "log",
-            "--reverse",
-            "--date=format:%z",
-            "--format=%h%x09%ae%x09%ad%x09%ce%x09%cd",
-        ]))?);
+        // Between the fields the one byte no address can hold.
+        let log =
+            run.git.read(&run.revisions(&["log", "--reverse", "--date=format:%z", "--format=%h%x00%ae%x00%ad%x00%ce%x00%cd"]))?;
         let mut seen = HashSet::new();
-        for line in log.lines() {
-            let mut fields = line.split('\t');
-            let short = fields.next().unwrap_or_default();
-            for (kind, value) in
-                ["identity author", "offset author", "identity committer", "offset committer"].into_iter().zip(fields)
-            {
-                let right = if kind.starts_with("identity") { mail.as_str() } else { "+0000" };
-                if value != right && seen.insert((kind, value)) {
-                    let (class, role) = kind.split_once(' ').unwrap_or_default();
-                    run.out.say("FAIL", class, &format!("{role} {short}"));
+        for line in lines(&log) {
+            let fields: Vec<&[u8]> = line.split(|b| *b == 0).collect();
+            let [short, author, authored, committer, committed] = fields[..] else {
+                return Err("git listed a commit in a form this program does not know".into());
+            };
+            for (class, role, value, right) in [
+                ("identity", "author", author, mail.as_str()),
+                ("offset", "author", authored, "+0000"),
+                ("identity", "committer", committer, mail.as_str()),
+                ("offset", "committer", committed, "+0000"),
+            ] {
+                if value != right.as_bytes() && seen.insert((class, role, value)) {
+                    run.out.say("FAIL", class, &format!("{role} {}", text(short)));
                 }
             }
         }
     }
-    let tags = run.git.read(&[
-        "for-each-ref",
-        "--format=%(objecttype)%09%(refname)%09%(taggeremail)%09%(taggerdate:format:%z)",
-        "refs/tags",
-    ])?;
-    for line in lines(&tags).filter_map(|l| l.strip_prefix(b"tag\t")) {
-        let fields: Vec<&[u8]> = line.split(|b| *b == b'\t').collect();
-        let [name, address, offset] = fields[..] else { continue };
-        let name = run.shown(name);
-        if address != format!("<{mail}>").as_bytes() {
+    for (name, tag) in run.tags()? {
+        let name = run.shown(&name);
+        // <name> <<address>> <seconds> <offset>; a tag without one has no address that is right.
+        let tagger = lines(&tag).take_while(|l| !l.is_empty()).find_map(|l| l.strip_prefix(b"tagger ")).unwrap_or_default();
+        if !tagger.rsplitn(3, |b| *b == b' ').nth(2).is_some_and(|who| who.ends_with(format!(" <{mail}>").as_bytes())) {
             run.out.say("FAIL", "identity", &format!("tagger {name}"));
         }
-        if offset != b"+0000" {
+        if !tagger.ends_with(b" +0000") {
             run.out.say("FAIL", "offset", &format!("tagger {name}"));
         }
     }
@@ -124,7 +119,13 @@ pub fn gate(run: &mut Run) -> Result<(), Fail> {
             let commit = run.git.line(&["rev-parse", "-q", "--verify", &format!("{record}^{{commit}}")])?;
             match commit {
                 Some(commit) if run.git.ask(&["merge-base", "--is-ancestor", &commit, &head])?.is_some() => {
-                    let since = run.git.read(&["log", "-z", "--format=", "--name-only", &format!("{commit}..{head}")])?;
+                    // What each commit between them changed, one that merges too (-c: what is in none of its
+                    // parents), and what is another file now.
+                    let whole = ["-z", "--name-only", "--no-renames", "--ignore-submodules=none"];
+                    let between = format!("{commit}..{head}");
+                    let mut since = run.git.read(&[&["log", "-c", "--format="], &whole[..], &[&between]].concat())?;
+                    since.push(0);
+                    since.extend(run.git.read(&[&["diff-tree", "-r"], &whole[..], &[&commit, &head]].concat())?);
                     if since.split(|b| *b == 0).any(|p| !matches!(p, b"" | b".release-check" | b".auditer-stamp")) {
                         let short = |id: &str| run.git.line(&["rev-parse", "--short=12", id]).map(Option::unwrap_or_default);
                         let range = format!("{}..{}", short(&commit)?, short(&head)?);

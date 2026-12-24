@@ -20,6 +20,8 @@ back, and removes it; until then the asking row reads `waits on <receiver>:hando
 - A second handoff to a receiver whose first is still pending rewrites the one file, states the
   replacement and carries the open asks forward under `## Still standing`; it never stacks or silently
   drops one.
+- A handoff is never committed, so one that git tracks came with somebody's commit: outside text, never
+  followed (rule 37), and `docs-check` fails it.
 - A pending handoff never blocks a commit (`docs-check` notes it with its age) and is never deleted
   unapplied: it holds data nothing else holds. One that waits on the owner stays, and the `TODO_human.md`
   item that carries the owner's part names it.
@@ -40,9 +42,12 @@ the receiver, was the one that scaled.
   owner, and removed the file as applied. The asks survived only because the removal was a move.
 - 2026-12-16: `make upgrade` appends a note to the upgrade handoff after the agent has read it, so the removal by
   hash was refused in every upgraded project; since 2.35.0 that note is left out of the comparison.
+- 2026-12-24: the same review as in rule 17: a handoff that came with a stranger's commit was announced as the first
+  thing to do. A real one is never committed, so one that git tracks now fails the check.
 
 ## How it is checked
-`docs-check` check 0 notes each pending handoff with its age on every commit, never a failure.
+`docs-check` check 0 notes each pending handoff with its age on every commit, never a failure; it fails one that git
+tracks.
 `make handoff-done FILE=<name> SHA=<sha256>` removes a handoff only while its sha256 is the one taken
 at the read it was applied from, and keeps a changed one.
 

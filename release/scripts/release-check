@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # release-check - the precheck before a project's first push.
 #
-#   release-check [--counts] [--only <check>[,<check>]] [--rev <commit>] [<repo>]
+#   release-check [--counts] [--only <check>[,<check>]] [--rev <commit> | --next <commit>] [<repo>]
 #   release-check --staged [--counts] [<repo>]
-#   release-check --authors [--rev <commit>] [<repo>]
+#   release-check --authors [--rev <commit> | --next <commit>] [<repo>]
 #   release-check --names [<file>...]
 #
 # Run from a project's root (`make release-check`), or name the repo. Prints one line per finding,
@@ -12,7 +12,9 @@
 # and quote it into published text. Then one summary line per check and the verdict. --counts
 # prints only the counts (the owner's run on a repo holding personal data). --only runs the named checks
 # alone, by the names below, and the verdict says so: a pass of some is not a pass. --rev checks a
-# commit in place of HEAD, one no branch has yet too: its files, the history below it, the tags. --staged
+# commit in place of HEAD, a contributor's before its merge: its files, the history below it, the tags. HEAD's
+# rulings apply, never its own. --next is the same for a commit of your own that a hook is about to make, and that
+# one's rulings apply. Nothing of the project is run, whichever commit it is. --staged
 # is for a pre-commit hook: the text and the names of what is staged, no history, no pictures. --authors
 # prints the AUTHORS file HEAD's history gives and checks nothing. --names looks for the label map's
 # relabelled names in files (default: every tracked one), for a repo's own checks. Exit 1 on any FAIL, 0 otherwise, 2 on a usage
@@ -21,7 +23,8 @@
 #   private-data  the HEAD tree, every blob the
 #                 history holds, commit and tag messages, identity headers, file and ref names, the
 #                 PKGBUILD; every metadata value of every binary, pictures inside audio included,
-#                 and the fields private by name (exiftool)
+#                 and the fields private by name (exiftool). A binary's bytes are searched for the listed
+#                 words, UTF-16 too; what is compressed in it is not
 #   wording       a first-person authorship claim in the HEAD tree's text or a commit
 #                 message, quotations excepted; one in a line only the history still has is
 #                 listed once, for the read-through
@@ -37,13 +40,13 @@
 #   dependencies  the licences of every Cargo.lock's crates (cargo-deny), a licence
 #                 notice for everything vendored
 #   aur           the PKGBUILD: from the tag, real sums, "(vibecoded)", the credit
-#   settings      what the project's own check script
-#                 (scripts/check-standard.sh --settings) says: each setting that changes a check is in the
-#                 project's standard.toml, and no path of this machine is
+#   settings      what the standard's check script (templates/check-standard.sh --settings, the one beside
+#                 this folder, never the project's copy) says of the project's standard.toml: each setting that
+#                 changes a check is in it, and no path of this machine is
 #   gate          the owner's read-through record; auditer's stamp
 # Nothing is read from the working tree or the index: a gate's repo has neither. The rulings are HEAD's
-# `.release-check` (a working-tree copy that differs, or one not committed, is a WARN and rules
-# nothing); its rows are described in ../release-check/src/rulings.rs.
+# `.release-check` (a working-tree copy that differs, one not committed, or another one in the commit of
+# --rev is a WARN and rules nothing); its rows are described in ../release-check/src/rulings.rs.
 # Outside the repo: the tokens file (PUBLIC_RELEASE_TOKENS), the label map
 # (PUBLIC_RELEASE_LABELS), the AUR PKGBUILD (PUBLIC_RELEASE_PKGBUILD) and auditer's
 # checkout (PUBLIC_RELEASE_AUDITER; the default is the directory auditer beside llm_slop_rules);
@@ -57,19 +60,26 @@ here=$(cd "$(dirname "$0")" && pwd)
 crate=$(dirname "$here")/release-check
 program=$crate/target/release/release-check
 fresh=1
-for source in "$crate"/Cargo.toml "$crate"/Cargo.lock "$crate"/src/*.rs "$here/release-check-licences.toml"; do
+for source in "$crate"/Cargo.toml "$crate"/Cargo.lock "$crate"/src/*.rs "$crate"/src/*/*.rs "$here/release-check-licences.toml"; do
     [ "$program" -nt "$source" ] || fresh=0
 done
 if [ "$fresh" -eq 0 ]; then
     command -v cargo > /dev/null || { echo "release-check: cargo not found; it builds $crate once (Arch: rust)" >&2; exit 2; }
-    cargo build --release --locked --quiet --manifest-path "$crate/Cargo.toml" --target-dir "$crate/target" >&2 || exit 2
+    # Started in the crate's own folder: cargo reads the settings of the folder it is started in, and those of a
+    # project that is checked could name a program to run in the compiler's place.
+    (cd "$crate" && RUSTC_WRAPPER='' RUSTC_WORKSPACE_WRAPPER='' \
+        cargo build --release --locked --quiet --target-dir "$crate/target") >&2 || exit 2
     # cargo leaves a program alone that a change did not touch: its date then says it was looked at.
     touch "$program"
 fi
 PUBLIC_RELEASE_AUDITER=${PUBLIC_RELEASE_AUDITER:-$(dirname "$(dirname "$(dirname "$here")")")/auditer}
-export PUBLIC_RELEASE_AUDITER
-# What it writes for exiftool and cargo-deny goes with it, on an interrupt too.
-TMPDIR=$(mktemp -d); export TMPDIR
+RELEASE_CHECK_STANDARD=$(dirname "$(dirname "$here")")/templates/check-standard.sh
+export PUBLIC_RELEASE_AUDITER RELEASE_CHECK_STANDARD
+# What it writes for exiftool and cargo-deny goes with it, on an interrupt too. In the cache, not in /tmp: that is
+# memory on many systems, and cargo reads the settings of every folder above, where anybody may write.
+cache=${XDG_CACHE_HOME:-${HOME:-}/.cache}
+TMPDIR=$({ mkdir -p "$cache" && mktemp -d "$cache/release-check.XXXXXX"; } 2> /dev/null) || TMPDIR=$(mktemp -d)
+export TMPDIR
 trap 'rm -rf -- "$TMPDIR"' EXIT INT TERM
 low=; ! command -v nice > /dev/null || low='nice -n 19'
 set +e

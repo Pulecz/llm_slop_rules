@@ -16,12 +16,17 @@
 STANDARD_GOAL := $(.DEFAULT_GOAL)
 STANDARD_OLD_VARS := SKIP WIDTH TYPOGRAPHY CODE_UNICODE COMMIT_EMAIL FORK_BASE TIER1_FILES TIER1_LINES
 STANDARD_OLD = $(strip $(foreach v,$(STANDARD_OLD_VARS),$(if $(STANDARD_$(v)),STANDARD_$(v)='$(STANDARD_$(v))')))
-.PHONY: docs-check hook fast-pass progress settings handoff-done
+.PHONY: docs-check hook fast-pass progress settings memory-cap handoff-done
 docs-check: ## docs consistency per llm_slop_rules; docs only, fails loudly
 	@$(STANDARD_OLD) sh scripts/check-standard.sh
 
-handoff-done: export STANDARD_HANDOFF_FILE = $(FILE)
-handoff-done: export STANDARD_HANDOFF_SHA = $(SHA)
+# The two values as typed (2.39.0): make runs a $(shell ...) in a value where it is used, and also where it passes a
+# variable of its command line on to a recipe, which the unexport ends.
+ifneq ($(filter handoff-done,$(MAKECMDGOALS)),)
+unexport FILE SHA
+endif
+handoff-done: export STANDARD_HANDOFF_FILE = $(value FILE)
+handoff-done: export STANDARD_HANDOFF_SHA = $(value SHA)
 handoff-done: ## remove an applied handoff: FILE=<name> SHA=<its sha256 at the read applied from>; a changed file is kept
 	@sh scripts/check-standard.sh --handoff-done "$$STANDARD_HANDOFF_FILE" "$$STANDARD_HANDOFF_SHA"
 
@@ -31,32 +36,11 @@ progress: ## how far the project is: TASKS rows by heading and in total, what wa
 settings: ## the standard's settings that differ from the defaults, and where each came from
 	@$(STANDARD_OLD) sh scripts/check-standard.sh --settings
 
-hook: ## install pre-commit (docs-check, fast pass) and commit-msg (tier 1 bound) hooks; refuses if one exists
-	@git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "hook: not a git work tree" >&2; exit 1; }
-	@hooks=$$(git rev-parse --git-path hooks); sub=./$$(git rev-parse --show-prefix); mkdir -p "$$hooks"; \
-	for h in pre-commit commit-msg; do test ! -e "$$hooks/$$h" \
-		|| { echo "hook: $$hooks/$$h exists, merge by hand (scripts/check-standard.sh, scripts/commit-msg.sh)" >&2; \
-		     exit 1; }; done; \
-	fix='case "$${GIT_INDEX_FILE:-/}" in /*) ;; *) GIT_INDEX_FILE=$$PWD/$$GIT_INDEX_FILE; export GIT_INDEX_FILE ;; esac'; \
-	old="$(STANDARD_OLD)"; \
-	printf '#!/bin/sh\n# llm_slop_rules docs-check (installed by make hook); git runs hooks from the repo root\n%s\n' \
-		"$$fix" > "$$hooks/pre-commit"; \
-	printf "[ -f '%sscripts/check-standard.sh' ] || exit 0\ncd '%s' || exit 1\n" "$$sub" "$$sub" >> "$$hooks/pre-commit"; \
-	printf '%s\n' "$${old:+$$old }sh scripts/check-standard.sh || exit \$$?" \
-		"e=\$$($${old:+$$old }sh scripts/check-standard.sh --setting commits.email) || exit 1" >> "$$hooks/pre-commit"; \
-	printf '%s\n' 'if [ -n "$$e" ]; then' \
-		'    [ "$$(git config user.email)" = "$$e" ] || { echo "pre-commit: commit as $$e" >&2; exit 1; }' \
-		'    [ "$$(date +%z)" = "+0000" ] || { echo "pre-commit: commit with TZ=UTC" >&2; exit 1; }' 'fi' \
-		'a=$$(sh scripts/check-standard.sh --setting auditer.path) || exit 1' \
-		'if [ -z "$$a" ]; then echo "pre-commit: fast pass skipped ([auditer] path unset; README \"Settings\")" >&2' \
-		'elif [ -d "$$a/fuguhiki" ]; then PYTHONPATH="$$a" python -P -m fuguhiki own fast --repo . || exit $$?' \
-		'else echo "pre-commit: [auditer] path is $$a, which holds no fuguhiki/" >&2; exit 1; fi' \
-		>> "$$hooks/pre-commit"; \
-	printf '#!/bin/sh\n# llm_slop_rules tier 1 bound (installed by make hook)\n%s\n' "$$fix" > "$$hooks/commit-msg"; \
-	printf "[ -f '%sscripts/commit-msg.sh' ] || exit 0\n" "$$sub" >> "$$hooks/commit-msg"; \
-	printf 'case "$$1" in /*) msg=$$1 ;; *) msg=$$PWD/$$1 ;; esac\n' >> "$$hooks/commit-msg"; \
-	printf "cd '%s' && exec %ssh scripts/commit-msg.sh \"\$$msg\"\n" "$$sub" "$${old:+env $$old }" >> "$$hooks/commit-msg"; \
-	chmod +x "$$hooks/pre-commit" "$$hooks/commit-msg" && echo "hook: installed pre-commit and commit-msg in $$hooks"
+memory-cap: ## print an optional memory cap for Claude Code's sessions, worked out for this PC; writes nothing (rule 35)
+	@sh scripts/check-standard.sh --memory-cap
+
+hook: ## install pre-commit (docs-check, fast pass) and commit-msg (tier 1 bound) hooks; again: accept changed scripts
+	@$(STANDARD_OLD) sh scripts/check-standard.sh --hook make
 
 fast-pass: ## the audit tool's fast pass over the staged index (rule 17); needs [auditer] path
 	@a=$$(sh scripts/check-standard.sh --setting auditer.path) || exit 1; \

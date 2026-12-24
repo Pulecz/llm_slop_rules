@@ -27,12 +27,14 @@ import os
 import re
 import statistics
 import sys
+import tempfile
 
 BOX = re.compile(r'^\s*- \[([ xX])\]\s+(.+?)\s*$')
 EST = re.compile(r'\(~\s*(\d+)\s*min\)')
 STEP_ID = re.compile(r'^[*`\s]*([0-9]+[a-z]?)[.)]')
 SAVED = re.compile(r'saved to: (\S+\.md)')
 SED_BOX = re.compile(r'\\\[ \\\] (\\\(\[(\d+)-(\d+)\]\\\)|([0-9]+[a-z]?))')
+MAX_STEPS = 1000
 OWNER_TOOLS = {'AskUserQuestion', 'ExitPlanMode'}
 KIND = {'Bash': 'host', 'Read': 'read', 'Grep': 'read', 'Glob': 'read', 'LSP': 'read',
         'Edit': 'edit', 'Write': 'edit', 'NotebookEdit': 'edit', 'WebFetch': 'web',
@@ -88,8 +90,12 @@ def ticked_by_edit(old, new):
 def ticked_by_sed(cmd):
     hits = []
     for m in SED_BOX.finditer(cmd):
+        if len(hits) > MAX_STEPS:
+            break
         if m.group(2):
-            hits += [(str(i), None) for i in range(int(m.group(2)), int(m.group(3)) + 1)]
+            first, last = int(m.group(2)[:6]), int(m.group(3)[:6])
+            # No plan has a thousand steps; `[1-9999999999]` in a transcript would fill the memory.
+            hits += [(str(i), None) for i in range(first, min(last, first + MAX_STEPS) + 1)]
         else:
             hits.append((m.group(4), None))
     return hits
@@ -329,9 +335,13 @@ def main():
           + (' (--no-cache)' if args.no_cache else ''), file=sys.stderr)
     if not args.no_cache:
         live = set(paths)
-        os.makedirs(os.path.dirname(args.cache), exist_ok=True)
-        tmp = args.cache + '.tmp'
-        with open(tmp, 'w') as f:
+        folder = os.path.dirname(os.path.abspath(args.cache))
+        # The cache holds the names of projects: its folder and the file (mkstemp's 0600) are the owner's alone.
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        if os.path.basename(folder) == 'llm_slop_rules':
+            os.chmod(folder, 0o700)
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix='plan_timing.')
+        with os.fdopen(fd, 'w') as f:
             json.dump({'key': key, 'files': {p: e for p, e in cache.items() if p in live}}, f)
         os.replace(tmp, args.cache)
     m = units_meta

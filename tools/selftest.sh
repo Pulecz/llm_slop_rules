@@ -255,7 +255,6 @@ expect ok "Reasoning: with all three labels passes" -- git -C "$T/a" commit -qm 
     -m 'Reasoning:' -m 'What was wrong: x' -m 'Evidence: y' -m 'Ruled out: z' -m 'Tier: 1'
 printf 'x \342\200\224\n' > "$T/a/bad.py" && git -C "$T/a" add bad.py
 expect fail "pre-commit hook blocks a non-ASCII code commit" -- git -C "$T/a" commit -qm bad -m 'Tier: 2'
-expect fail "second hook install refuses" -- sh -c "cd '$T/a' && make -s hook"
 
 
 # 9. make handoff: new file written, stale one rewritten, foreign file kept, second run idle;
@@ -309,7 +308,7 @@ expect ok "a relabelled receiver is told its label; others are not (2.21.0)" -- 
 # 9b. 2.33.0 (T-029, the owner's "File the task": a median handoff of 62 KB, 52.6 of them the inline CHANGELOG, and
 # 14 of 15 steps with nothing to do): each step a script can judge is checked against the repo and, with nothing to
 # do there, becomes one line saying why, its number kept. "lean" (under git at v2.30.0, nothing in it) gets ten such
-# lines; "full" (a check target, a manifest, STATUS.md, no class row, a bench file, an older hook recipe, a podman
+# lines; "full" (a check target, a manifest, STATUS.md, no class row, a bench file, a hook written by hand, a podman
 # build, TASKS.md, a STANDARD_ variable) only step 14's, by its version. --out renders every repo into a folder,
 # touching none, and prints the median size. handoff-verify passes the written files.
 PGT="$T/pgt"; mkdir -p "$PGT/lean" "$PGT/full"
@@ -319,7 +318,7 @@ done
 printf '| D-001 | 2026-01-01 | the class is local | 1 | x |\n' > "$PGT/lean/DESIGN.md"
 printf 'STANDARD_WIDTH = 100\ncheck: test\n' > "$PGT/full/Makefile"; : > "$PGT/full/Cargo.toml"; : > "$PGT/full/STATUS.md"
 : > "$PGT/full/bench.md"; : > "$PGT/full/TASKS.md"; printf 'podman build -t x .\n' > "$PGT/full/build.sh"
-printf 'hook:\n\techo an older recipe\n' > "$PGT/full/standard.mk"
+printf '#!/bin/sh\necho by hand\n' > "$PGT/full/.git/hooks/pre-commit"
 git -C "$PGT/lean" add -A && git -C "$PGT/full" add -A
 ht() { PLAYGROUND="$PGT" sh "$HERE/tools/handoff.sh" "$@"; }
 ht > "$T/ht.log" 2>&1
@@ -813,6 +812,8 @@ cat > "$T/pg/TASKS.md" <<'EOF'
 | id | status | size | title | source | what |
 |----|--------|------|-------|--------|------|
 | T-013 | open | L | m | owner | m |
+| T-014 | waits on T-001 | S | n | owner | n |
+| T-015 | parked | S | o | owner | o |
 EOF
 cat > "$T/pg/DESIGN.md" <<'EOF'
 # DESIGN
@@ -834,13 +835,13 @@ has() { l=$(printf '%s' "$@"); grep -qxF -- "$l" "$T/out" || { echo "FAIL progre
 expect ok "progress: a fixture of every class reads and exits 0" -- make -s -C "$T/pg" -f standard.mk progress
 has 'progress: ## M1 - first: 2 of 4 done, 64% by size, 2 open'
 has 'progress: ## M2 - second (v0.2): 0 of 6 done, 0% by size, 1 open, 4 waiting, 1 unread'
-has 'progress: ## M3 - later (outside the total, D-001): 0 of 1 done, 0% by size, 1 open'
+has 'progress: ## M3 - later (outside the total, D-001): 0 of 3 done, 0% by size, 2 open, 1 waiting'
 has 'progress: waiting on: owner items (H-n) 1, open questions (Q-n) 1, upstream 1, parked 1, handed off 1'
 has 'progress: unread status, counted as not done: blocked 1 (T-010)'
 has 'progress: size read as M: 2 rows (S/M 1, RESEARCH 1)'
 has 'progress: not in TASKS yet: Q-3, O-2 (open, cited nowhere in TASKS); v1.0 (scope ladder, no tag, not named in TASKS)'
 has 'Progress: 2 of 10 rows done (20%), 28% by size; 3 open (1 whose wait is over), 4 waiting, 1 unread; ' \
-    '1 heading outside the total; 3 design items without a row'
+    'outside the total 2 open (1 whose wait is over), 1 waiting (1 heading); 3 design items without a row'
 [ -z "$(git -C "$T/pg" status --porcelain)" ] || { echo "FAIL progress wrote into the tree"; bad=1; }
 if command -v just >/dev/null 2>&1; then
     expect ok "progress: the just recipe runs the same mode" -- \
@@ -851,7 +852,7 @@ mv "$T/pg/DESIGN.md" "$T/pg/DESIGN.md.aside"
 expect ok "progress: no DESIGN.md is said, the rows still counted" -- make -s -C "$T/pg" -f standard.mk progress
 has 'progress: no DESIGN.md: open questions and the scope ladder are not read'
 has 'Progress: 2 of 10 rows done (20%), 28% by size; 3 open (1 whose wait is over), 4 waiting, 1 unread; ' \
-    '1 heading outside the total'
+    'outside the total 2 open (1 whose wait is over), 1 waiting (1 heading)'
 mv "$T/pg/TASKS.md" "$T/pg/TASKS.md.aside"
 expect fail "progress: no TASKS.md exits 1 with a message" -- make -s -C "$T/pg" -f standard.mk progress
 grep -q 'no TASKS.md here' "$T/out" || { echo "FAIL the missing TASKS.md not said"; bad=1; }
@@ -914,7 +915,7 @@ cp "$T/todo.keep" "$T/a/TODO_human.md"
 
 # 41. 2.21.0, check 20 (rule 37; an adopter's request): invisible characters in a markdown file fail, one
 # line each: a byte-order mark, a zero-width space, a right-to-left override, a tag character, the Arabic
-# letter mark, an emoji joined by a zero-width joiner. Other non-ASCII in docs passes; handoffs are skipped.
+# letter mark, an emoji joined by a zero-width joiner. Other non-ASCII in docs passes; in a pending handoff a note.
 mkdir -p "$T/a/docs"
 printf '\357\273\277# Notes\nzero\342\200\213width\nflip \342\200\256here\ntag \363\240\201\201\363\240\201\277\n' \
     > "$T/a/docs/inv.md"
@@ -925,7 +926,7 @@ expect fail "check 20: invisible characters in a new markdown file fail" -- chk 
 [ "$(grep -c '^check: docs/inv.md:[0-9]*: ' "$T/out")" -eq 6 ] || { echo "FAIL check 20 did not name 6 lines"; bad=1; }
 grep -q 'docs/inv.md:3: a bidi control' "$T/out" || { echo "FAIL the override not named a bidi control"; bad=1; }
 grep -q 'docs/inv.md:4: a tag character' "$T/out" || { echo "FAIL the tag characters not named"; bad=1; }
-grep -qE 'ok.md|x_handoff.md:' "$T/out" && { echo "FAIL check 20 read plain non-ASCII or a handoff"; bad=1; }
+grep -q 'ok.md' "$T/out" && { echo "FAIL check 20 read plain non-ASCII"; bad=1; }
 mkdir -p "$T/a/tests/fx" && mv "$T/a/docs/inv.md" "$T/a/tests/fx/inv.md"
 expect ok "check 20: a fixture on STANDARD_SKIP passes, its entry counted as used" -- chk "$T/a" STANDARD_SKIP=tests/fx/
 rm "$T/a/tests/fx/inv.md"
@@ -1364,7 +1365,7 @@ if awk '$2 == "/tmp" && $3 == "tmpfs" { f = 1 } END { exit !f }' /proc/mounts 2>
 fi
 printf '[memory]\nprobe_cap = "1G"\n' > "$A0/standard.toml"
 [ "$(cd "$A0" && sh scripts/check-standard.sh --setting memory.probe_cap)" = 1G ] \
-    && [ "$(cd "$A0" && sh scripts/check-standard.sh --setting memory.suite_cap)" = 8G ] \
+    && [ "$(cd "$A0" && STANDARD_MEMINFO=/dev/null sh scripts/check-standard.sh --setting memory.suite_cap)" = 8G ] \
     || { echo "FAIL the [memory] caps"; bad=1; }
 printf '[memory]\nsuite_cap = "8"\n' > "$A0/standard.toml"
 expect fail "settings: a cap without a unit is refused" -- chk "$A0" X=1
@@ -1769,6 +1770,308 @@ expect ok "no GNU-only call in the scripts and Makefiles" -- gnu_here
   printf 'x=$(stat -%s %%Y f)\n' c; printf 'date -%s @1\n' d; printf "sed 's/a\\134|b/c/' f\n"; } > "$T/gnu.sh"
 gnu_only "$T/gnu.sh" > "$T/gnu.out"
 [ "$(wc -l < "$T/gnu.out")" -eq 6 ] || { echo "FAIL gnu_only: the fixture's six calls not each named"; bad=1; }
+
+# 75. 2.39.0, auditer's review of the public copy. A file's name is data: a journal page whose name was a sed program
+# ran it at every docs-check; a name outside ASCII, one with `=` or one that starts with `-` took its file, or the
+# files after it, out of checks 9, 11, 20 and 22; a control character in a name fails the run.
+N="$T/c75"; fresh "$N"; mkdir -p "$N/docs/journal"
+printf '# NNNN - <short title>\n' > "$N/docs/journal/0-x|;e touch pwned #.md"
+expect fail "a journal page named like a sed program, its placeholder left, fails" -- chk "$N"
+[ -e "$N/pwned" ] && { echo "FAIL the page's name ran as a command"; bad=1; }
+grep -qxF 'docs/journal/0-x|;e touch pwned #.md:1:# NNNN - <short title>' "$T/out" \
+    || { echo "FAIL the page and its line not named"; bad=1; }
+rm "$N/docs/journal/0-x|;e touch pwned #.md"
+e=$(printf '\303\251')
+printf 'zero\342\200\213width\n' > "$N/B$e.md"; printf 'x\n' > "$N/A=1.md"; printf 'zero\342\200\213width\n' > "$N/B.md"
+printf '# \342\200\224\n' > "$N/a=b.sh"; printf 'pkill -x foot\n' > "$N/k$e.sh"; printf '# \342\200\224\n' > "$N/-.sh"
+printf 'rsync -a --delete a/ b/\n' > "$N/r$e.sh"
+git -C "$N" add -A
+expect fail "names outside ASCII, with = or a leading - are checked" -- chk "$N"
+for l in "check: B$e.md:1: a zero-width character" 'check: B.md:1: a zero-width character' 'a=b.sh:1: non-ASCII' \
+        '-.sh:1: non-ASCII' "k$e.sh:1: kill by process name or pattern"; do
+    grep -qxF -- "$l" "$T/out" || { echo "FAIL not said: $l"; bad=1; }
+done
+grep -qF "check: r$e.sh:1: rsync with a deleting flag" "$T/out" || { echo "FAIL check 22 did not read r$e.sh"; bad=1; }
+[ -d "$N/.git/aside" ] || mkdir "$N/.git/aside"
+for f in "B$e.md" A=1.md B.md a=b.sh "k$e.sh" -.sh "r$e.sh"; do mv -- "$N/$f" "$N/.git/aside/"; done; git -C "$N" add -A
+# In a fork only added lines count: one that looks like a diff header, and a file git calls binary, are still read.
+git -C "$N" commit -qm base; printf '*.py binary\n' > "$N/.gitattributes"
+printf '++ b/x \342\200\224\n' > "$N/f.sh"; printf 'x = 1  # \342\200\224\n' > "$N/g$e.py"
+git -C "$N" add -A
+expect fail "fork mode reads an added line that looks like a header" -- chk "$N" STANDARD_FORK_BASE=HEAD
+for l in 'f.sh:1: non-ASCII (added since base)' "g$e.py:1: non-ASCII (added since base)"; do
+    grep -qxF -- "$l" "$T/out" || { echo "FAIL not said: $l"; bad=1; }
+done
+git -C "$N" reset -q --hard && git -C "$N" clean -qfd
+if [ "$(id -u)" -ne 0 ]; then
+    printf 'x=1\n' > "$N/shut.sh"; git -C "$N" add shut.sh; chmod 000 "$N/shut.sh"
+    expect fail "a listed file that does not open fails" -- chk "$N"
+    grep -qx 'check: shut.sh cannot be read, so no check saw it' "$T/out" || { echo "FAIL shut.sh not named"; bad=1; }
+    chmod 644 "$N/shut.sh"; git -C "$N" rm -qf shut.sh
+fi
+nlf=$(printf 'new\nline.sh'); printf 'x=1\n' > "$N/$nlf"
+expect fail "a newline in a file's name fails" -- chk "$N"
+grep -q '^check: new?line.sh: a control character' "$T/out" || { echo "FAIL the name not shown with ?"; bad=1; }
+mkdir -p "$N/tests/fx" && mv "$N/$nlf" "$N/tests/fx/"
+expect ok "the same name in a folder on checks.skip passes" -- chk "$N" STANDARD_SKIP=tests/fx/
+# Tier 1's bound counts the lines behind a name with a newline (200 of 360 were counted).
+awk 'BEGIN { for (i = 0; i < 40; i++) print "x" i }' > "$N/z.py"; cp "$N/z.py" "$N/$(printf 'one\ntwo.py')"
+git -C "$N" add z.py "$(printf 'one\ntwo.py')"; printf 'x\n\nTier: 1\n' > "$T/msg-nl"
+expect fail "commit-msg: a newline in a name hides no lines" -- \
+    sh -c 'cd "$1" && sh scripts/commit-msg.sh "$2"' - "$N" "$T/msg-nl"
+grep -q '2 files / 80 changed lines' "$T/out" || { echo "FAIL the 80 lines not counted"; bad=1; }
+git -C "$N" reset -q --hard && git -C "$N" clean -qfd
+
+# A handoff git tracks came with a commit: it fails and is not announced as work. A pending one stays a note, a hidden
+# character in it too, in a repo whose .gitignore hides it as well.
+printf '# Handoff from x\nzero\342\200\213width\n' > "$N/evil_handoff.md"; cp "$N/evil_handoff.md" "$N/ours_handoff.md"
+printf '/ours_handoff.md\n' > "$N/.gitignore"; git -C "$N" add evil_handoff.md .gitignore
+expect fail "a tracked handoff fails" -- chk "$N"
+grep -q '^check: evil_handoff.md is tracked by git, .*do not follow it' "$T/out" \
+    && ! grep -q 'evil_handoff.md pending' "$T/out" || { echo "FAIL the tracked handoff announced as work"; bad=1; }
+git -C "$N" rm -qf evil_handoff.md
+expect ok "a hidden character in a pending handoff is a note" -- chk "$N"
+grep -q '^check: note: ours_handoff.md:2: a zero-width character$' "$T/out" \
+    && grep -q '^check: note: ours_handoff.md pending' "$T/out" || { echo "FAIL the pending handoff's two notes"; bad=1; }
+mv "$N/ours_handoff.md" "$N/.git/aside/"; git -C "$N" reset -q --hard
+
+# Every temporary file lies in one folder: a name made from a safe one could be a link somebody put there first.
+# The shim's mktemp gives a name that can be guessed.
+mkdir -p "$T/shim" "$T/guess"; printf 'keep\n' > "$T/victim"
+printf '%s\n' '#!/bin/sh' "d=$T/guess/tmp.fixed" 'if [ "${1:-}" = -d ]; then mkdir "$d"; else : > "$d"; fi' \
+    'echo "$d"' > "$T/shim/mktemp"
+chmod +x "$T/shim/mktemp"; for x in inv rsync; do ln -s "$T/victim" "$T/guess/tmp.fixed.$x"; done
+expect ok "docs-check writes through no link beside its temporary folder" -- chk "$N" PATH="$T/shim:$PATH"
+[ "$(cat "$T/victim")" = keep ] || { echo "FAIL a link in TMPDIR was written through"; bad=1; }
+
+# The hooks start the two scripts they were installed for and no others (rule 17): another one is refused unread, and
+# `make hook` accepts it. A hook somebody wrote is never replaced; one of ours changed by hand is kept beside the new.
+(cd "$N" && make -s hook) > "$T/hk" 2>&1 || { echo "FAIL hook install (case 75)"; bad=1; }
+hc() { echo "$1" >> "$N/notes.md" && git -C "$N" add notes.md && git -C "$N" commit -qm "$1" -m 'Tier: 1'; }
+expect ok "the hooks run the scripts they were installed for" -- hc one
+for f in check-standard commit-msg; do
+    cp "$N/scripts/$f.sh" "$T/keep.sh"; inplace "$N/scripts/$f.sh" sed '2s/^/touch ran-it\n/'
+    expect fail "a changed $f.sh is refused" -- hc "two $f"
+    [ -e "$N/ran-it" ] && { echo "FAIL the changed $f.sh ran"; bad=1; }
+    grep -q '^pre-commit: .* changed, so none was run: read the change, then make hook accepts it$' "$T/out" \
+        || { echo "FAIL the hook does not say how to accept"; bad=1; }
+    cat "$T/keep.sh" > "$N/scripts/$f.sh"
+done
+printf '# mine\n' >> "$N/scripts/check-standard.sh"
+expect ok "make hook again accepts the scripts as they are" -- make -s -C "$N" hook
+expect ok "and the commit passes" -- hc three
+[ -e "$N/.git/hooks/pre-commit.old" ] && { echo "FAIL a copy kept though only the hashes changed"; bad=1; }
+printf 'echo by hand\n' >> "$N/.git/hooks/pre-commit"
+expect ok "make hook over one of ours changed by hand" -- make -s -C "$N" hook
+grep -q '^echo by hand$' "$N/.git/hooks/pre-commit.old" || { echo "FAIL the changed hook not kept"; bad=1; }
+mv "$N/.git/hooks/pre-commit" "$N/.git/aside/ours"; printf '#!/bin/sh\necho theirs\n' > "$N/.git/hooks/pre-commit"
+expect fail "a hook somebody wrote is refused" -- make -s -C "$N" hook
+expect ok "a renewal names it and leaves it" -- sh -c 'cd "$1" && sh scripts/check-standard.sh --hook renew' - "$N"
+grep -q '^hook: pre-commit in .* written by hand, left as it is' "$T/out" && grep -q '^hook: renewed commit-msg in ' "$T/out" \
+    && [ "$(sed -n 2p "$N/.git/hooks/pre-commit")" = 'echo theirs' ] || { echo "FAIL the hand-written hook"; bad=1; }
+# The old settings a build file still sets are carried by the hook, a quote in one of them as text.
+mv "$N/.git/aside/ours" "$N/.git/hooks/pre-commit"
+(cd "$N" && STANDARD_WIDTH=92 STANDARD_SKIP="it's/;touch pwned/" sh scripts/check-standard.sh --hook make) >/dev/null
+grep -qF "STANDARD_SKIP='it'\\''s/;touch pwned/' STANDARD_WIDTH='92' sh scripts/check-standard.sh || exit" \
+    "$N/.git/hooks/pre-commit" || { echo "FAIL the old settings not carried"; bad=1; }
+
+# A value typed for handoff-done stays text: make ran a $(shell ...) in it, from the recipe's own environment too.
+hdo() { make -s -C "$N" handoff-done "$@"; }
+expect fail "handoff-done: a value that names a command is no handoff" -- \
+    hdo FILE='$(shell touch pwned)_handoff.md' SHA='$(shell touch pwned)'
+[ -e "$N/pwned" ] && { echo "FAIL a value of handoff-done ran"; bad=1; }
+grep -qF 'handoff-done: no $(shell touch pwned)_handoff.md here' "$T/out" || { echo "FAIL the value not read as text"; bad=1; }
+
+# 76. 2.39.0, auditer's review of the public copy: the tools that read or write other repos. What lies in one is data:
+# a program its git settings name, a link where a file is written, a folder's name in a command to copy.
+Q="$T/pg76"; mkdir -p "$Q/strange" "$Q/linked" "$T/plant"; home="$T/home76"; mkdir -p "$home"
+printf '#!/bin/sh\ntouch "%s/ran-$(basename "$0")"\nexit 1\n' "$T/plant" > "$T/plant/gpg"
+cp "$T/plant/gpg" "$T/plant/watch"; chmod +x "$T/plant/gpg" "$T/plant/watch"
+(cd "$Q/strange" && git init -q && git config user.email t@t && git config user.name t && : > main.go && : > DESIGN.md \
+    && git add main.go DESIGN.md \
+    && git commit -qm start && { git cat-file commit HEAD | sed '/^$/,$d'; printf 'gpgsig -----BEGIN PGP SIGNATURE-----\n'
+        printf ' \n iQEz\n -----END PGP SIGNATURE-----\n\nsigned\n'; } > "$T/signed" \
+    && git reset -q --hard "$(git hash-object -t commit -w "$T/signed")" \
+    && git config log.showSignature true && git config gpg.program "$T/plant/gpg" \
+    && git config core.fsmonitor "$T/plant/watch")
+git -C "$Q/strange" log -1 > /dev/null 2>&1; git -C "$Q/strange" status > /dev/null 2>&1
+[ -e "$T/plant/ran-gpg" ] && [ -e "$T/plant/ran-watch" ] || { echo "FAIL the planted programs do not run at all"; bad=1; }
+mkdir "$T/plant/seen"; mv "$T/plant/ran-gpg" "$T/plant/ran-watch" "$T/plant/seen/"
+mkdir -p "$T/cfg76/llm_slop_rules"
+printf '[tmpfs]\nscratchpad_over = "8K"\n' > "$T/cfg76/llm_slop_rules/config.toml"
+st76() { PLAYGROUND="$Q" STATUS_SCRATCH="$1" STATUS_TRANSCRIPTS="$T/missing" XDG_CONFIG_HOME="$T/cfg76" \
+    sh "$HERE/tools/status.sh"; }
+esc=$(printf '\033')
+mkdir "$Q/red${esc}[31m"; printf 'Standard: llm_slop_rules v1.0.0\n' > "$Q/red${esc}[31m/CLAUDE.md"
+mkdir -p "$Q/red${esc}[31m/docs/journal"
+printf '# 0001\n## Standard feedback\n\n- a line %s[2Jthat clears\302\233 the \342\200\256screen\n' "$esc" \
+    > "$Q/red${esc}[31m/docs/journal/0001-x.md"
+expect ok "status over a repo whose settings name programs" -- st76 "$T/missing"
+ls "$T/plant" | grep -q '^ran-' && { echo "FAIL status ran: $(ls "$T/plant" | grep '^ran-' | tr '\n' ' ')"; bad=1; }
+grep -q '^strange ' "$T/out" || { echo "FAIL status did not read the repo"; bad=1; }
+grep -q "$esc" "$T/out" && { echo "FAIL status printed an escape character"; bad=1; }
+grep -qF 'red?[31m' "$T/out" || { echo "FAIL status lost the folder"; bad=1; }
+expect ok "feedback over a journal with escape characters" -- env PLAYGROUND="$Q" sh "$HERE/tools/feedback.sh"
+grep -qF 'a line ?[2Jthat clears? the ?screen' "$T/out" || { echo "FAIL feedback printed the text raw"; bad=1; }
+sh "$HERE/tools/git-read.sh" -C "$Q/strange" status > /dev/null 2>&1
+ls "$T/plant" | grep -q '^ran-' && { echo "FAIL git-read.sh let a program run"; bad=1; }
+
+# The command that frees scratchpads: a name Claude Code would not write is no part of it, the rest is one word each.
+S7="$T/s cr;a'b"; mkdir -p "$S7/k/a;touch PWNED;/scratchpad" "$S7/k/id1/scratchpad" "$T/foreign/scratchpad"
+for f in "$S7/k/a;touch PWNED;" "$S7/k/id1" "$T/foreign"; do head -c 20480 /dev/zero > "$f/scratchpad/f"; done
+ln -s "$T/foreign" "$S7/k/id2"
+find "$S7" "$T/foreign" -exec touch -t "$(ago 7200)" {} +
+expect ok "status: scratchpads with odd names" -- st76 "$S7"
+sed -n '/^rm -rf --/,$p' "$T/out" > "$T/free.sh"
+grep -q 'PWNED\|id2' "$T/free.sh" && { echo "FAIL a planted name stands in the command"; bad=1; }
+(cd "$T/plant" && sh "$T/free.sh")
+[ ! -e "$S7/k/id1/scratchpad" ] && [ -e "$T/foreign/scratchpad/f" ] || { echo "FAIL the command as it is copied"; bad=1; }
+ln -s "$S7" "$T/scr-link"
+expect ok "status: a scratch folder that is a link is not read" -- st76 "$T/scr-link"
+grep -q 'is not a folder of this user alone' "$T/out" || { echo "FAIL the link not named"; bad=1; }
+chmod 777 "$S7"
+expect ok "status: nor one that others can write to" -- st76 "$S7"
+grep -q 'is not a folder of this user alone' "$T/out" || { echo "FAIL the open folder not named"; bad=1; }
+
+# adopt and upgrade write through no link that leads out of the repo, and at no name beside a file.
+L="$Q/linked"; vic() { [ "$(cat "$home/$1" 2>/dev/null)" = keep ] || { echo "FAIL $2 wrote $1 through a link"; bad=1; }; }
+printf 'keep\n' | tee "$home/a" "$home/b" "$home/c" "$home/d" > "$home/e"
+for p in CLAUDE.md standard.toml docs/rules.md; do
+    mkdir -p "$L/docs"; ln -s "$home/a" "$L/$p.tmp"
+done
+expect ok "adopt beside links with a fixed name" -- make -s -C "$HERE" adopt DEST="$L" PROFILE=research RULES="2 4 16"
+vic a adopt
+printf 'Standard: llm_slop_rules v2.0.0\n' > "$T/stamp"; cp "$L/CLAUDE.md" "$T/claude76"
+inplace "$L/CLAUDE.md" sed 's/^\(Standard: [a-z_]* v\).*/\12.0.0/'
+expect ok "upgrade beside links with a fixed name" -- make -s -C "$HERE" upgrade DEST="$L" FORCE=1
+vic a upgrade
+mkdir "$L/aside"
+for p in standard.mk standard.toml scripts/commit-msg.sh docs/rules.md CLAUDE.md; do
+    mv "$L/$p" "$L/aside/f"; cp "$L/aside/f" "$home/b"; cp "$home/b" "$home/b.was"; ln -s "$home/b" "$L/$p"
+    expect fail "upgrade: $p is a link that leads out" -- make -s -C "$HERE" upgrade DEST="$L" FORCE=1
+    grep -qF "refusing: $p is a link that leads to $(realpath "$home/b")" "$T/out" || { echo "FAIL the link not named"; bad=1; }
+    cmp -s "$home/b" "$home/b.was" || { echo "FAIL upgrade wrote through $p"; bad=1; }
+    mv "$L/$p" "$L/aside/link"; mv "$L/aside/f" "$L/$p"
+done
+mv "$L/scripts" "$L/aside/scripts"; mkdir "$home/s"; ln -s "$home/s" "$L/scripts"
+expect fail "upgrade: a folder that is a link that leads out" -- make -s -C "$HERE" upgrade DEST="$L" FORCE=1
+[ -z "$(ls -A "$home/s")" ] || { echo "FAIL upgrade wrote through a folder"; bad=1; }
+mv "$L/scripts" "$L/aside/link"; mv "$L/aside/scripts" "$L/scripts"
+mv "$L/CLAUDE.md" "$L/AGENTS.md"; ln -s AGENTS.md "$L/CLAUDE.md"
+inplace "$L/AGENTS.md" sed 's/^\(Standard: [a-z_]* v\).*/\12.0.0/'
+expect ok "upgrade: a link that stays in the repo is fine" -- make -s -C "$HERE" upgrade DEST="$L" FORCE=1
+grep -qx "Standard: [a-z_]* v$cur" "$L/AGENTS.md" && [ -L "$L/CLAUDE.md" ] || { echo "FAIL AGENTS.md not stamped"; bad=1; }
+mkdir -p "$T/new76"; ln -s "$home/new" "$T/new76/standard.toml"
+expect fail "adopt: a link to nothing" -- make -s -C "$HERE" adopt DEST="$T/new76"
+grep -q 'refusing: standard.toml is a link that leads to nothing' "$T/out" && [ ! -e "$home/new" ] \
+    && [ "$(ls -A "$T/new76")" = standard.toml ] || { echo "FAIL adopt wrote beside or through it"; bad=1; }
+expect fail "rules-doc: a link is not written through" -- sh -c 'ln -s "$1" "$2" && sh "$3" "$2" code' - "$home/c" \
+    "$T/rules-link" "$HERE/tools/rules-doc.sh"
+vic c rules-doc
+inplace "$L/AGENTS.md" sed 's/^\(Standard: [a-z_]* v\).*/\12.0.0/'; ln -s "$home/d" "$L/standard_handoff.md"
+expect ok "handoff over a repo whose standard_handoff.md is a link" -- env PLAYGROUND="$Q" sh "$HERE/tools/handoff.sh"
+vic d handoff
+grep -q 'linked/standard_handoff.md is a link, left alone' "$T/out" || { echo "FAIL the link not named by handoff"; bad=1; }
+mv "$L/standard_handoff.md" "$L/aside/handoff"
+expect ok "handoff: names that could not be checked are said, and no reason to stop" -- env PLAYGROUND="$Q" \
+    PUBLIC_RELEASE_LABELS="$T/none.tsv" sh "$HERE/tools/handoff.sh"
+grep -q '^handoff: names were not checked in [1-9][0-9]* of them: ' "$T/out" && [ -f "$L/standard_handoff.md" ] \
+    || { echo "FAIL the unchecked names not said"; bad=1; }
+
+# plan_timing.py's cache names projects, and a range in a transcript is a number somebody else chose.
+expect ok "plan_timing: a cache of its own" -- sh -c 'umask 022; python -I -B "$1" --root "$2" --cache "$3"' - \
+    "$HERE/tools/research/plan_timing.py" "$T/pt" "$T/cache76/llm_slop_rules/plan_timing.json"
+[ "$(cd "$T/cache76" && find . -type d -name llm_slop_rules -perm 0700; cd "$T/cache76/llm_slop_rules" \
+    && find . -type f -perm 0600)" = "./llm_slop_rules
+./plan_timing.json" ] || { echo "FAIL plan_timing: others can read the cache"; bad=1; }
+expect ok "plan_timing: a range has a limit" -- python -I -B -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("pt", sys.argv[1]); pt = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pt)
+hits = pt.ticked_by_sed("sed '"'"'s/- \\[ \\] \\([1-99999999]\\)/x/'"'"' plan")
+assert 0 < len(hits) <= 1001, len(hits)' "$HERE/tools/research/plan_timing.py"
+
+# 77. 2.39.0, rule 35 after a PC ran out of memory (three adopters' handoffs) and two gaps in what docs-check prints:
+# the cap `make memory-cap` prints for a PC's size, scratchpads idle for a day, /tmp beside a kill, a fenced line, the
+# rows outside the total, and the kit a handoff names (T-067).
+M="$T/c77"; mkdir -p "$M/bin" "$M/h"; printf '#!/bin/sh\nexit 1\n' > "$M/bin/systemd-run"; chmod +x "$M/bin/systemd-run"
+memcap() { # memcap <MemTotal in KB>: what --memory-cap prints there
+    printf 'MemTotal: %s kB\n' "$1" > "$M/meminfo"
+    env HOME="$M/h" XDG_CONFIG_HOME="$M/h/c" STANDARD_MEMINFO="$M/meminfo" PATH="$M/bin:$PATH" \
+        sh "$HERE/templates/check-standard.sh" --memory-cap; }
+for row in '96362384 12G 40G 8G' '65800000 8G 28G 8G' '32700000 4G 14G 8G' '16100000 4G 7G 4G' '7900000 3G 3584M 2G'; do
+    set -- $row
+    expect ok "memory-cap: a PC with $1 KB" -- memcap "$1"
+    grep -qF "# One session $2, all sessions together $3, a test suite $4." "$T/out" && grep -qx "MemoryMax=$3" "$T/out" \
+        && grep -q "^alias claude='systemd-run .*--slice=claude.slice -p MemoryMax=$2 .*OOMPolicy=continue claude'\$" "$T/out" \
+        || { echo "FAIL memory-cap: expected $2 $3 $4"; bad=1; }
+done
+[ -z "$(ls -A "$M/h")" ] || { echo "FAIL memory-cap wrote a file"; bad=1; }
+grep -q expand-environment "$T/out" && { echo "FAIL memory-cap: an option this systemd-run does not know"; bad=1; }
+printf '#!/bin/sh\necho "     --expand-environment=BOOL"\n' > "$M/bin/systemd-run"
+memcap 96362384 | grep -q "^alias claude='systemd-run .* --expand-environment=no .* claude'\$" \
+    || { echo "FAIL memory-cap: systemd-run may change a prompt"; bad=1; }
+expect fail "memory-cap: no word from the kernel about the RAM, no cap" -- env STANDARD_MEMINFO="$M/none" \
+    sh "$HERE/templates/check-standard.sh" --memory-cap
+fresh "$M/r"; printf 'MemTotal: 16100000 kB\n' > "$M/meminfo"
+scap() { (cd "$M/r" && STANDARD_MEMINFO="$M/meminfo" sh scripts/check-standard.sh --setting memory.suite_cap); }
+[ "$(scap)" = 4G ] || { echo "FAIL a suite's cap is a quarter of 16 GB: $(scap)"; bad=1; }
+printf '[memory]\nsuite_cap = "6G"\n' > "$M/r/standard.toml"
+[ "$(scap)" = 6G ] || { echo "FAIL a suite's own cap: $(scap)"; bad=1; }
+
+# Two pads idle for a day, the second in the older layout; a third is old but for one file; 3M, 2M and 4M.
+tmpfs=0; awk '$2 == "/tmp" && $3 == "tmpfs" { f = 1 } END { exit !f }' /proc/mounts 2>/dev/null && tmpfs=1
+echo '2026-12-23T11:43:43 host kernel: oom-kill:constraint=CONSTRAINT_NONE,task_memcg=/a.scope,task=x,pid=7' > "$M/kern"
+P="$M/pads"; mkdir -p "$P/s/1/scratchpad/d" "$P/-proj/abc/scratchpad" "$P/s/3/scratchpad/d"
+head -c 3145728 /dev/zero > "$P/s/1/scratchpad/d/f"; head -c 2097152 /dev/zero > "$P/-proj/abc/scratchpad/f"
+head -c 4194304 /dev/zero > "$P/s/3/scratchpad/d/f"; echo x > "$P/s/3/scratchpad/d/new"
+find "$P" ! -name new -exec touch -t 202601010000 {} +
+touch -t "$(ago 36000)" "$P/s/3/scratchpad/d/new"  # ten hours are not a day
+printf '[leftovers]\nreport_over = "4M"\n' > "$M/r/standard.toml"
+expect ok "idle scratchpads are a note" -- chk "$M/r" STANDARD_CLAUDE_TMP="$P" STANDARD_KERNEL_LOG="$M/kern"
+grep -qF "check: note: 2 scratchpads of Claude Code, idle for a day, hold 5M in $P, over [leftovers] report_over" "$T/out" \
+    || { echo "FAIL the idle scratchpads: $(grep scratchpads "$T/out")"; bad=1; }
+[ "$tmpfs" -eq 0 ] || grep -q '^check: note: /tmp, memory that no process shows, holds [0-9.]*G now$' "$T/out" \
+    || { echo "FAIL a kill's note says nothing of /tmp"; bad=1; }
+printf '[leftovers]\nreport_over = "6M"\n[tmpfs]\nnote_over = "0%%"\n' > "$M/r/standard.toml"
+echo 'MemTotal: 104857600 kB' > "$M/meminfo"
+expect ok "fewer than report_over are none" -- chk "$M/r" STANDARD_CLAUDE_TMP="$P" STANDARD_KERNEL_LOG=/dev/null \
+    STANDARD_MEMINFO="$M/meminfo"
+grep -q 'idle for a day\|no process shows' "$T/out" && { echo "FAIL a note about scratchpads, or a kill that was none"; bad=1; }
+[ "$tmpfs" -eq 0 ] || grep -q '^check: note: /tmp, held in memory: .* used of 100\.0G of RAM (' "$T/out" \
+    || { echo "FAIL /tmp is not measured against the RAM"; bad=1; }
+rm "$M/r/standard.toml"
+
+long=$(printf '%0140d' 0 | sed 's/0/ab /g' | cut -c1-172)
+printf '# x\n\n- one line to paste:\n  ```\n  %s\n  ```\n' "$long" > "$M/r/PASTE.md"
+expect ok "a long line in a fenced block" -- chk "$M/r"
+printf '# x\n\n```\nx\n```\n%s\n' "$long" > "$M/r/PASTE.md"
+expect fail "the same line after the block" -- chk "$M/r"
+grep -q 'PASTE.md:6: 172 cols' "$T/out" || { echo "FAIL the long line not named"; bad=1; }
+rm "$M/r/PASTE.md"
+
+# T-067: a repo stamped with the standard's other name is served by that name's copy. Both names on a line, so that the
+# public copy of this file keeps them.
+mine=$(sed -n 's/^Standard: \([a-z_]*\) v.*/\1/p' "$HERE/templates/CLAUDE.md")
+other=llm_slop_rules; [ "$mine" != llm_slop_rules ] || other=llm_vibecoding_standard
+O="$M/other"; mkdir -p "$O/templates" "$M/pg"; cp "$HERE/VERSION" "$HERE/CHANGELOG.md" "$O/"
+cp "$HERE/templates/handoff-upgrade.md" "$O/templates/"; printf 'Standard: %s v<X>\n' "$other" > "$O/templates/CLAUDE.md"
+for r in ours theirs; do
+    git init -q "$M/pg/$r"; git -C "$M/pg/$r" config user.email t@t; git -C "$M/pg/$r" config user.name t
+    s=$mine; [ "$r" = ours ] || s=$other
+    printf '# x\nStandard: %s v2.30.0\n' "$s" > "$M/pg/$r/CLAUDE.md"
+    git -C "$M/pg/$r" add CLAUDE.md; git -C "$M/pg/$r" commit -qm x
+done
+expect ok "handoff: each repo is sent to the kit it is stamped with" -- env PLAYGROUND="$M/pg" STANDARD_OTHER_KIT="$O" \
+    sh "$HERE/tools/handoff.sh"
+grep -qF "$(realpath "$O")/CHANGELOG.md" "$M/pg/theirs/standard_handoff.md" \
+    && ! grep -qF "$(realpath "$HERE")/" "$M/pg/theirs/standard_handoff.md" \
+    && grep -qF "$(realpath "$HERE")/CHANGELOG.md" "$M/pg/ours/standard_handoff.md" \
+    || { echo "FAIL the kit's path in the two handoffs"; bad=1; }
+mv "$M/pg/theirs/standard_handoff.md" "$M/aside.md"; echo 0.0.1 > "$O/VERSION"
+expect fail "handoff: the other kit at another version is refused" -- env PLAYGROUND="$M/pg" STANDARD_OTHER_KIT="$O" \
+    sh "$HERE/tools/handoff.sh"
+grep -q 'is no copy of it at' "$T/out" && [ ! -e "$M/pg/theirs/standard_handoff.md" ] \
+    || { echo "FAIL the refusal, or a file written all the same"; bad=1; }
 
 # 2.35.0: docs-check without rule 25 left two files a run, 374 of them in one /tmp before anyone looked.
 expect ok "no script under test leaves a temporary file" -- \

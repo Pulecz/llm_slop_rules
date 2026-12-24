@@ -9,6 +9,12 @@ release-check: ## what must not go out or is missing before a release; lists eve
 	if [ -x "$$rc" ]; then "$$rc"; else \
 		echo "release-check: $$rc not found: PUBLIC_RELEASE_STANDARD is wrong" >&2; \
 		exit 1; fi
+# The tag as it is typed: git takes a quote in one, and make runs a $(shell ...) in a value of its command line where
+# it is used, and where it hands the variable on to a recipe, which the unexport ends.
+ifneq ($(filter release-files,$(MAKECMDGOALS)),)
+unexport TAG
+endif
+release-files: export PUBLIC_RELEASE_TAG = $(value TAG)
 release-files: ## TAG=vX.Y.Z: the signed tag's source archive, SBOM and SHA256SUMS, into dist/
-	@[ -n '$(TAG)' ] || { echo "release-files: name the tag, TAG=vX.Y.Z" >&2; exit 2; }
-	@'$(PUBLIC_RELEASE_STANDARD)/scripts/release-files' '$(TAG)' .
+	@[ -n "$$PUBLIC_RELEASE_TAG" ] || { echo "release-files: name the tag, TAG=vX.Y.Z" >&2; exit 2; }
+	@'$(PUBLIC_RELEASE_STANDARD)/scripts/release-files' "$$PUBLIC_RELEASE_TAG" .

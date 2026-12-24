@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Private data: every blob the history holds, commit and tag messages, who made them, file and ref names,
-//! the PKGBUILD, and the metadata of binary files. A finding prints its place, never the text.
-use crate::git::{Batch, Fail, lines, text};
+//! the PKGBUILD, and what binary files hold and say about themselves. A finding prints its place, never the text.
+use crate::git::{Fail, lines, text};
 use crate::names::Names;
 use crate::{Run, metadata, re, wording};
 use std::collections::{HashMap, HashSet};
@@ -126,7 +126,7 @@ pub fn check(run: &mut Run) -> Result<(), Fail> {
             run.out.say(
                 "FAIL",
                 "accept-mismatch",
-                &format!("{} {}: ruled {}, found {found}", row.class, text(&row.path), row.count),
+                &format!("{} {}: ruled {}, found {found}", run.shown(row.class.as_bytes()), run.shown(&row.path), row.count),
             );
         }
     }
@@ -142,10 +142,7 @@ pub fn check(run: &mut Run) -> Result<(), Fail> {
             "WARN" => warns += 1,
             _ => lists += 1,
         }
-        // Every binary, at every commit, is a list nobody reads: the summary counts them.
-        if !(run.staged && level == "LIST") {
-            run.out.say(level, &finding.class, &finding.place);
-        }
+        run.out.say(level, &finding.class, &finding.place);
     }
     if run.out.counts {
         for class in ORDER {
@@ -162,7 +159,8 @@ fn history(run: &Run, ledger: &mut Ledger, mut old: Option<&mut wording::Old>) -
     let mut listed: Vec<Vec<u8>> = run.tree.entries.iter().map(|e| e.path.clone()).collect();
     let mut objects = Vec::new();
     if run.has_commits {
-        let log = run.git.read(&run.revisions(&["log", "-z", "--name-only", "--format="]))?;
+        // -c: a file that only a merge brought, too.
+        let log = run.git.read(&run.revisions(&["log", "-z", "-c", "--no-renames", "--name-only", "--format="]))?;
         listed.extend(log.split(|b| *b == 0).filter(|p| !p.is_empty()).map(<[u8]>::to_vec));
         objects = run.git.read(&run.revisions(&["rev-list", "--objects", "--filter=object:type=blob"]))?;
     }
@@ -184,12 +182,18 @@ fn history(run: &Run, ledger: &mut Ledger, mut old: Option<&mut wording::Old>) -
     for line in lines(&objects) {
         let mut fields = split(line);
         let (id, path) = (fields.next().unwrap_or_default(), fields.next().unwrap_or_default());
-        // A name only a merge brought in is in no list `git log` gives.
+        // Should `git log` have left one out.
         if !path.is_empty() && !known.contains(path) {
             paths.add(path.to_vec(), names, ledger);
         }
         ids.push((id, path));
     }
+    // In a commit hook the binaries that are new: all of them, at every commit, are a list nobody reads.
+    let before = match run.head.as_deref().filter(|_| run.staged) {
+        Some(head) => crate::Tree::read(&run.git, head)?.entries,
+        None => Vec::new(),
+    };
+    let known_before: HashSet<&[u8]> = before.iter().map(|e| e.id.as_slice()).collect();
     let mut with_metadata = Vec::new();
     let wanted: Vec<&[u8]> = ids.iter().map(|(id, _)| *id).collect();
     run.git.each(&wanted, |index, object| {
@@ -208,14 +212,13 @@ fn history(run: &Run, ledger: &mut Ledger, mut old: Option<&mut wording::Old>) -
                 size: object.data.len(),
             });
         }
-        if binary {
+        if binary && !known_before.contains(id) {
             ledger.add("binary", format!("binary {short} {}", paths.show(path)), path);
-            return Ok(());
         }
-        if let Some(old) = old.as_mut().filter(|_| kind == "history") {
+        if let Some(old) = old.as_mut().filter(|_| kind == "history" && !binary) {
             old.look(run, index, id, path, &object.data);
         }
-        names.scan(&object.data, |number, hits| {
+        names.scan_file(&object.data, |number, hits| {
             let place = match kind {
                 "tree" => format!("tree {}:{number}", paths.show(path)),
                 _ => format!("history {short} {}:{number}", paths.show(path)),
@@ -244,31 +247,68 @@ fn commits(run: &Run, ledger: &mut Ledger) -> Result<(), Fail> {
                 ledger.all(&hits, &format!("message {}:{number}", text(short)), b"");
             });
         }
-        let people = run.git.read(&run.revisions(&["log", "--reverse", "--format=%h%x1f%an <%ae>%x1f%cn <%ce>"]))?;
-        let mut seen = HashSet::new();
+        let people = run.git.read(&run.revisions(&["log", "--reverse", "--format=%h%x00%an <%ae>%x00%cn <%ce>"]))?;
+        let mut seen: HashSet<(&str, Vec<u8>)> = HashSet::new();
         for line in lines(&people) {
-            let mut fields = line.split(|b| *b == 0x1f);
+            let mut fields = line.split(|b| *b == 0);
             let short = text(fields.next().unwrap_or_default());
             for (role, person) in ["author", "committer"].into_iter().zip(fields) {
-                if seen.insert((role, person)) {
+                if seen.insert((role, person.to_vec())) {
                     ledger.all(&names.hits(person), &format!("{role} {short}"), b"");
                 }
             }
         }
+        headers(run, ledger, &mut seen)?;
     }
-    let mut batch = Batch::start(&run.git)?;
-    for (_, name) in named.iter().filter(|(kind, name)| *kind == b"tag" && name.starts_with(b"refs/tags/")) {
-        let tag = batch.get(name)?.ok_or("a tag cannot be read")?.data;
+    for (name, tag) in run.tags()? {
         let end = tag.windows(2).position(|pair| pair == b"\n\n").unwrap_or(tag.len());
         for line in lines(tag.get(..end).unwrap_or_default()).filter_map(|l| l.strip_prefix(b"tagger ")) {
-            let person = re!(r" [0-9]+ [-+][0-9]+$").replace(line, b"".as_slice());
-            ledger.all(&names.hits(&person), &format!("tagger {}", masked.show(name)), b"");
+            ledger.all(&names.hits(&without_date(line)), &format!("tagger {}", masked.show(&name)), b"");
         }
         names.scan(tag.get(end + 2..).unwrap_or_default(), |number, hits| {
-            ledger.all(&hits, &format!("tag-message {}:{number}", masked.show(name)), b"");
+            ledger.all(&hits, &format!("tag-message {}:{number}", masked.show(&name)), b"");
         });
     }
     Ok(())
+}
+
+fn without_date(person: &[u8]) -> Vec<u8> {
+    re!(r" [0-9]+ [-+][0-9]+$").replace(person, b"".as_slice()).into_owned()
+}
+
+/// Every commit as it is stored. `git log` prints neither the signed tag a merge took in, with its tagger and its text,
+/// nor any other header, and what it prints of a message in another encoding is not what is pushed.
+fn headers(run: &Run, ledger: &mut Ledger, seen: &mut HashSet<(&str, Vec<u8>)>) -> Result<(), Fail> {
+    let names = &run.names;
+    let ids = run.git.read(&run.revisions(&["rev-list", "--reverse"]))?;
+    let ids: Vec<&[u8]> = lines(&ids).collect();
+    run.git.each(&ids, |index, commit| {
+        let short = text(ids.get(index).and_then(|id| id.get(..12)).unwrap_or_default());
+        let end = commit.data.windows(2).position(|pair| pair == b"\n\n").unwrap_or(commit.data.len());
+        let (head, message) = commit.data.split_at(end);
+        let mut encoded = false;
+        for (number, line) in lines(head).enumerate() {
+            let role = ["author", "committer"]
+                .into_iter()
+                .find(|r| line.strip_prefix(r.as_bytes()).is_some_and(|l| l.starts_with(b" ")));
+            if let Some(role) = role {
+                let person = without_date(line.get(role.len() + 1..).unwrap_or_default());
+                let hits = names.hits(&person);
+                if seen.insert((role, person)) {
+                    ledger.all(&hits, &format!("{role} {short}"), b"");
+                }
+            } else if !line.starts_with(b"tree ") && !line.starts_with(b"parent ") {
+                encoded |= line.starts_with(b"encoding ");
+                ledger.all(&names.hits(line), &format!("commit-header {short}:{}", number + 1), b"");
+            }
+        }
+        if encoded {
+            names.scan(message.get(2..).unwrap_or_default(), |number, hits| {
+                ledger.all(&hits, &format!("message-as-stored {short}:{number}"), b"");
+            });
+        }
+        Ok(())
+    })
 }
 
 /// The metadata of binary files, the pictures inside them included.

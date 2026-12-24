@@ -98,25 +98,28 @@ fn one(git: &Git, files: &[File]) -> Result<Found, Fail> {
     std::fs::write(inside.join("none"), "")?;
     let mut batch = Batch::start(git)?;
     let mut list = vec![own.join("none")];
-    for file in files {
+    let mut paths: HashMap<String, &File> = HashMap::new();
+    for (number, file) in files.iter().enumerate() {
         let blob = batch.get(&file.id)?.ok_or("a blob of the history cannot be read")?;
-        let path = own.join(&file.short);
+        // By its number: two blobs may share the digits that are shown.
+        let path = own.join(number.to_string());
         std::fs::write(&path, blob.data)?;
         list.push(path);
+        paths.insert(number.to_string(), file);
     }
-    let paths: HashMap<&str, &File> = files.iter().map(|f| (f.short.as_str(), f)).collect();
     let names = scratch.path().join("list");
     let mut found = Found { complete: true, ..Found::default() };
     values(&names, &list, &paths, &mut found)?;
-    Command::new("exiftool")
+    let taken = Command::new("exiftool")
         .args(["-config", "", "-q", "-q", "-a", "-b", "-W"])
         .arg(inside.join("%f_%t%-c.%s"))
         .args(["-Preview:all", "-@"])
         .arg(&names)
+        .args(["-echo4", END])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
+        .output()?;
+    found.complete &= ended(taken.status.code(), &taken.stderr);
     let mut pictures: Vec<PathBuf> = std::fs::read_dir(&inside)?.map(|e| e.map(|e| e.path())).collect::<Result<_, _>>()?;
     pictures.sort();
     if pictures.len() > 1 {
@@ -125,8 +128,19 @@ fn one(git: &Git, files: &[File]) -> Result<Found, Fail> {
     Ok(found)
 }
 
-/// The values of the files in `list`. Its answer's exit code is no sign: it is 1 for one file it cannot read.
-fn values(names: &Path, list: &[PathBuf], paths: &HashMap<&str, &File>, found: &mut Found) -> Result<(), Fail> {
+/// What exiftool says on stderr once all files are done.
+const END: &str = "release-check: all files done";
+
+/// The run went through every file. Its exit code alone is no sign: it is 1 for one file of a kind it does not know.
+fn ended(code: Option<i32>, said: &[u8]) -> bool {
+    let mut rows: Vec<&[u8]> = lines(said).filter(|l| !l.is_empty()).collect();
+    matches!(code, Some(0 | 1))
+        && rows.pop() == Some(END.as_bytes())
+        && rows.iter().all(|row| re!(r"^Error: (?:File is empty|Unknown file type|File format error) - ").is_match(row))
+}
+
+/// The values of the files in `list`.
+fn values(names: &Path, list: &[PathBuf], paths: &HashMap<String, &File>, found: &mut Found) -> Result<(), Fail> {
     let mut file = std::fs::File::create(names)?;
     for path in list {
         file.write_all(path.as_os_str().as_bytes())?;
@@ -136,10 +150,11 @@ fn values(names: &Path, list: &[PathBuf], paths: &HashMap<&str, &File>, found: &
     let out = Command::new("exiftool")
         .args(["-config", "", "-a", "-u", "-G1", "-s2", "-ee3", "--System:all", "--Composite:all", "--ExifTool:all", "-@"])
         .arg(names)
+        .args(["-echo4", END])
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()?
-        .stdout;
+        .output()?;
+    found.complete &= lines(&out.stderr).last() == Some(END.as_bytes());
+    let out = out.stdout;
     let mark = [b"======== ", names.parent().unwrap_or(names).as_os_str().as_bytes(), b"/"].concat();
     let (mut headers, mut current, mut media) = (0, None, false);
     for line in lines(&out) {
@@ -190,7 +205,21 @@ impl Value {
 
 #[cfg(test)]
 mod tests {
-    use super::Value;
+    use super::{Value, ended};
+
+    #[test]
+    fn a_run_that_broke_off_is_no_answer() {
+        let end = "release-check: all files done\n";
+        for (code, said, whole) in [
+            (Some(0), end.to_string(), true),
+            (Some(1), format!("Error: File is empty - /t/none\nError: Unknown file type - /t/3\n{end}"), true),
+            (Some(1), format!("Error: Error creating /t/3_x.jpg\n{end}"), false),
+            (Some(1), "Error: File is empty - /t/none\n".to_string(), false),
+            (None, end.to_string(), false),
+        ] {
+            assert_eq!(ended(code, said.as_bytes()), whole, "{said}");
+        }
+    }
 
     #[test]
     fn fields_private_by_their_name() {

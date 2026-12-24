@@ -57,8 +57,9 @@ CONTRIBUTING asks reporters to say when an LLM wrote the report, and to check fi
 reproduced or was never checked may be closed without more.
 
 ## 11. The contributor's own private data
-`release-check`'s general patterns (home paths, private addresses, mail addresses, picture metadata) find it before the
-merge, and the contributor is asked to fix their commits. Your list of private words does not cover other people's.
+`release-check --rev <their commit>`, started on your own branch, finds it before the merge by its general patterns (home
+paths, private addresses, mail addresses, picture metadata), and the contributor is asked to fix their commits. Your list
+of private words does not cover other people's.
 Open: whether your session may clean a contributor's commit itself.
 
 ## 12. A fork carries the project on

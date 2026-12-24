@@ -14,10 +14,11 @@ mod metadata;
 mod names;
 mod private;
 mod rulings;
+mod scrub;
 mod settings;
 mod wording;
 
-use git::{Batch, Fail, Git, text};
+use git::{Batch, Fail, Git, printable, text};
 use names::{Names, Sources};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -35,9 +36,9 @@ macro_rules! re {
     }};
 }
 
-const USAGE: &str = "usage: release-check [--counts] [--only <check>[,<check>]] [--rev <commit>] [<repo>]
+const USAGE: &str = "usage: release-check [--counts] [--only <check>[,<check>]] [--rev <commit> | --next <commit>] [<repo>]
        release-check --staged [--counts] [<repo>]
-       release-check --authors [--rev <commit>] [<repo>]
+       release-check --authors [--rev <commit> | --next <commit>] [<repo>]
        release-check --names [<file>...]
 checks: private-data wording identity presence comparison credit dependencies aur settings gate";
 
@@ -65,6 +66,8 @@ struct Options {
     only: Vec<&'static str>,
     /// The commit in place of HEAD.
     rev: Option<String>,
+    /// `rev` is a commit of one's own, about to be made: its `.release-check` rules. Another's never rules on itself.
+    next: bool,
     /// What is staged in place of a commit, and no history.
     staged: bool,
     repo: PathBuf,
@@ -85,7 +88,10 @@ impl Options {
                         options.only.push(CHECKS.iter().find(|(known, _)| *known == name)?.0);
                     }
                 }
-                Some("--rev") => options.rev = Some(args.next()?.to_str().filter(|r| !r.starts_with('-'))?.to_string()),
+                Some(flag @ ("--rev" | "--next")) if options.rev.is_none() => {
+                    options.next = flag == "--next";
+                    options.rev = Some(args.next()?.to_str().filter(|r| !r.starts_with('-'))?.to_string());
+                }
                 Some(flag) if flag.starts_with('-') => return None,
                 _ if options.repo.as_os_str().is_empty() && !arg.is_empty() => options.repo = PathBuf::from(arg),
                 _ => return None,
@@ -129,11 +135,13 @@ impl Report {
 
     fn line(&mut self, line: &str) {
         // Nobody reads on: the exit code still tells the verdict.
-        writeln!(self.out, "{line}").ok();
+        writeln!(self.out, "{}", printable(line)).ok();
     }
 }
 
 pub struct Entry {
+    /// A symbolic link: the blob is where it leads.
+    link: bool,
     kind: Vec<u8>,
     id: Vec<u8>,
     path: Vec<u8>,
@@ -150,7 +158,7 @@ impl Tree {
     fn read(git: &Git, commit: &str) -> Result<Tree, Fail> {
         // <mode> <kind> <id>\t<path>
         Tree::of(&git.read(&["ls-tree", "-r", "-z", commit])?, |fields| match fields {
-            [_, kind, id] => Some((kind.to_vec(), id.to_vec())),
+            [mode, kind, id] => Some((mode.to_vec(), kind.to_vec(), id.to_vec())),
             _ => None,
         })
     }
@@ -159,21 +167,23 @@ impl Tree {
     fn staged(git: &Git) -> Result<Tree, Fail> {
         // <mode> <id> <stage>\t<path>; a folder that is another repo has the mode 160000.
         Tree::of(&git.read(&["ls-files", "-s", "-z"])?, |fields| match fields {
-            [mode, id, _] => Some((if *mode == b"160000" { b"commit".to_vec() } else { b"blob".to_vec() }, id.to_vec())),
+            [mode, id, _] => {
+                Some((mode.to_vec(), if *mode == b"160000" { b"commit".to_vec() } else { b"blob".to_vec() }, id.to_vec()))
+            }
             _ => None,
         })
     }
 
-    fn of(rows: &[u8], read: impl Fn(&[&[u8]]) -> Option<(Vec<u8>, Vec<u8>)>) -> Result<Tree, Fail> {
+    fn of(rows: &[u8], read: impl Fn(&[&[u8]]) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)>) -> Result<Tree, Fail> {
         let mut tree = Tree::default();
         for row in rows.split(|b| *b == 0).filter(|r| !r.is_empty()) {
             let tab = row.iter().position(|b| *b == b'\t').ok_or("git listed a file without a name")?;
             let (head, path) = row.split_at(tab);
             let path = path.get(1..).unwrap_or_default().to_vec();
             let fields: Vec<&[u8]> = head.split(|b| *b == b' ').collect();
-            let (kind, id) = read(&fields).ok_or("git listed a file in a form this program does not know")?;
+            let (mode, kind, id) = read(&fields).ok_or("git listed a file in a form this program does not know")?;
             tree.by_path.insert(path.clone(), tree.entries.len());
-            tree.entries.push(Entry { kind, id, path });
+            tree.entries.push(Entry { link: mode == b"120000", kind, id, path });
         }
         Ok(tree)
     }
@@ -182,6 +192,9 @@ impl Tree {
         self.by_path.contains_key(path.as_bytes())
     }
 }
+
+/// Annotated tags: the name of the ref, and the tag as it is stored.
+type Tags = Vec<(Vec<u8>, Vec<u8>)>;
 
 /// The clone's own user.name and user.email, which the world sees.
 #[derive(Default)]
@@ -235,6 +248,25 @@ impl Run {
             return Ok(None);
         }
         Ok(Batch::start(&self.git)?.get(&entry.id)?.map(|object| object.data))
+    }
+
+    /// Every annotated tag, with its name: its text, and that of a tag it names in turn.
+    fn tags(&self) -> Result<Tags, Fail> {
+        let refs = self.git.read(&["for-each-ref", "--format=%(objecttype) %(refname)", "refs/tags"])?;
+        let (mut batch, mut tags) = (Batch::start(&self.git)?, Vec::new());
+        for name in git::lines(&refs).filter_map(|l| l.strip_prefix(b"tag ")) {
+            let mut next = name.to_vec();
+            while let Some(tag) = batch.get(&next)?.filter(|object| object.kind == b"tag") {
+                let field = |key: &[u8]| git::lines(&tag.data).take(2).find_map(|l| l.strip_prefix(key)).map(<[u8]>::to_vec);
+                next = field(b"object ").ok_or("a tag names no object")?;
+                let inner = field(b"type ").is_some_and(|kind| kind == b"tag");
+                tags.push((name.to_vec(), tag.data));
+                if !inner {
+                    break;
+                }
+            }
+        }
+        Ok(tags)
     }
 
     /// A file or ref name as it may be printed.
@@ -339,10 +371,20 @@ fn prepare(repo: &Path, options: &Options) -> Result<Run, Fail> {
         pkgbuild,
         pkgbuild_text,
     };
-    // The rulings are the checked commit's own, never the working tree's: a gate's repo has none, and an edit that
-    // is not committed makes it another file.
+    // The rulings are HEAD's, or those of the commit one is about to make: never the working tree's (a gate's repo has
+    // none, and an edit that is not committed makes it another file), and never those of a commit `--rev` names, which
+    // would rule on itself.
+    let own = run.file(".release-check")?;
+    if named && !options.next {
+        let ruling = run.git.ask(&["cat-file", "blob", "HEAD:.release-check"])?;
+        if own != ruling {
+            run.out.say("WARN", "setup", "the commit's .release-check is not HEAD's; HEAD's rows apply");
+        }
+        run.rulings = ruling.map(|rows| rulings::Rulings::read(&rows)).unwrap_or_default();
+    }
     let beside = if named || staged { None } else { std::fs::read(run.git.dir.join(".release-check")).ok() };
-    match (run.file(".release-check")?, beside) {
+    match (own, beside) {
+        _ if named && !options.next => {}
         (Some(own), beside) => {
             if beside.is_some_and(|file| file != own) {
                 run.out.say("WARN", "setup", ".release-check differs from HEAD's; HEAD's rows apply");
@@ -370,7 +412,7 @@ fn start(args: &[OsString]) -> Result<ExitCode, Fail> {
         return Ok(ExitCode::from(2));
     };
     let Some(repo) = (Git { dir: options.repo.clone() }).line(&["rev-parse", "--show-toplevel"])? else {
-        eprintln!("release-check: not a git repository: {}", options.repo.display());
+        eprintln!("release-check: not a git repository: {}", printable(&options.repo.display().to_string()));
         return Ok(ExitCode::from(2));
     };
     let mut run = prepare(Path::new(&repo), &options)?;
@@ -396,8 +438,15 @@ fn start(args: &[OsString]) -> Result<ExitCode, Fail> {
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // The other command of this folder: ../scripts/scrub-history starts it.
+    if let Some((_, args)) = args.split_first().filter(|(first, _)| *first == "--scrub-history") {
+        return scrub::start(args).unwrap_or_else(|e| {
+            eprintln!("scrub-history: {}", printable(&e.to_string()));
+            ExitCode::from(scrub::code(&e))
+        });
+    }
     start(&args).unwrap_or_else(|e| {
-        eprintln!("release-check: {e}");
+        eprintln!("release-check: {}", printable(&e.to_string()));
         ExitCode::from(2)
     })
 }

@@ -26,7 +26,7 @@
 # not, over [tmpfs] scratchpad_over (the owner's settings) whose session wrote no transcript in the last
 # hour, and one command that removes them, for the owner to run. Only the table measures them (`--paths`
 # and `--behind`, which make handoff runs, never print the column). STATUS_SCRATCH and STATUS_TRANSCRIPTS
-# move /tmp/claude-<uid> and ~/.claude/projects, for the selftest's fixture. Two scratchpad layouts: the
+# move that folder and ~/.claude/projects, for the selftest's fixture. Two scratchpad layouts: the
 # old `<uid root>/<encoded project path>/<session id>/scratchpad`, and (Claude Code since 2026-12)
 # `<uid root>/s/<number>/scratchpad`, which names no project: its session is the transcript that names
 # the path most often (the environment block, its commands), read in one grep over the transcripts written
@@ -88,13 +88,18 @@ roots() { # every repo folder once (see the header), its first path kept
 semver_lt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }
 
 tmp=$(mktemp)
-SCR=${STATUS_SCRATCH:-/tmp/claude-$(id -u)}
+SCR=${STATUS_SCRATCH:-${CLAUDE_CODE_TMPDIR:-/tmp}/claude-$(id -u)}
 PROJ=${STATUS_TRANSCRIPTS:-$HOME/.claude/projects}
 table=1; { [ "$only_behind" -eq 1 ] || [ "$paths_only" -eq 1 ] || [ "$only_due" -eq 1 ]; } && table=0
 scr=$(mktemp)
 # $scr: size in KB, path, the encoded project path it belongs to ("-": no known session), state (live, idle,
 # or unknown: never offered for removal).
-if [ "$table" -eq 1 ]; then
+# /tmp/claude-<uid> is a name anybody can take first, and what is offered here is removed with this user's rights: a
+# folder of another user, or a link in place of one, is not read (2.39.0).
+if [ "$table" -eq 1 ] && [ -e "$SCR" ] \
+        && [ -z "$(find "$SCR" -prune -type d -user "$(id -u)" ! -perm -0020 ! -perm -0002)" ]; then
+    echo "status: $SCR is not a folder of this user alone; its scratchpads are not read" >&2
+elif [ "$table" -eq 1 ]; then
     # id<TAB>encoded project<TAB>1 when a transcript naming it was written in the last hour; most mentions first.
     ids=
     first=$(ls -d -t -r "$SCR"/s/*/ 2>/dev/null | head -n 1)
@@ -107,8 +112,11 @@ if [ "$table" -eq 1 ]; then
             END { for (i in e) print i "\t" e[i] "\t" (r[i] ? 1 : 0) }')
     fi
     for p in "$SCR"/*/*/scratchpad; do
-        [ -d "$p" ] || continue
         sd=${p%/scratchpad}; sid=${sd##*/}; pd=${sd%/*}; enc=${pd##*/}; st=idle
+        { [ -d "$p" ] && [ ! -L "$p" ] && [ ! -L "$sd" ] && [ ! -L "$pd" ]; } || continue
+        # Claude Code names these folders in letters, digits, `-`, `_` and `.`; another name is no scratchpad of it, and
+        # would stand in the command below.
+        case $enc$sid in *[!A-Za-z0-9._-]*) continue ;; esac
         if [ "$pd" = "$SCR/s" ]; then
             m=$(printf '%s\n' "$ids" | awk -F '\t' -v i="$sid" '$1 == i { print $2 "\t" $3; exit }')
             if [ -z "$m" ]; then enc=-; st=unknown
@@ -118,6 +126,9 @@ if [ "$table" -eq 1 ]; then
         printf '%s\t%s\t%s\t%s\n' "$(du -x -s -k "$p" 2>/dev/null | cut -f1)" "$p" "$enc" "$st"
     done > "$scr"
 fi
+quoted() { # quoted <path>: as one word of a command to copy, in quotes only where it needs them
+    case $1 in *[!A-Za-z0-9._/+@%-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;; *) printf '%s' "$1" ;; esac
+}
 hs() { awk -v k="$1" 'BEGIN { if (k >= 1048576) printf "%.1fG", k / 1048576; else if (k >= 1024) printf "%.0fM", k / 1024
     else if (k > 0) printf "%dK", k; else printf "-" }'; }
 excl=$(cat "$HERE/.status-exclude" 2>/dev/null | grep -v '^#')
@@ -132,12 +143,14 @@ seed_state() {
     set -f
     # git prints the physical path; a PLAYGROUND reached through a symlink (/var on macOS) compared unequal and
     # every repo read as having no commits (2.31.0).
-    if [ "$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$1" && pwd -P)" ]; then
-        commits=$(git -C "$1" rev-list --count HEAD 2>/dev/null) || commits=0
+    if [ "$(sh "$HERE/tools/git-read.sh" -C "$1" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$1" && pwd -P)" ]; then
+        commits=$(sh "$HERE/tools/git-read.sh" -C "$1" rev-list --count HEAD 2>/dev/null) || commits=0
         # shellcheck disable=SC2086
-        since=$(git -C "$1" log --reverse --diff-filter=A --format=%ct -- $CODE 2>/dev/null | head -n 1)
+        since=$(sh "$HERE/tools/git-read.sh" -C "$1" log --reverse --diff-filter=A --format=%ct -- $CODE 2>/dev/null \
+            | head -n 1)
         # shellcheck disable=SC2086
-        code=$(git -C "$1" ls-files --cached --others --exclude-standard -- $CODE 2>/dev/null | head -n 1)
+        code=$(sh "$HERE/tools/git-read.sh" -C "$1" ls-files --cached --others --exclude-standard -- $CODE 2>/dev/null \
+            | head -n 1)
     else
         for e in $CODE; do
             [ -n "$(find "$1" -xdev -maxdepth 4 -type f -name "$e" 2>/dev/null | head -n 1)" ] && { code=yes; break; }
@@ -242,7 +255,8 @@ if [ "$only_due" -eq 1 ]; then
 elif [ "$only_behind" -eq 1 ] || [ "$paths_only" -eq 1 ]; then
     cut -f7 "$tmp"
 else
-    { printf 'repo\tversion\ttooling\thandoff\tscratch\tbehind\n'; cut -f1-6 "$tmp"; } | column -t -s "$(printf '\t')"
+    { printf 'repo\tversion\ttooling\thandoff\tscratch\tbehind\n'; cut -f1-6 "$tmp"; } | sh "$HERE/tools/plain.sh" \
+        | column -t -s "$(printf '\t')"
     ad=$(mktemp)
     awk -F '\t' '$2 !~ /^(seed|due\??|done|abandoned|discontinued)$/' "$tmp" > "$ad"
     printf 'current %s: %s repos, %s behind, %s pre-1.0, %s tooling absent, %s modified, %s with handoff\n' \
@@ -266,7 +280,8 @@ else
             case "$st" in
                 live) lk=$((lk + k)); ln=$((ln + 1)) ;;
                 unknown) uk=$((uk + k)); un=$((un + 1)) ;;
-                *) old="$old $p"; ok=$((ok + k)); on=$((on + 1)) ;;
+                *) old="$old$p
+"; ok=$((ok + k)); on=$((on + 1)) ;;
             esac
         done < "$scr"
         live=""; [ "$ln" -gt 0 ] && live=", $ln in a live session, kept ($(hs "$lk"))"
@@ -276,7 +291,8 @@ else
             "$on" "$(hs "$ok")" "$live"
         if [ "$on" -gt 0 ]; then
             echo "to free the idle ones, run:"
-            printf 'rm -rf --'; for p in $old; do printf ' \\\n    %s' "$p"; done; printf '\n'
+            printf 'rm -rf --'; printf '%s\n' "$old" | while IFS= read -r p; do
+                [ -z "$p" ] || printf ' \\\n    %s' "$(quoted "$p")"; done; printf '\n'
         fi
     fi
 fi

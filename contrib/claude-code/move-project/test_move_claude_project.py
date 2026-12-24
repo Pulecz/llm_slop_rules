@@ -48,7 +48,7 @@ def run(*extra, expect_ok=True):
 
 def bounded_sub(t):
     import re
-    return re.sub(re.escape(str(OLD)) + r"(?![A-Za-z0-9_.-])", lambda m: str(NEW), t)
+    return re.sub(r"(?<!/mnt)" + re.escape(str(OLD)) + r"(?![A-Za-z0-9_.-])", lambda m: str(NEW), t)
 
 
 def check(cond, msg):
@@ -72,6 +72,8 @@ lines = [
     {"cwd": str(OLD) + "2", "msg": "a sibling with a longer name"},
     {"msg": f"memory at ~/.claude/projects/{key(OLD)}/memory/ and {key(OLD)}-extra"},
     {"msg": "quote \" and unicode \u00e9 survive"},
+    {"msg": f"/mnt{OLD}/a is another project"},
+    {"msg": f"lines\n{OLD}/a\t{OLD}\x1f{OLD} and nested \\n{OLD}"},
 ]
 (pd / "s1.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines))
 (pd / "sub" / "agent.jsonl").write_text(json.dumps({"cwd": str(OLD) + "/reference/cprojold"}) + "\n")
@@ -85,9 +87,12 @@ sib.mkdir()
 (TMP / key(OLD) / "sess" / "note.txt").write_text("x")
 (OLD / ".venv").mkdir()
 (OLD / ".venv" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+(OLD / "a\n\x1b[2Jdone; to undo").mkdir()
+(OLD / "a\n\x1b[2Jdone; to undo" / "pyvenv.cfg").write_text("home = /usr/bin\n")
 cj_raw = ('{\n  "projects": {\n    "' + str(OLD) + '": {\n      "hasTrustDialogAccepted": true,\n'
           '      "costUSD": 0.00008580000000000001\n    },\n    "' + str(OLD) + '/reference/cprojold": {\n'
-          '      "allowedTools": []\n    },\n    "' + str(OLD) + '2": {\n      "x": 1\n    }\n  },\n'
+          '      "allowedTools": []\n    },\n    "' + str(OLD) + '2": {\n      "x": 1\n    },\n'
+          '    "/mnt' + str(OLD) + '": {\n      "hasTrustDialogAccepted": true\n    }\n  },\n'
           '  "githubRepoPaths": {\n    "r": [\n      "' + str(OLD) + '"\n    ]\n  }\n}')
 CJ.write_text(cj_raw)
 hist = CH / "history.jsonl"
@@ -106,6 +111,7 @@ finally:
     holder.stdin.close()
     holder.wait()
 check("venv" in out and "1 lines of this project" not in out, "dry run reports the venv")
+check("\x1b" not in out and "\ndone; to undo" not in out and "\\x1b[2Jdone" in out, "a folder's name is printed escaped")
 
 holder = subprocess.Popen(["cat"], cwd=OLD, stdin=subprocess.PIPE)
 try:
@@ -131,6 +137,9 @@ check(got[1]["cwd"] == str(OLD) + "2", "longer sibling name untouched")
 check(got[2]["msg"] == f"memory at ~/.claude/projects/{key(NEW)}/memory/ and {key(OLD)}-extra",
       "project key rewritten, longer key untouched")
 check(got[3]["msg"] == "quote \" and unicode \u00e9 survive", "escapes and unicode survive")
+check(got[4]["msg"] == f"/mnt{OLD}/a is another project", "a longer path that ends in this one is untouched")
+check(got[5]["msg"] == f"lines\n{NEW}/a\t{NEW}\x1f{NEW} and nested \\n{NEW}", "a path behind an escape is rewritten")
+check(f'"/mnt{OLD}": {{' in CJ.read_text(), "and that project's entry keeps its name, its trust with it")
 check(json.loads((npd / "sub" / "agent.jsonl").read_text())["cwd"] == str(NEW) + "/reference/cprojold",
       "nested transcript rewritten")
 cj_new = CJ.read_text()
@@ -156,8 +165,41 @@ OLD, NEW = NEW, OLD
 out = run("--apply")
 check(CJ.read_text() == cj_raw, "swapped run restores .claude.json byte for byte")
 check((T / "play" / "projold" / "DESIGN.md").is_file(), "swapped run restores the project dir")
+# A scratch dir that is a link: with the target there, its children were moved out of the folder it leads to.
 OLD, NEW = NEW, OLD
+foreign = T / "foreign"
+foreign.mkdir()
+(foreign / "secret.txt").write_text("s")
+shutil.move(TMP / key(OLD), T / "aside")
+(TMP / key(OLD)).symlink_to(foreign)
+(TMP / key(NEW)).mkdir()
+# And a session that writes to a transcript, and starts one, while the backup is made.
+driver = T / "driver.py"
+driver.write_text(f"""
+import importlib.util, json, sys, tarfile
+spec = importlib.util.spec_from_file_location("mover", {str(SCRIPT)!r})
+mover = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mover)
+real = tarfile.TarFile.close
+def close(self):
+    real(self)
+    for name in ("s1.jsonl", "late.jsonl"):
+        with open({str(CH / "projects" / key(OLD))!r} + "/" + name, "a") as fh:
+            fh.write(json.dumps({{"cwd": {str(OLD)!r}, "late": 1}}) + "\\n")
+tarfile.TarFile.close = close
+mover.main()
+""")
+keep, SCRIPT = SCRIPT, driver
+out = run("--apply", "--backup-root", str(T / "state" / "bk2"))
+SCRIPT = keep
+check((foreign / "secret.txt").is_file() and "is a link" in out, "a scratch dir that is a link is left alone")
+for name in ("s1.jsonl", "late.jsonl"):
+    last = (CH / "projects" / key(NEW) / name).read_text().splitlines()[-1]
+    check(json.loads(last) == {"cwd": str(NEW), "late": 1}, f"a line written during the backup is kept: {name}")
+(TMP / key(OLD)).unlink()
 esc = CH / "projects" / key(OLD)
+esc.mkdir()
+shutil.move(NEW, OLD)
 (esc / "e.jsonl").write_text(json.dumps({"cwd": str(OLD)}).replace("/", "\\/") + "\n")
 out = run(expect_ok=False)
 check("escaped path" in out, "an escaped path refuses")
