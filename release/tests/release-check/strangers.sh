@@ -32,6 +32,16 @@ printf '#!/bin/sh\necho "$0" >> "%s"\n[ "${1##*/}" != rustc ] || shift\nexec rus
 chmod +x "$dir/planted"
 nothing_ran() { is "$1" "$(cat "$dir/ran" 2>/dev/null)" ""; if [ -e "$dir/ran" ]; then mv "$dir/ran" "$dir/ran.$(date +%s%N)"; fi; }
 
+# --- Seven trees that hold the next one ten times over: ten million files out of eight objects.
+repo many; id=$(echo x | git hash-object -w --stdin); kind='100644 blob'
+for level in 1 2 3 4 5 6 7; do
+    id=$(for n in 0 1 2 3 4 5 6 7 8 9; do printf '%s %s\ta-long-name-for-a-folder-%s\n' "$kind" "$id" "$n"; done | git mktree)
+    kind='040000 tree'
+done
+run --only private-data --rev "$(git commit-tree "$id" -p HEAD -m many)" .
+is "a commit that lists more than memory holds is refused" "$st $(cat "$dir/err")" \
+    "2 release-check: git ls-tree answers with over 256 MB: refused"
+
 # --- The project's own check script is never started: this standard's reads its settings.
 repo script; mkdir scripts; printf 'case $1 in\n    --settings) "%s" --version; exit 0 ;;\nesac\n' "$dir/planted" > scripts/check-standard.sh
 printf '[auditer]\npath = "/x"\n' > standard.toml; git checkout -q -b theirs; commit theirs; git checkout -q main
@@ -93,6 +103,35 @@ run --only private-data --next theirs .; is "--next: one's own commit is ruled b
 printf 'accept\tmail\tb.md\t1\truled\n' > .release-check; commit ruling; run --only private-data --rev theirs .
 has "--rev: HEAD's row rules it" "private data: 0 FAIL, .* 1 accepted"
 run --rev theirs --next theirs .; is "--rev with --next: usage error" "$st" 2
+
+# --- A contributor signs with a name of their own, and only where a merge brought the commit in.
+as() { who=$1; shift; GIT_AUTHOR_NAME="${who% <*}" GIT_COMMITTER_NAME="${who% <*}" GIT_AUTHOR_EMAIL="${who##*<}" \
+    GIT_COMMITTER_EMAIL="${who##*<}" GIT_AUTHOR_DATE='2026-01-02T10:00:00+0530' GIT_COMMITTER_DATE='2026-01-02T10:00:00+0530' "$@"; }
+ada='Ada <7+ada@users.noreply.github.com'
+repo guest; git checkout -q -b ada; echo a > ada.md; git add -A; as "$ada" git commit -q -m theirs; git checkout -q main
+run --only identity .; is "a contributor's commit on a branch that is not merged fails" "$st $(grep -c '^FAIL' "$dir/out")" "1 4"
+run --only identity --rev ada .; is "--rev: before its merge it passes" "$st" 0
+has "  and is listed once" "LIST identity author [0-9a-f]+: a contributor's, by a merge"; has "  and counted" "identity: 0 FAIL, 1 LIST"
+run --only identity --next ada .; is "--next: as one's own it fails" "$st" 1
+git merge -q --no-ff -m merge ada; run --only private-data,identity .; is "after its merge it passes" "$st" 0
+has "  and is listed" "LIST identity author [0-9a-f]+: a contributor's, by a merge"
+run --only identity --next HEAD .; is "  as the commit a hook is about to make too" "$st" 0
+run --only identity --rev HEAD .; is "  and by --rev" "$st" 0
+echo b > b.md; git add -A; as "$ada" git commit -q -m direct; run --only identity .
+is "the same name on the owner's own line fails" "$st $(grep -c '^FAIL' "$dir/out")" "1 4"
+n=0; for own in 'pubname <9+other@users.noreply.github.com' 'PubName <9+other@users.noreply.github.com' \
+    'Else <pubhandle@users.noreply.github.com' 'Else <7+PUBHANDLE@users.noreply.github.com' 'Zorblax <9+other@users.noreply.github.com' \
+    'Fixture Owner <9+other@users.noreply.github.com' 'Else <owner@fixturebox.test' 'Else <root@fixturebox'; do
+    n=$((n + 1)); repo "own$n"; git checkout -q -b old; echo a > old.md; git add -A; as "$own" git commit -q -m old; git checkout -q main
+    git merge -q --no-ff -m merge old; run --only identity .
+    is "the owner under an old name fails, a merge or not ($n)" "$st $(grep -c '^FAIL' "$dir/out")" "1 4"
+done
+repo ownzone; git checkout -q -b zone; echo a > z.md; git add -A
+GIT_AUTHOR_DATE='2026-01-02T10:00:00+0530' git commit -q -m zone; git checkout -q main; git merge -q --no-ff -m merge zone
+run --only identity .; is "the owner's own offset in a merged commit fails" "$st $(grep '^FAIL' "$dir/out" | cut -d' ' -f1-3)" "1 FAIL offset author"
+repo real; git checkout -q -b ada; echo a > ada.md; git add -A; as 'Ada <ada@people.test' git commit -q -m theirs; git checkout -q main
+run --only private-data,identity --rev ada .; has "a contributor's real address is private data" "FAIL mail author $H"
+has "  and no fault of the identity" "identity: 0 FAIL, 1 LIST"
 
 # --- What a merge itself brings is read.
 repo merge; mark=$(git rev-parse HEAD); printf 'read-through\t%s\t2026-01-03\n' "$mark" > .release-check; commit record

@@ -62,6 +62,9 @@ second tick in one turn"; an unattended plan runs in one turn, so the call count
 A tick by `sed -i` through Bash is seen only after it ran and is never refused: tick with Edit
 (rule 26).
 
+0.10.0. That line asks for the waiting `standard_handoff.md` to be named to the owner first: a file that git does not
+track can come out of an archive too. The mod's own git calls all switch off the programs a repo's settings can name.
+
 0.9.0. The line for a repo behind the standard names its `standard_handoff.md` only when git does
 not track it: a tracked one came with somebody's commit and is no order. A session in a repo with the
 standard that runs without a memory cap is told so in one line (rule 35); a session in a cap, or on a

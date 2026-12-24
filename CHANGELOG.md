@@ -3,6 +3,30 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.40.0] - 2026-12-25
+### Added
+- **A light version** beside the full one (D-037): `make adopt PROFILE=light`. One block of 25 lines, the checks of 13 rules,
+  nothing to fill in, an upgrade without a session. `make upgrade PROFILE=light` or `PROFILE=code` switches a project.
+- README "What it costs, measured": both versions against plain Claude Code and two other ways, with what each does badly.
+- `make start` prints where a project stands: decisions, open questions, open work, your queue, the journal's pages.
+- `release-check`: a contributor's commit passes with the contributor's own name and time zone once a merge brought it in, and
+  is listed. Your own name or an old address of yours still fails there (D-038).
+### Changed
+- Rule 4: a command handed over carries the real value; an example is never in the block one pastes.
+- Rule 26: the calibration counts the model in use, and names it: 0.38 for Opus 5.6, where all models together gave 0.14.
+### Security
+Found by auditer (published as fuguhiki) in its second look at this repo, 25 points; each fix has a test.
+- `make upgrade` went on after a failed copy and could start the other project's own script. It stops, and never starts one.
+- The commit hooks let everything through when a branch had deleted the check script. They refuse now.
+- `release-files` took a tag for signed when any key of a PGP keyring had signed it, or when an old signed tag got a new name.
+- `release-check` reads every header of a tag, what follows a zero byte in a message, and files that only look like UTF-16; a
+  commit that lists more files than memory holds is refused.
+- `scrub-history` refuses a tag with a signature of a kind it does not know, and prints no old name of a tag.
+- Characters that do not show are refused in file names and printed as `?`, from one list for every tool.
+### Asked of adopters
+- Run `make upgrade`, then `make hook` if you skipped it before. A file whose name holds a character that does not show fails
+  `docs-check`: rename it.
+
 ## [2.39.0] - 2026-12-24
 ### Security
 Found by auditer (published as fuguhiki) in its review of this repo; each fix has a test. Upgrade soon.

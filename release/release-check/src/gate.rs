@@ -1,33 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The short checks: the identity of every commit, the files HEAD must have, and the gate, which is the owner's
 //! read-through record and auditer's stamp.
-use crate::git::{Fail, lines, text};
+use crate::git::{Fail, lines, on_its_own, text};
 use crate::{Run, re};
 use std::collections::HashSet;
 use std::process::{Command, Stdio};
 
-/// Every author, committer and tagger is the clone's public address, at +0000. Once per value.
+/// The commits that a merge brought in: not on the owner's own line, which goes from each commit to its first parent.
+/// With `--rev` what that commit adds to HEAD too, since it is asked about before its merge.
+fn brought(run: &Run) -> Result<HashSet<Vec<u8>>, Fail> {
+    let (Some(head), Some(own)) = (run.head.as_deref(), run.own.as_deref()) else { return Ok(HashSet::new()) };
+    let line = run.git.read(&["rev-list", "--first-parent", own])?;
+    let line: HashSet<&[u8]> = lines(&line).collect();
+    let all = run.git.read(&["rev-list", head, own])?;
+    Ok(lines(&all).filter(|id| !line.contains(id)).map(<[u8]>::to_vec).collect())
+}
+
+/// Every author, committer and tagger is the clone's public address, at +0000. Once per value. In a commit that a merge
+/// brought in it may be somebody else, at an offset of their own: listed, not failed, unless it is the owner after all.
 pub fn identity(run: &mut Run) -> Result<(), Fail> {
-    let before = run.out.fails;
+    let (before, mut listed) = (run.out.fails, HashSet::new());
     let mail = if run.public.mail.is_empty() { "unset".to_string() } else { run.public.mail.clone() };
     if run.has_commits {
         // Between the fields the one byte no address can hold.
-        let log =
-            run.git.read(&run.revisions(&["log", "--reverse", "--date=format:%z", "--format=%h%x00%ae%x00%ad%x00%ce%x00%cd"]))?;
+        let format = "--format=%H%x00%h%x00%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd";
+        let log = run.git.read(&run.revisions(&["log", "--reverse", "--date=format:%z", format]))?;
+        let brought = brought(run)?;
         let mut seen = HashSet::new();
         for line in lines(&log) {
             let fields: Vec<&[u8]> = line.split(|b| *b == 0).collect();
-            let [short, author, authored, committer, committed] = fields[..] else {
+            let [id, short, author, author_mail, authored, committer, committer_mail, committed] = fields[..] else {
                 return Err("git listed a commit in a form this program does not know".into());
             };
-            for (class, role, value, right) in [
-                ("identity", "author", author, mail.as_str()),
-                ("offset", "author", authored, "+0000"),
-                ("identity", "committer", committer, mail.as_str()),
-                ("offset", "committer", committed, "+0000"),
-            ] {
-                if value != right.as_bytes() && seen.insert((class, role, value)) {
-                    run.out.say("FAIL", class, &format!("{role} {}", text(short)));
+            for (role, name, address, offset) in
+                [("author", author, author_mail, authored), ("committer", committer, committer_mail, committed)]
+            {
+                if address != mail.as_bytes() && brought.contains(id) && !run.is_owner(name, address) {
+                    if listed.insert(address.to_vec()) {
+                        run.out.say("LIST", "identity", &format!("{role} {}: a contributor's, by a merge", text(short)));
+                    }
+                    continue;
+                }
+                for (class, value, right) in [("identity", address, mail.as_str()), ("offset", offset, "+0000")] {
+                    if value != right.as_bytes() && seen.insert((class, role, value)) {
+                        run.out.say("FAIL", class, &format!("{role} {}", text(short)));
+                    }
                 }
             }
         }
@@ -43,7 +60,7 @@ pub fn identity(run: &mut Run) -> Result<(), Fail> {
             run.out.say("FAIL", "offset", &format!("tagger {name}"));
         }
     }
-    run.out.line(&format!("identity: {} FAIL", run.out.fails - before));
+    run.out.line(&format!("identity: {} FAIL, {} LIST", run.out.fails - before, listed.len()));
     Ok(())
 }
 
@@ -156,7 +173,7 @@ fn stamp(run: &mut Run) -> Result<(), Fail> {
         run.out.say("FAIL", "gate", "auditer stamp: no auditer checkout (PUBLIC_RELEASE_AUDITER)");
         return Ok(());
     };
-    let done = Command::new("python")
+    let done = on_its_own(&mut Command::new("python"))
         .args(["-P", "-m", "fuguhiki", "own", "stamp", "verify", "--repo"])
         .arg(&run.git.dir)
         .env("PYTHONPATH", auditer)

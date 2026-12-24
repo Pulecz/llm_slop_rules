@@ -69,7 +69,7 @@ fn package(run: &mut Run, path: &Path, file: &[u8]) -> Result<(), Fail> {
 fn archive_sum(run: &Run, tag: &str) -> Result<String, Fail> {
     let ask = |args: &[&str]| run.git.line(args).map(Option::unwrap_or_default);
     let folder = Scratch::new("archive")?;
-    let clone = Git { dir: folder.path().to_path_buf() };
+    let clone = Git::at(folder.path());
     let format = format!("--object-format={}", ask(&["rev-parse", "--show-object-format"])?);
     clone.read(&["init", "-q", "--bare", "--template=", &format])?;
     let objects = ask(&["rev-parse", "--path-format=absolute", "--git-path", "objects"])?;

@@ -205,6 +205,12 @@ impl Names {
         found
     }
 
+    /// A word of the owner's own is in it: of the lists, or this machine's and git's. The general patterns do not count.
+    pub fn knows(&self, line: &[u8]) -> bool {
+        let low = line.to_ascii_lowercase();
+        self.tokens.iter().any(|t| t.stands_in(&low))
+    }
+
     fn foreign_home(&self, line: &[u8]) -> bool {
         re!(r"/(?:home|Users)/[A-Za-z0-9._-]+").find_iter(line).any(|m| !self.own_or_example_home(m.as_bytes()))
     }
@@ -263,7 +269,12 @@ impl Names {
             return self.scan(data, take);
         }
         if let Some(text) = readable(data) {
-            return self.scan(&text, take);
+            self.scan(&text, &mut take);
+            // What two bytes at its start call UTF-16 can be a plain text all the same.
+            if matches!(text, Cow::Owned(_)) {
+                self.scan(data, &mut take);
+            }
+            return;
         }
         self.scan_runs(data, &mut take);
         // A program or a database keeps its texts in UTF-16, from an even byte or an odd one. The four readings overlap
@@ -477,6 +488,7 @@ mod tests {
             ("  the other way round", [b"\xFE\xFF".to_vec(), wide(line, u16::to_be_bytes)].concat(), "2 token:1 mail"),
             ("  without a mark", wide(line, u16::to_le_bytes), "2 token:1 mail"),
             ("  and that the other way round", wide(line, u16::to_be_bytes), "2 token:1 mail"),
+            ("  the mark of one before a plain text", [b"\xFF\xFE", line.as_bytes(), b"\0"].concat(), "2 token:1 mail"),
             ("no text: a word, not an address", around(line.as_bytes()), "1 token:1"),
             ("  UTF-16 in it", around(&wide("the secret plan", u16::to_le_bytes)), "1 token:1"),
             ("  from an odd byte", around(&[b"\x90".to_vec(), wide("the secret plan", u16::to_be_bytes)].concat()), "1 token:1"),

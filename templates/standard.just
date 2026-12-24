@@ -36,6 +36,10 @@ docs-check:
 handoff-done FILE="" SHA="":
     sh scripts/check-standard.sh --handoff-done {{quote(FILE)}} {{quote(SHA)}}
 
+# for the start of a session: decisions, open questions, open work, the owner's queue, the journal's pages
+start:
+    sh scripts/check-standard.sh --start
+
 # how far the project is: TASKS rows by heading and in total, what waits, what no row covers yet
 progress:
     sh scripts/check-standard.sh --progress

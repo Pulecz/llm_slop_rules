@@ -227,6 +227,41 @@ mini 'cites 1111111 upstream'
 { cat "$f/foreign"; echo "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 3333333333333333333333333333333333333333"; } > "$dir/ambig"
 status sh "$scrub" "$dir/m" "$dir/o-ambig" "$f/owners" "$dir/ambig"
 is "an ambiguous cited prefix stops the run (exit 3)" "$st" 3
+# A tag: what the new history would keep of the old one, or say of it.
+t() { git -C "$dir/m" -c user.name=x -c user.email=owner@fixturebox.test tag "$@"; }
+for kind in 'SIGNED MESSAGE' 'PGP MESSAGE' 'CERTIFICATE'; do
+    mini 'base'; printf 'one\n-----BEGIN %s-----\nx\n' "$kind" > "$dir/signed"; t -a --cleanup=verbatim -F "$dir/signed" zorblax-1
+    status sh "$scrub" "$dir/m" "$dir/o-signed" "$f/owners"
+    is "a tag with a $kind is refused (exit 2), by its new name" "$st $(cat "$dir/err")" "2 scrub-history: tag\
+ refs/tags/a-photo-tool-1 holds a \`-----BEGIN\` block that is no PGP or SSH signature: not supported"
+    [ ! -e "$dir/o-signed" ] && say ok "  and nothing is written" || say fail "  and $dir/o-signed was written"
+done
+mini 'base'; t zorblax-blob "$(echo x | git -C "$dir/m" hash-object -w --stdin)"
+status sh "$scrub" "$dir/m" "$dir/o-blob" "$f/owners"
+is "a tag of a file stops the run (exit 3), by its new name" "$st $(cat "$dir/err")" \
+    "3 scrub-history: ref refs/tags/a-photo-tool-blob points at a blob: not supported"
+mini 'base'; { cat "$f/labels.tsv"; printf 'gizmotron\t%s\truled\n' "$(git -C "$dir/m" rev-parse --short=12 HEAD)"; } > "$dir/citing"
+status env PUBLIC_RELEASE_LABELS="$dir/citing" sh "$scrub" "$dir/m" "$dir/o-before" "$f/owners"; is "a clean start" "$st" 0
+t -a -m 'the gizmotron' v1
+status env PUBLIC_RELEASE_LABELS="$dir/citing" sh "$scrub" --after "$dir/o-before" "$dir/m" "$dir/o-tag" "$f/owners"
+is "--after with a new tag and no new commit reads the tag's text back" "$st $(grep '^FAIL' "$dir/o-tag/report")" \
+    "1 FAIL  hex words still citing an old commit: old 0, new 1"
+# From a hook of another repo: the one that is named is read, and nothing is written to the other.
+mini 'base'; status env GIT_DIR="$f/source/.git" sh "$scrub" "$dir/m" "$dir/o-hook" "$f/owners"
+is "a GIT_DIR handed down does not win over the repo that is named" "$st $(wc -l < "$dir/o-hook/commit-map")" "0 1"
+is "  and that one is untouched" "$(git -C "$f/source" for-each-ref --format='%(objectname) %(refname)')" "$before"
+# Trees made to be endless: 600 folders one in another; and seven trees that hold the next one ten times over.
+mini 'base'; { printf 'commit refs/heads/deep\ncommitter x <owner@fixturebox.test> 0 +0000\ndata 1\nxM 100644 inline '
+    printf 'd/%.0s' $(seq 600); printf 'f\ndata 1\nx\n'; } | git -C "$dir/m" fast-import --quiet
+status sh "$scrub" "$dir/m" "$dir/o-deep" "$f/owners"
+is "600 folders deep is refused (exit 2)" "$st $(grep -c 'over 500 folders deep: refused' "$dir/err")" "2 1"
+mini 'base'; id=$(echo x | git -C "$dir/m" hash-object -w --stdin); kind='100644 blob'
+for level in 1 2 3 4 5 6 7; do
+    id=$(for n in 0 1 2 3 4 5 6 7 8 9; do printf '%s %s\t%s\n' "$kind" "$id" "$n"; done | git -C "$dir/m" mktree); kind='040000 tree'
+done
+git -C "$dir/m" branch many "$(git -C "$dir/m" -c user.name=x -c user.email=owner@fixturebox.test commit-tree "$id" -m many)"
+status sh "$scrub" "$dir/m" "$dir/o-many" "$f/owners"
+is "ten million paths out of eight objects are refused (exit 2)" "$st $(grep -c 'over 1000000 files' "$dir/err")" "2 1"
 mini 'base'; git -C "$dir/m" branch a-photo-tool; git -C "$dir/m" branch zorblax
 status sh "$scrub" "$dir/m" "$dir/o-clash" "$f/owners"
 is "a ref renamed onto another ref's name is refused (exit 2)" "$st" 2

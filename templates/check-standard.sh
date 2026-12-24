@@ -45,6 +45,15 @@ rc=0
 # no row there yet; never ready, and replaced by `<repo>:T-nnn` once the receiver names its row.
 WAIT_ONE='(([A-Za-z0-9_.-]+:)?[TQO]-[0-9]+|[A-Za-z0-9_.-]+:handoff [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
 WAIT_ONE="$WAIT_ONE"'|H-[0-9]+|upstream [^,;()]+)'
+# For the awk of checks 11 and 22: a line in the `deny` or `ask` list of a Claude Code settings file refuses a command
+# and uses none (2.40.0). A line under `allow` is read like any other.
+# shellcheck disable=SC2016 # awk's own $0
+REFUSED='FNR == 1 { refuse = 0 }
+    FILENAME ~ /(^|\/)settings(\.local)?\.json$/ {
+        if (/"(deny|ask)"[ \t]*:/) refuse = 1
+        if (/"allow"/) refuse = 0
+        was = refuse; if (/\]/) refuse = 0
+        if (was) next }'
 # The H-n items TODO_human.md holds now: `**H-n**` items and `### H-n` headings (2.18.0).
 h_items() { [ -f TODO_human.md ] && grep -oE '[*][*]H-[0-9]+[*][*]|^#+ +H-[0-9]+' TODO_human.md \
     | grep -oE 'H-[0-9]+' | tr '\n' ' '; }
@@ -382,7 +391,13 @@ hook_text() { # hook_text <pre-commit|commit-msg> <make|just> <old settings, as 
         'case "${GIT_INDEX_FILE:-/}" in /*) ;; *) GIT_INDEX_FILE=$PWD/$GIT_INDEX_FILE; export GIT_INDEX_FILE ;; esac'
     [ "$1" = pre-commit ] || printf '%s\n' 'case "$1" in /*) msg=$1 ;; *) msg=$PWD/$1 ;; esac'
     dir=./$(git rev-parse --show-prefix)
-    printf '[ -f %s ] || exit 0\ncd %s || exit 1\n' "$(quoted "${dir}scripts/check-standard.sh")" "$(quoted "$dir")"
+    # A branch that deletes or renames the script turned both hooks off without a word (2.40.0, auditer's review).
+    printf '[ -f %s ] || { git cat-file -e %s 2>/dev/null && { echo \\\n' "$(quoted "${dir}scripts/check-standard.sh")" \
+        "$(quoted "HEAD:${dir#./}scripts/check-standard.sh")"
+    printf '%s\n' "    '$1: scripts/check-standard.sh is gone and HEAD has it, so nothing was checked: put it' \\" \
+        "    'back, or take this hook out of .git/hooks first' >&2; exit 1; }" \
+        "    echo '$1: no scripts/check-standard.sh here, so nothing was checked' >&2; exit 0; }"
+    printf 'cd %s || exit 1\n' "$(quoted "$dir")"
     printf "want='%s'\n" "$4"
     printf '%s\n' 'sum() {' \
         '    if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi < "$1" | cut -d " " -f 1; }' \
@@ -390,7 +405,9 @@ hook_text() { # hook_text <pre-commit|commit-msg> <make|just> <old settings, as 
         "    '$1: check-standard.sh or commit-msg.sh in scripts/ changed, so none was run: read the change, then $2 hook' \\" \
         "    'accepts it' >&2; exit 1; }"
     if [ "$1" = commit-msg ]; then printf 'exec %ssh scripts/commit-msg.sh "$msg"\n' "${3:+env $3}"; return; fi
-    printf '%s\n' "$3sh scripts/check-standard.sh || exit \$?" \
+    # Light (2.40.0): the check says only what is wrong, then the journal's length and the progress line.
+    quiet=; grep -qs '^Standard: .*(profile: light)$' CLAUDE.md && quiet=' --commit'
+    printf '%s\n' "$3sh scripts/check-standard.sh$quiet || exit \$?" \
         "e=\$($3sh scripts/check-standard.sh --setting commits.email) || exit 1" 'if [ -n "$e" ]; then' \
         '    [ "$(git config user.email)" = "$e" ] || { echo "pre-commit: commit as $e" >&2; exit 1; }' \
         '    [ "$(date +%z)" = "+0000" ] || { echo "pre-commit: commit with TZ=UTC" >&2; exit 1; }' 'fi' \
@@ -427,7 +444,8 @@ hook() {
         [ -z "$val" ] || vars="${vars}STANDARD_$v=$(quoted "$val") "
     done
     [ "$by" != renew ] || [ ! -f "$hooks/pre-commit" ] || vars=$(sed -n \
-        "s/^\\(\\(STANDARD_[A-Z0-9_]*='[^']*' \\)*\\)sh scripts\\/check-standard.sh || exit .*/\\1/p" "$hooks/pre-commit")
+        "s/^\\(\\(STANDARD_[A-Z0-9_]*='[^']*' \\)*\\)sh scripts\\/check-standard.sh\\( --commit\\)\\{0,1\\} || exit .*/\\1/p" \
+        "$hooks/pre-commit")
     sums="$(sha256 < scripts/check-standard.sh) $(sha256 < scripts/commit-msg.sh)" || return 1
     for h in $ours; do
         tool=$by
@@ -442,8 +460,60 @@ hook() {
     done
     echo "hook: $([ "$by" = renew ] && echo renewed || echo installed) ${ours}in $hooks for the scripts as they are now"
 }
+# Text of the documents as a terminal may show it: what moves the cursor, turns the reading order or does not show is a `?`
+# (2.40.0; the same list as in names() below).
+plain() {
+    LC_ALL=C awk '{
+        gsub(/[\001-\010\013-\037\177]|\357\270[\200-\217]/, "?")
+        gsub(/\302[\200-\237\255]|\315\217|\330\234|\341\205[\237\240]/, "?")
+        gsub(/\341\236[\264\265]|\341\240[\213-\217]|\342\200[\213-\217\250-\256]/, "?")
+        gsub(/\342\201[\240-\257]|\343\205\244|\357\273\277|\357\276\240|\357\277[\260-\273]/, "?")
+        gsub(/\360\233\262[\240-\243]|\360\235\205[\263-\272]|\363\240[\200-\277][\200-\277]/, "?")
+        print }'
+}
+# --start (2.40.0, `make start`): where the project stands, for the start of a session. Reads the documents and writes
+# nothing. What does not fit is counted, with where to look: a session that reads this need not open five files.
+shorter() { LC_ALL=C.UTF-8 awk -v n="$1" '{ if (length($0) > n) print substr($0, 1, n) " ..."; else print }'; }
+newest() { # newest <how many> <where the rest is>: the last lines of stdin, the others counted
+    awk -v n="$1" -v where="$2" '{ l[NR] = $0 } END { if (NR > n) print "(" NR - n " older: " where ")"
+        i = NR > n ? NR - n + 1 : 1; for (; i <= NR; i++) print l[i]; if (!NR) print "(none)" }'
+}
+start() {
+    for h in *_handoff.md; do
+        [ -f "$h" ] && ! git ls-files --error-unmatch "$h" >/dev/null 2>&1 && echo "HANDOFF $h: apply it before other work"
+    done
+    changed=$(git status --short 2>/dev/null | wc -l | tr -d ' ')
+    [ "$changed" -eq 0 ] || echo "$changed files are not committed"
+    printf '\n== Decisions (DESIGN.md)\n'
+    grep -E '^\| D-[0-9]+ ' DESIGN.md 2>/dev/null | grep -v 'YYYY-MM-DD' | sed 's/^| //; s/ |$//' | shorter 420 \
+        | newest 40 "grep '^| D-' DESIGN.md"
+    printf '\n== Open questions (DESIGN.md)\n'
+    grep -E '^[-*] [*]*Q-[0-9]+.*OPEN' DESIGN.md 2>/dev/null | shorter 300 | newest 12 "grep OPEN DESIGN.md"
+    printf '\n== Work not done (TASKS.md)\n'
+    grep -E '^\| T-[0-9]+ ' TASKS.md 2>/dev/null | awk -F '|' '$3 !~ /^ *(done|dropped|superseded)/' | sed 's/^| //; s/ |$//' \
+        | shorter 300 | newest 20 TASKS.md
+    printf "\n== Waiting on the owner's hands (TODO_human.md)\n"
+    awk '/^## / { s = $0 } /^- \*\*H-[0-9]+\*\*/ && !/YYYY-MM-DD/ { print (s ~ /Parked/ ? "parked: " : "") substr($0, 3) }' \
+        TODO_human.md 2>/dev/null | shorter 200 | newest 12 TODO_human.md
+    printf '\n== Journal (docs/journal/), newest last; grep there before you solve something again\n'
+    for j in docs/journal/[0-9]*.md; do [ -f "$j" ] && basename "$j" .md; done | newest 15 "ls docs/journal"
+}
+# --commit (2.40.0): the pre-commit hook of the light version. Prints what is wrong, else one line: the progress, which
+# the session's last message repeats.
+commit_check() {
+    sh scripts/check-standard.sh >/dev/null || return 1
+    long=$(git diff --cached --name-only --diff-filter=AMR --relative -- 'docs/journal/[0-9]*.md' | while IFS= read -r j; do
+        case $j in '"'*) echo "check: $j: name a journal page NNNN-words.md, in plain letters"; continue ;; esac
+        l=$(git cat-file blob ":./$j" | wc -l | tr -d ' ')
+        [ "$l" -le 25 ] || echo "check: $j has $l lines, 25 at most: keep what a later reader needs"
+    done)
+    [ -z "$long" ] || { printf '%s\n' "$long" | plain >&2; return 1; }
+    [ ! -f TASKS.md ] || sh scripts/check-standard.sh --progress | tail -n 1
+}
 case "${1:-}" in
     --hook) hook "${2:-}" || exit 1; exit 0 ;;
+    --start) start | plain; exit 0 ;;
+    --commit) commit_check || exit 1; exit 0 ;;
     --settings) settings list || exit 1; exit 0 ;;
     --setting) settings get "${2:-}" || exit 1; exit 0 ;;
     --memory-cap) memory_cap || exit 1; exit 0 ;;
@@ -708,13 +778,14 @@ fi
 # of them held 10.3 GB, and each session looked at its own alone). Claude Code removes none when a session ends. The age
 # is that of the newest file: a folder's own date stays old while files inside it change. About 0.05 s for 12000 files.
 if [ -n "$(find "$ct" -prune -type d -user "$(id -u)" 2>/dev/null)" ]; then
-    { find "$ct"/*/*/scratchpad -xdev -type f -mmin -1440 2>/dev/null
+    { find "$ct"/*/*/scratchpad -xdev -type f -mmin -1440 -print0 2>/dev/null | LC_ALL=C tr '\n\000' '?\n'
       echo; du -x -s -k "$ct"/*/*/scratchpad 2>/dev/null; } \
         | D="$ct" awk -v t="$S_leftovers_report_over" '
         BEGIN { d = ENVIRON["D"] }
         function pad(p,    r) { r = substr(p, length(d) + 2); match(r, "^[^/]*/[^/]*"); return substr(r, 1, RLENGTH) }
         $0 == "" { sizes = 1; next }
         !sizes { if (index($0, d "/") == 1) busy[pad($0)] = 1; next }
+        !/^[0-9]+[ \t].*\/scratchpad$/ { next }  # a folder with a line break in its name (2.40.0)
         { k = $1; sub(/^[0-9]+[ \t]+/, ""); if (!(pad($0) in busy)) { n++; sum += k } }
         END { u = substr(t, length(t)); lim = t + 0
             lim *= u == "K" ? 1 : u == "M" ? 1024 : u == "G" ? 1048576 : 1073741824
@@ -757,6 +828,8 @@ protected() {
         DESIGN.md|TASKS.md|TODO_human.md|JOURNAL.md|POSTMORTEM.md|CLAUDE.md) return 0 ;;
         RESEARCH_*.md) return 0 ;;
         docs/journal/*|spikes/*|standard.mk|standard.just|scripts/check-standard.sh|scripts/commit-msg.sh) return 0 ;;
+        */*) ;;
+        *_handoff.md) return 0 ;; # the list comes with a branch, and so can the handoff (2.40.0, auditer's review)
     esac
     return 1
 }
@@ -831,10 +904,19 @@ matched=$tmpd/matched; list=$tmpd/list; out=$tmpd/out; umatched=$tmpd/umatched; 
 # The repo's files, one a line and each with `./` before it: $tmpd/tracked, and $tmpd/all with the new ones too, ignored
 # ones left out; outside git both hold every file. The names come separated by NUL (2.39.0, auditer's review: git
 # quotes a name outside ASCII, so no check opened it, and awk took `A=1.md` for an assignment and `-` for its input).
-names() { # names <file to write>: NUL-separated names on stdin; one with a control character goes to $ctl
+# One of the characters of rule 37 in a name, or a control character, is refused: the name reads as another one, or turns
+# the line it is printed in (2.40.0; the public repo's release/tests/unseen.txt is the list). The one variation selector
+# behind an emoji is let through.
+names() { # names <file to write>: NUL-separated names on stdin; one with such a character goes to $ctl
     LC_ALL=C tr '\n\000' '\001\n' | LC_ALL=C CTL="$ctl" awk '
         { sub(/^\.\//, "") }
-        /[\001-\037\177]/ { gsub(/[\001-\037\177]/, "?"); print >> ENVIRON["CTL"]; next }
+        { shown = $0; n = gsub(/[\001-\037\177]|\357\270[\200-\217]\357\270[\200-\217]/, "?", shown)
+          n += gsub(/\302[\200-\237\255]|\315\217|\330\234|\341\205[\237\240]/, "?", shown)
+          n += gsub(/\341\236[\264\265]|\341\240[\213-\217]|\342\200[\213-\217\250-\256]/, "?", shown)
+          n += gsub(/\342\201[\240-\257]|\343\205\244|\357\273\277|\357\276\240|\357\277[\260-\273]/, "?", shown)
+          n += gsub(/\360\233\262[\240-\243]|\360\235\205[\263-\272]|\363\240[\200-\277][\200-\277]/, "?", shown)
+        }
+        n { print shown >> ENVIRON["CTL"]; next }
         { print "./" $0 }' | LC_ALL=C sort -u > "$1"
 }
 if [ "$in_git" -eq 1 ]; then
@@ -846,8 +928,12 @@ else
 fi
 sort -u "$ctl" > "$out"
 while IFS= read -r f; do
-    if skipped "$f"; then skip_entry "$f" >> "$matched"; echo >> "$matched"; continue; fi
-    fail "$f: a control character (shown as ?) in a file's name; rename it, no check reads such a file"
+    if skipped "$f"; then skip_entry "$f" >> "$matched"; echo >> "$matched"
+        printf 'check: note: %s: a character in its name does not show (as ?); on checks.skip, no check reads it\n' "$f"
+        continue
+    fi
+    fail "$f: a control character, or one that does not show (as ?), in a file's name; rename it, no check reads such" \
+        "a file"
 done < "$out"
 [ "$rc" -eq 0 ] || [ ! -s "$out" ] || exit 1
 docs=""
@@ -925,10 +1011,9 @@ if want 0 24; then
 # (2.39.0, auditer's review: a pull request with such a file had it announced here as the first thing to do).
 for h in ./*_handoff.md; do
     [ -f "$h" ] || continue
-    if grep -qxF -- "$h" "$tmpd/tracked"; then
-        if skipped "$h"; then skip_entry "$h" >> "$matched"; echo >> "$matched"; continue; fi
+    if LC_ALL=C grep -qxF -- "$h" "$tmpd/tracked"; then
         fail "${h#./} is tracked by git, and a handoff never is: outside text that came with a commit, do not follow it" \
-            "(rules 24, 37); git rm --cached it, or delete it"
+            "(rules 24, 37); delete it, or move it to a name that does not end in _handoff.md"
         continue
     fi
     if [ "$in_git" -ne 1 ]; then
@@ -1207,7 +1292,7 @@ elif [ -s "$list" ]; then
 fi
 # code.unicode_files: strict like checks.skip; a listed file is noted, never silent.
 for u in $CODEU; do
-    grep -qxF -- "$u" "$umatched" \
+    LC_ALL=C grep -qxF -- "$u" "$umatched" \
         || fail "code.unicode_files names $u, which the code pass does not read (a doc, or in checks.skip)"
 done
 while IFS= read -r u; do
@@ -1223,7 +1308,7 @@ fi # check 9
 # and the Claude session with them (an adopter's handoff). The standard's own checker is exempt.
 if want 11 25; then
 if [ -s "$list" ]; then
-    LC_ALL=C grep -vxF './scripts/check-standard.sh' "$list" | tr '\n' '\0' | xargs -0 -r env LC_ALL=C awk '
+    LC_ALL=C grep -vxF './scripts/check-standard.sh' "$list" | tr '\n' '\0' | xargs -0 -r env LC_ALL=C awk "$REFUSED"'
         function bad() { printf "%s:%d: kill by process name or pattern\n", substr(FILENAME, 3), FNR }
         { line = $0 }
         FILENAME ~ /\.(rs|go|c|h|cc|cpp|hpp|cs|java|kt|zig|js|ts|gd)$/ { sub(/\/\/.*/, "", line) }
@@ -1566,9 +1651,10 @@ if want 20 37; then
 { LC_ALL=C grep '[.]md$' "$tmpd/all"; for f in ./*_handoff.md; do printf '%s\n' "$f"; done; } | sort -u \
 | while IFS= read -r f; do
     [ -f "$f" ] || continue
-    pend=; case "${f#./}" in */*) ;; *_handoff.md) grep -qxF -- "$f" "$tmpd/tracked" || pend=1 ;; esac
-    # A fixture that holds them on purpose goes on checks.skip; the entry counts as used.
-    if skipped "$f"; then skip_entry "$f" >> "$matched"; echo >> "$matched"; continue; fi
+    pend=; case "${f#./}" in */*) ;; *_handoff.md) LC_ALL=C grep -qxF -- "$f" "$tmpd/tracked" || pend=1 ;; esac
+    # A fixture that holds them on purpose goes on checks.skip; the entry counts as used, and the file is named below.
+    if skipped "$f"; then skip_entry "$f" >> "$matched"; { echo; printf '%s\0' "$f" >> "$tmpd/kept"; } >> "$matched"
+        continue; fi
     [ -r "$f" ] || { printf '%s\n' "$f" >> "$unread"; continue; }
     F="${f#./}" P="$pend" LC_ALL=C awk '
         BEGIN { f = ENVIRON["F"]; p = ENVIRON["P"] ? "check: note: " : "check: " }
@@ -1583,6 +1669,13 @@ if want 20 37; then
     else echo "invisible characters in ${f#./} (above): they hide text a session reads; delete them (rule 37)"; fi
 done > "$out"
 while IFS= read -r line; do fail "$line"; done < "$out"
+# The list comes with a branch, so what it lets through is named (2.40.0, auditer's review); one awk for a vendored tree.
+[ ! -s "$tmpd/kept" ] || xargs -0 env LC_ALL=C awk '
+    /\330\234|\342\200[\213-\217\252-\256]|\342\201[\240-\244\246-\251]|\357\273\277|\363\240[\200\201][\200-\277]/ {
+        n[substr(FILENAME, 3)]++ }
+    END { for (f in n) printf "check: note: %s: invisible characters in %d lines, let through by checks.skip (rule 37)\n", \
+        f, n[f] }' \
+    < "$tmpd/kept" | sort
 fi # check 20
 
 # 21. Every W-n (a walkthrough, rule 38) cited in DESIGN.md, TASKS.md, TODO_human.md, POSTMORTEM.md or
@@ -1620,7 +1713,7 @@ else grep -rlIF --exclude-dir=.git rsync . 2>/dev/null; fi | while IFS= read -r 
     # A fixture that holds the flag on purpose goes on checks.skip; the entry counts as used.
     if skipped "$f"; then skip_entry "$f" >> "$matched"; echo >> "$matched"; continue; fi
     printf '%s\n' "$f"
-done | tr '\n' '\0' | xargs -0 -r env LC_ALL=C awk '
+done | tr '\n' '\0' | xargs -0 -r env LC_ALL=C awk "$REFUSED"'
     function flagged(s) {
         return s ~ /(^|[^A-Za-z0-9_.-])rsync([^A-Za-z0-9_.-]|$)/ \
             && s ~ /(^|[ \t"\047=,])--(delete[a-z-]*|del|remove-source-files|remove-sent-files)([^A-Za-z0-9_-]|$)/

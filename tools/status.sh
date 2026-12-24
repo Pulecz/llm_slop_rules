@@ -61,12 +61,15 @@ CODE='*.py *.rs *.go *.c *.h *.cc *.cpp *.hpp *.js *.mjs *.ts *.tsx *.jsx *.java
 # fd when it runs, else find. 2.35.0 (T-035, containers of three Linux families with no fd): find took a
 # PLAYGROUND reached through a symlink as the link itself and listed no repo; -H follows the starting point only.
 if fd --version >/dev/null 2>&1; then has_fd=1; else has_fd=0; fi
+# Paths separated by NUL on stdin, one a line on stdout. A folder with a line break in its name is left out: its second
+# line would be a path of its own, to any folder on this machine (2.40.0, auditer's review).
+one_line() { LC_ALL=C tr '\n\000' '\001\n' | LC_ALL=C awk '!/\001/'; }
 list() { # list <name> <min depth> <max depth>
     if [ "$has_fd" = 1 ]; then
-        fd --one-file-system --no-ignore-vcs --min-depth "$2" -d "$3" -t f -g "$1" "$PLAYGROUND"
+        fd --one-file-system --no-ignore-vcs --min-depth "$2" -d "$3" -t f -0 -g "$1" "$PLAYGROUND"
     else
-        find -H "$PLAYGROUND" -xdev -mindepth "$2" -maxdepth "$3" -type f -name "$1"
-    fi
+        find -H "$PLAYGROUND" -xdev -mindepth "$2" -maxdepth "$3" -type f -name "$1" -print0
+    fi | one_line
 }
 roots() { # every repo folder once (see the header), its first path kept
     {
@@ -78,11 +81,11 @@ roots() { # every repo folder once (see the header), its first path kept
                 */vendor/*|*/third_party/*|*/tmp/*|*/archive/*|*/node_modules/*|*/.*/*) continue ;;
             esac
             grep -q '^Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v[0-9]' "$f" && printf '%s\n' "$f"; done
-        find -H "$PLAYGROUND" -mindepth 1 -maxdepth 2 -type l 2>/dev/null | while IFS= read -r l; do
+        find -H "$PLAYGROUND" -mindepth 1 -maxdepth 2 -type l -print0 2>/dev/null | one_line | while IFS= read -r l; do
             [ -d "$l" ] || continue
             for b in CLAUDE.md DESIGN.md; do [ -f "$l/$b" ] && printf '%s/%s\n' "$l" "$b"; done
         done
-    } | while IFS= read -r f; do printf '%s\t%s\n' "$(realpath "${f%/*}")" "${f%/*}"; done \
+    } | while IFS= read -r f; do printf '%s\t%s\n' "$(realpath "${f%/*}" | tr '\n' '?')" "${f%/*}"; done \
         | awk -F '\t' '!seen[$1]++ { print $2 }'
 }
 semver_lt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }

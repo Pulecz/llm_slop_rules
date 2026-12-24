@@ -17,7 +17,8 @@
 # one's rulings apply. Nothing of the project is run, whichever commit it is. --staged
 # is for a pre-commit hook: the text and the names of what is staged, no history, no pictures. --authors
 # prints the AUTHORS file HEAD's history gives and checks nothing. --names looks for the label map's
-# relabelled names in files (default: every tracked one), for a repo's own checks. Exit 1 on any FAIL, 0 otherwise, 2 on a usage
+# relabelled names in files (default: every tracked one), for a repo's own checks; it reads neither the tokens file
+# nor the host name, which --staged does. Exit 1 on any FAIL, 0 otherwise, 2 on a usage
 # error or a check that broke off.
 # Checks:
 #   private-data  the HEAD tree, every blob the
@@ -29,7 +30,8 @@
 #                 message, quotations excepted; one in a line only the history still has is
 #                 listed once, for the read-through
 #   identity      every author, committer and tagger: the clone's user.email (a
-#                 GitHub noreply address), +0000
+#                 GitHub noreply address), +0000. A commit that a merge brought in, or that --rev adds to
+#                 HEAD, may be somebody else's: a LIST, unless the name or address is one of the owner's
 #   presence      in HEAD's tree: LICENSE with GPL-3.0 or AGPL-3.0 text,
 #                 CLAUDE.md, DESIGN.md, JOURNAL.md, docs/journal/; nothing under a reference/
 #                 directory; a GIF in a README that links to no film is a WARN

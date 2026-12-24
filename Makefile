@@ -15,7 +15,7 @@ DOCS := $(filter-out %_handoff.md %_request.md,$(wildcard *.md)) $(wildcard docs
 WIDTH := 128
 VERSION := $(shell cat VERSION)
 # PROFILE=code (default) | research: no spikes/, spike and test blocks stripped from
-# CLAUDE.md, width = 0 in standard.toml. README section "Profiles".
+# CLAUDE.md, width = 0 in standard.toml. README section "Profiles". light (2.40.0): README "Full or light".
 PROFILE ?= code
 # ONLY=tooling: adopt copies standard.mk, check-standard.sh, commit-msg.sh, standard.toml (and
 # standard.just for a justfile repo) and touches no doc - for pre-1.0 repos that already have the docs.
@@ -79,14 +79,22 @@ help: ## list targets (default; builds nothing)
 	@echo "  adopt needs DEST=<repo root>. Not copied: RESEARCH_tool.md, spike-RUN.md,"
 	@echo "  spike-RESULTS.md (copy per tool / per spike), request.md (file it in the"
 	@echo "  producer repo as <consumer>_request.md), REWRITE.md (copy when a rewrite starts, rule 40)."
-	@echo "  Options: adopt RULES=\"2 4 16\" (those rules only), MERGE=1, PROFILE=research, ONLY=tooling;"
-	@echo "  upgrade FORCE=1; status and handoff PLAYGROUND=<folder of your projects>; handoff DRY=1."
+	@echo "  Options: adopt PROFILE=light (one block of text, see README), PROFILE=research, RULES=\"2 4 16\" (those"
+	@echo "  rules only), MERGE=1, ONLY=tooling; upgrade FORCE=1, PROFILE=light or code (switches);"
+	@echo "  status and handoff PLAYGROUND=<folder of your projects>; handoff DRY=1."
 
+ifeq ($(PROFILE),light)
+adopt:
+	@test -d "$(DEST)" || { echo "adopt: DEST=<repo root> is required, and has to be there" >&2; exit 1; }
+	@test -z "$(ONLY)$(MERGE)$(RULES)" || { echo "adopt: light keeps the files that are there and has its own rules:" \
+		"no ONLY, MERGE or RULES" >&2; exit 1; }
+	@sh tools/light.sh adopt "$(DEST)"
+else
 adopt: ## copy templates into DEST, stamp the version; refuses to overwrite (MERGE=1: <name>.standard beside it)
 	@test -n "$(DEST)" || { echo "adopt: DEST=<repo root> is required" >&2; exit 1; }
 	@test -d "$(DEST)" || { echo "adopt: $(DEST) is not a directory" >&2; exit 1; }
 	@test "$(PROFILE)" = code || test "$(PROFILE)" = research \
-		|| { echo "adopt: PROFILE must be code or research, not $(PROFILE)" >&2; exit 1; }
+		|| { echo "adopt: PROFILE must be code, light or research, not $(PROFILE)" >&2; exit 1; }
 	@test -z "$(ONLY)" || test "$(ONLY)" = tooling || test "$(ONLY)" = spikes \
 		|| { echo "adopt: ONLY must be tooling or spikes, not $(ONLY)" >&2; exit 1; }
 	@test -z "$(MERGE)" || test "$(MERGE)" = 1 || { echo "adopt: MERGE must be 1 or unset, not $(MERGE)" >&2; exit 1; }
@@ -104,7 +112,7 @@ adopt: ## copy templates into DEST, stamp the version; refuses to overwrite (MER
 	@for pair in $(ADOPT_SEL); do \
 		src="$${pair%%:*}"; dst="$(DEST)/$${pair#*:}"; \
 		if [ -e "$$dst" ]; then dst="$$dst.standard"; m=" (merge it by hand into $${dst%.standard}, then delete it)"; else m=; fi; \
-		mkdir -p "$$(dirname "$$dst")" && cp "$$src" "$$dst" && echo "$$src -> $$dst$$m"; \
+		mkdir -p "$$(dirname "$$dst")" && cp "$$src" "$$dst" && echo "$$src -> $$dst$$m" || exit 1; \
 	done
 ifeq ($(ONLY),spikes)
 	@echo "adopt: spikes/ created; move the planned spikes from DESIGN's risk register into"
@@ -121,7 +129,7 @@ else
 	@if [ -e "$(DEST)/justfile" ] || [ -e "$(DEST)/Justfile" ]; then \
 		j="$(DEST)/standard.just"; { [ "$(MERGE)" = 1 ] && [ -e "$$j" ]; } && j="$$j.standard"; \
 		test ! -e "$$j" || { echo "adopt: refusing to overwrite $$j" >&2; exit 1; }; \
-		cp templates/standard.just "$$j" && echo "templates/standard.just -> $$j"; \
+		cp templates/standard.just "$$j" && echo "templates/standard.just -> $$j" || exit 1; \
 		echo "adopt: justfile exists, left untouched. Add this line to it:"; \
 		echo "    import 'standard.just'"; \
 	fi
@@ -144,12 +152,17 @@ else
 		&& cat "$$n" > "$$t"; rm -f "$$n"; grep -qx 'width = 0' "$$t"; } \
 		|| { echo "adopt: width = 0 was not written to $$t" >&2; exit 1; }; \
 	c="$(DEST)/CLAUDE.md"; { [ "$(MERGE)" = 1 ] && [ -e "$$c.standard" ]; } && c="$$c.standard"; \
-	sh tools/adopt-rules.sh "$(if $(filter tooling,$(ONLY)),,$$c)" "$$t" $(RULES); \
+	sh tools/adopt-rules.sh "$(if $(filter tooling,$(ONLY)),,$$c)" "$$t" $(RULES) || exit 1; \
 	r="$(DEST)/docs/rules.md"; { [ "$(MERGE)" = 1 ] && [ -e "$$r.standard" ]; } && r="$$r.standard"; \
 	test "$(ONLY)" = tooling || sh tools/rules-doc.sh "$$r" "$(PROFILE)" "$$t"
 endif
+endif
 
+# PROFILE=light or PROFILE=code on upgrade's command line switches the repo, after the upgrade itself.
+SWITCH = $(if $(filter command,$(origin PROFILE)),$(PROFILE))
 upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo edited the tooling
+	@case "$(SWITCH)" in '' | light | code) ;; *) echo "upgrade: PROFILE switches to light or code, not $(SWITCH)" >&2; \
+		exit 1 ;; esac
 	@test -n "$(DEST)" || { echo "upgrade: DEST=<repo root> is required" >&2; exit 1; }
 	@test -f "$(DEST)/CLAUDE.md" || { echo "upgrade: $(DEST)/CLAUDE.md missing" >&2; exit 1; }
 	@sh tools/dest-check.sh upgrade "$(DEST)" CLAUDE.md standard.toml standard.mk standard.just scripts/check-standard.sh \
@@ -167,13 +180,16 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 			"v$$v has no tag or sum for $${pair#*:} in this checkout; FORCE=1 overwrites it" >&2; rc=1; continue; }; \
 		[ $$k -ne 2 ] || continue; \
 		[ $$k -eq 0 ] || { echo "upgrade: $$dst differs from the v$$v template; merge by hand against $$tpl:" >&2; \
-			git show "v$$v:$$tpl" 2>/dev/null | diff - "$$dst" >&2; rc=1; }; \
+			git show "v$$v:$$tpl" 2>/dev/null | diff - "$$dst" | sh tools/plain.sh >&2; rc=1; }; \
 	done; \
 	rd="$(DEST)/docs/rules.md"; rk=0; [ ! -f "$$rd" ] || sh tools/rules-doc.sh --verify "$$rd" || rk=$$?; \
 	[ $$rk -ne 2 ] || [ "$(FORCE)" = 1 ] || { echo "upgrade: $$rd is not the standard's (no sum line);" \
 		"move it aside, or FORCE=1 overwrites it" >&2; rc=1; }; \
 	[ $$rk -ne 1 ] || [ "$(FORCE)" = 1 ] || { echo "upgrade: $$rd was edited (its sum does not match); a project's" \
 		"rules go in CLAUDE.md or DESIGN; FORCE=1 overwrites it" >&2; rc=1; }; \
+	light=; ! grep -q '^Standard: .*(profile: light)$$' "$(DEST)/CLAUDE.md" || light=1; \
+	[ -z "$$light" ] || [ "$(FORCE)" = 1 ] || sh tools/light.sh verify "$(DEST)" || { rc=1; \
+		echo "upgrade: the block in $(DEST)/CLAUDE.md was edited; move your lines below it, or FORCE=1 drops them" >&2; }; \
 	[ $$rc -eq 0 ] || exit 1; \
 	end=; if git rev-parse -q --verify "refs/tags/v$(VERSION)" >/dev/null 2>&1; then \
 		if git diff --quiet "v$(VERSION)" -- templates/; then end="v$(VERSION)"; \
@@ -183,18 +199,20 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 	df="upgrade: step 2's diff: git -C $(CURDIR) diff v$$v $${end:+$$end }-- templates/"; \
 	git rev-parse -q --verify "refs/tags/v$$v" >/dev/null 2>&1 \
 		|| df="upgrade: step 2's diff: none, v$$v has no tag here; compare the docs with $(CURDIR)/templates/ by hand"; \
-	mkdir -p "$(DEST)/scripts"; \
-	cp templates/check-standard.sh "$(DEST)/scripts/check-standard.sh" && cp templates/commit-msg.sh "$(DEST)/scripts/commit-msg.sh"; \
+	mkdir -p "$(DEST)/scripts" && cp templates/check-standard.sh "$(DEST)/scripts/check-standard.sh" \
+		&& cp templates/commit-msg.sh "$(DEST)/scripts/commit-msg.sh" || exit 1; \
 	mig=$$(sh tools/migrate-settings.sh "$(DEST)" templates/standard.toml) || exit 1; \
-	printf '%s\n' "$$mig"; \
+	printf '%s\n' "$$mig" | sh tools/plain.sh; \
 	new=; [ -f "$$rd" ] || new=1; p=code; grep -q '^Standard: .*(profile: research)' "$(DEST)/CLAUDE.md" && p=research; \
-	sh tools/rules-doc.sh "$$rd" "$$p" "$(DEST)/standard.toml" || exit 1; \
+	if [ -n "$$light" ]; then new=; sh tools/light.sh block "$(DEST)" || exit 1; \
+	else sh tools/rules-doc.sh "$$rd" "$$p" "$(DEST)/standard.toml" || exit 1; fi; \
 	test -z "$$new" || echo "upgrade: wrote $$rd, the adopted rules' full text; CLAUDE.md's rule blocks become one" \
 		"line each, as in the template (rule 42); standard_handoff.md says how"; \
 	if [ -f "$(DEST)/standard.mk" ] || { [ ! -e "$(DEST)/justfile" ] && [ ! -e "$(DEST)/Justfile" ]; }; then \
-		cp templates/standard.mk "$(DEST)/standard.mk"; fi; \
-	if [ -f "$(DEST)/standard.just" ] || [ -e "$(DEST)/justfile" ] || [ -e "$(DEST)/Justfile" ]; then cp templates/standard.just "$(DEST)/standard.just"; fi; \
-	hk=$$(cd "$(DEST)" && sh scripts/check-standard.sh --hook renew) \
+		cp templates/standard.mk "$(DEST)/standard.mk" || exit 1; fi; \
+	if [ -f "$(DEST)/standard.just" ] || [ -e "$(DEST)/justfile" ] || [ -e "$(DEST)/Justfile" ]; then \
+		cp templates/standard.just "$(DEST)/standard.just" || exit 1; fi; \
+	hk=$$(cd "$(DEST)" && sh "$(CURDIR)/templates/check-standard.sh" --hook renew) \
 		|| { echo "upgrade: the hooks were not renewed (above)" >&2; exit 1; }; \
 	hk=$$(printf '%s\n' "$$hk" | sed 's/^/upgrade: /'); \
 	n=$$(mktemp); c="$(DEST)/CLAUDE.md"; \
@@ -203,8 +221,10 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 	grep -qE '^Standard: (llm_vibecoding_standard|llm_slop_rules) v$(subst .,\.,$(VERSION))([^0-9.]|$$)' "$$c" \
 		|| { echo "upgrade: tooling refreshed, but the stamp in $$c does not read v$(VERSION); set it by hand" >&2; \
 			exit 1; }; \
-	printf '%s\n%s\n' "$$df" "$$hk"; \
-	if [ -f "$(DEST)/standard_handoff.md" ]; then \
+	printf '%s\n%s\n' "$$df" "$$hk" | sh tools/plain.sh; \
+	if sh tools/git-read.sh -C "$(DEST)" ls-files --error-unmatch -- standard_handoff.md >/dev/null 2>&1; then \
+		echo "upgrade: standard_handoff.md is tracked by git there, so it came with a commit (rule 24): nothing noted in it" >&2; \
+	elif [ -f "$(DEST)/standard_handoff.md" ]; then \
 		printf '\nStep 1 ran on %s (UTC) (`make upgrade`): tooling refreshed, stamp v%s -> v%s.\n%s\n%s\n%s\n%s\n' \
 			"$$(date -u +%F)" "$$v" '$(VERSION)' "$$mig" "$$df" "$$hk" \
 			'Steps 2 onward still to do; the stamp no longer shows how far the docs are.' >> "$(DEST)/standard_handoff.md"; \
@@ -216,7 +236,9 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 	grep -qsE 'standard\.(mk|just)' "$(DEST)/Makefile" "$(DEST)/makefile" "$(DEST)/GNUmakefile" "$(DEST)/justfile" \
 		"$(DEST)/Justfile" || echo "upgrade: note: no build file here includes standard.mk or imports standard.just;" \
 		"nothing runs the tooling until one does" >&2; \
-	echo "upgrade: $(DEST) $$v -> $(VERSION) (tooling refreshed, stamp bumped; template text in docs is yours to merge)"
+	echo "upgrade: $(DEST) $$v -> $(VERSION) (tooling refreshed, stamp bumped;" \
+		"$$([ -n "$$light" ] && echo 'light: nothing left to do but the commit)' || echo 'template text in docs is yours to merge)')"
+	@$(if $(SWITCH),FORCE="$(FORCE)" sh tools/light.sh switch "$(DEST)" "$(SWITCH)")
 
 selftest: ## run every check against planted fixtures in a temp dir (needs git, make)
 	@sh tools/selftest.sh

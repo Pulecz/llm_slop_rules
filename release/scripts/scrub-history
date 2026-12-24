@@ -33,6 +33,7 @@
 #                             before its newline kept) becomes <new>; with no fourth field it goes
 #   message <commit> <old> [<new>]  the same for the message of one commit, named by its old hash
 #                             (7 characters or more)
+# There is no row for a tag's message: delete the tag in the source repo, and make it again with other words.
 # Every commit is kept, one left with no change too; a row that matches nothing fails a check.
 # Exit: 0 rewritten and every check ok; 1 a check failed (repo.git kept for a look); 2 input
 # refused; 3 a cited hash that cannot be remapped (cited before it is rewritten, or ambiguous), or a tag of

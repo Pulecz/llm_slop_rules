@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(pkill *)",
+      "Bash(killall *)",
+      "Bash(rsync --del*)",
+      "Bash(rsync * --del*)",
+      "Bash(rsync --remove-source-files*)",
+      "Bash(rsync * --remove-source-files*)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "Bash(git -C * push *)"
+    ]
+  }
+}

@@ -42,6 +42,11 @@ pub struct Trees {
 /// How many entries of trees are kept in memory, some 100 bytes each.
 const KEPT: usize = 1_000_000;
 
+/// A few small trees that hold each other ten times over spell out more paths than any memory has room for. Past these a
+/// history is refused; a large project has some 400,000 files, at most 30 folders deep.
+const PATHS: usize = 1_000_000;
+const DEPTH: usize = 500;
+
 impl Trees {
     pub fn new(git: &Git) -> Result<Trees, Fail> {
         Ok(Trees { batch: Batch::start(git)?, seen: HashMap::new(), entries: 0 })
@@ -86,6 +91,9 @@ impl Trees {
     pub fn changes(&mut self, old: Option<&Id>, new: Option<&Id>, above: &[u8], out: &mut Vec<Change>) -> Result<(), Fail> {
         if old == new {
             return Ok(());
+        }
+        if out.len() > PATHS || above.iter().filter(|b| **b == b'/').count() > DEPTH {
+            return Err(format!("a commit changes over {PATHS} files, or one over {DEPTH} folders deep: refused").into());
         }
         let (old, new) = (old.map(|id| self.get(id)).transpose()?, new.map(|id| self.get(id)).transpose()?);
         let (old, new) = (old.as_deref().map_or(&[][..], Vec::as_slice), new.as_deref().map_or(&[][..], Vec::as_slice));

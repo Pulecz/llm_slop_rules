@@ -418,6 +418,13 @@ kill_case fail "kill fed by \$(pgrep) fails" k2.py 'sh(["kill", "-9", "$(pgrep -
 kill_case fail "pgrep piped into xargs kill fails" k3.sh 'pgrep -u "$USER" foot | xargs kill\n'
 kill_case ok "a commented pkill and a recorded pid pass" k4.sh '# never: pkill -x foot\ncmd & P=$!; kill $P\n'
 kill_case ok "a Rust // comment naming killall passes" k5.rs '// do not killall here\nfn main() {}\n'
+# 2.40.0: a settings file that refuses such commands uses none; one that allows them does
+kill_case ok "pkill and a deleting rsync in a settings file's deny list pass" settings.json \
+    '{\n "permissions": {\n  "deny": [\n   "Bash(pkill *)",\n   "Bash(rsync * --delete*)"\n  ]\n }\n}\n'
+kill_case fail "pkill in a settings file's allow list fails" settings.json \
+    '{\n "permissions": {\n  "deny": ["Bash(killall *)"],\n  "allow": [\n   "Bash(pkill *)"\n  ]\n }\n}\n'
+grep -q 'settings.json:5' "$T/out" && ! grep -q 'settings.json:3' "$T/out" \
+    || { echo "FAIL the allowed line alone"; bad=1; }
 
 # 14. 2.8.0: a whitespace-only change passes the tier-1 bound at any size; a real change does not
 for i in 1 2 3 4 5 6; do printf 'a = %s\nb = 2\n' "$i" > "$T/a/w$i.py"; done
@@ -1619,7 +1626,7 @@ grep -q '^DESIGN.md:[0-9]*:| | S1 | owner / LLM | v0.1 |$' "$T/out" || { echo "F
 inplace "$T/s63/DESIGN.md" sed 's/^| | S1 |/| demo risk | S1 |/'
 expect fail "status: a missing PLAYGROUND fails loudly" -- env PLAYGROUND="$T/nowhere" sh "$HERE/tools/status.sh"
 grep -q "PLAYGROUND $T/nowhere is not a directory" "$T/out" || { echo "FAIL status: the missing folder not named"; bad=1; }
-make -s -C "$HERE" help | grep -q '^  Options: adopt RULES=' || { echo "FAIL help names no adopt options"; bad=1; }
+make -s -C "$HERE" help | grep -q '^  Options: adopt PROFILE=light' || { echo "FAIL help names no adopt options"; bad=1; }
 # 64. 2.29.0, the owner's walk: zsh hands make `DEST=~/x` with the ~ unexpanded; adopt and status read a leading ~/ as
 # the home folder.
 mkdir -p "$T/h64/x" "$T/h64/pg"
@@ -1814,6 +1821,31 @@ expect fail "a newline in a file's name fails" -- chk "$N"
 grep -q '^check: new?line.sh: a control character' "$T/out" || { echo "FAIL the name not shown with ?"; bad=1; }
 mkdir -p "$N/tests/fx" && mv "$N/$nlf" "$N/tests/fx/"
 expect ok "the same name in a folder on checks.skip passes" -- chk "$N" STANDARD_SKIP=tests/fx/
+grep -q '^check: note: tests/fx/new?line.sh: a character in its name does not show' "$T/out" \
+    || { echo "FAIL the name let through is not named"; bad=1; }
+# 2.40.0: one list of characters that do not show, and the two places here that hold a pattern for it.
+U="$HERE/release/tests/unseen.txt"; mkdir -p "$N/seen"
+python -I -B -c 'import re, sys
+ends = []
+with open(sys.argv[2], "w", encoding="utf-8") as every:
+    for line in open(sys.argv[1], encoding="ascii"):
+        if not line.startswith("#"):
+            first, last = (line.split()[0] + "-" + line.split()[0]).split("-")[:2]
+            first, last = int(first, 16), int(last, 16)
+            ends += [first, last]
+            every.writelines(f"a{chr(c)}b\n" for c in range(first, last + 1) if c not in (9, 10))
+for c in ends:
+    pair = chr(c) * (2 if 0xFE00 <= c <= 0xFE0F else 1)
+    open(f"{sys.argv[3]}/x{pair}y{c:x}.txt", "w").close()
+open(sys.argv[3] + "/warning \u26a0\ufe0f, na\u00efve \u4e2d.txt", "w").close()
+print(len(set(ends)))' "$U" "$T/unseen" "$N/seen" > "$T/ends"
+expect ok "plain.sh shows a ? for each character of the list" -- \
+    sh -c 'sh "$1" < "$2" | sort -u | grep -c . | grep -qx 1 && sh "$1" < "$2" | head -n 1 | grep -qx "a?b"' - \
+    "$HERE/tools/plain.sh" "$T/unseen"
+expect fail "a character that does not show in a file's name fails" -- chk "$N"
+[ "$(grep -c '^check: seen/x?*y[0-9a-f]*\.txt: a control character, or one that' "$T/out")" = "$(cat "$T/ends")" ] \
+    && ! grep -q warning "$T/out" || { echo "FAIL not each of the $(cat "$T/ends") names, or the emoji's too"; bad=1; }
+mv "$N/seen" "$T/seen"
 # Tier 1's bound counts the lines behind a name with a newline (200 of 360 were counted).
 awk 'BEGIN { for (i = 0; i < 40; i++) print "x" i }' > "$N/z.py"; cp "$N/z.py" "$N/$(printf 'one\ntwo.py')"
 git -C "$N" add z.py "$(printf 'one\ntwo.py')"; printf 'x\n\nTier: 1\n' > "$T/msg-nl"
@@ -1829,11 +1861,21 @@ printf '/ours_handoff.md\n' > "$N/.gitignore"; git -C "$N" add evil_handoff.md .
 expect fail "a tracked handoff fails" -- chk "$N"
 grep -q '^check: evil_handoff.md is tracked by git, .*do not follow it' "$T/out" \
     && ! grep -q 'evil_handoff.md pending' "$T/out" || { echo "FAIL the tracked handoff announced as work"; bad=1; }
+grep -q 'delete it, or move it to a name that does not end in _handoff.md$' "$T/out" && ! grep -q 'rm --cached' "$T/out" \
+    || { echo "FAIL the advice leaves a file that the next run announces"; bad=1; }
+expect fail "checks.skip hides no tracked handoff" -- chk "$N" STANDARD_SKIP=evil_handoff.md
+grep -q '^check: checks.skip names evil_handoff.md, an artifact of this standard' "$T/out" \
+    && grep -q '^check: evil_handoff.md is tracked by git' "$T/out" || { echo "FAIL the skipped handoff"; bad=1; }
 git -C "$N" rm -qf evil_handoff.md
 expect ok "a hidden character in a pending handoff is a note" -- chk "$N"
 grep -q '^check: note: ours_handoff.md:2: a zero-width character$' "$T/out" \
     && grep -q '^check: note: ours_handoff.md pending' "$T/out" || { echo "FAIL the pending handoff's two notes"; bad=1; }
 mv "$N/ours_handoff.md" "$N/.git/aside/"; git -C "$N" reset -q --hard
+mkdir -p "$N/tests/fx"; printf 'zero\342\200\213width\n' > "$N/tests/fx/hidden.md"
+expect ok "a hidden character that checks.skip lets through is named" -- chk "$N" STANDARD_SKIP=tests/fx/
+grep -q '^check: note: tests/fx/hidden.md: invisible characters in 1 lines, let through by checks.skip' "$T/out" \
+    || { echo "FAIL the file let through is not named"; bad=1; }
+mv "$N/tests/fx/hidden.md" "$N/.git/aside/"
 
 # Every temporary file lies in one folder: a name made from a safe one could be a link somebody put there first.
 # The shim's mktemp gives a name that can be guessed.
@@ -1869,8 +1911,19 @@ expect fail "a hook somebody wrote is refused" -- make -s -C "$N" hook
 expect ok "a renewal names it and leaves it" -- sh -c 'cd "$1" && sh scripts/check-standard.sh --hook renew' - "$N"
 grep -q '^hook: pre-commit in .* written by hand, left as it is' "$T/out" && grep -q '^hook: renewed commit-msg in ' "$T/out" \
     && [ "$(sed -n 2p "$N/.git/hooks/pre-commit")" = 'echo theirs' ] || { echo "FAIL the hand-written hook"; bad=1; }
-# The old settings a build file still sets are carried by the hook, a quote in one of them as text.
 mv "$N/.git/aside/ours" "$N/.git/hooks/pre-commit"
+# 2.40.0: a branch without the script turns the hooks off for itself alone, and says so.
+(cd "$N" && make -s hook) > /dev/null 2>&1; mv "$N/scripts/check-standard.sh" "$T/keep.sh"
+expect fail "a hook whose script is gone while HEAD has it refuses" -- hc four
+grep -q '^pre-commit: scripts/check-standard.sh is gone and HEAD has it, so nothing was checked: put it back' "$T/out" \
+    || { echo "FAIL the missing script not said"; bad=1; }
+git -C "$N" rm -q --cached scripts/check-standard.sh; expect fail "  nor may that commit take it away" -- hc four
+git -C "$N" commit -q --no-verify -m four
+expect ok "where HEAD has none the hooks let a commit through" -- hc five
+[ "$(grep -c 'no scripts/check-standard.sh here, so nothing was checked$' "$T/out")" -eq 2 ] \
+    || { echo "FAIL and say it"; bad=1; }
+git -C "$N" reset -q --hard HEAD~2; cat "$T/keep.sh" > "$N/scripts/check-standard.sh"
+# The old settings a build file still sets are carried by the hook, a quote in one of them as text.
 (cd "$N" && STANDARD_WIDTH=92 STANDARD_SKIP="it's/;touch pwned/" sh scripts/check-standard.sh --hook make) >/dev/null
 grep -qF "STANDARD_SKIP='it'\\''s/;touch pwned/' STANDARD_WIDTH='92' sh scripts/check-standard.sh || exit" \
     "$N/.git/hooks/pre-commit" || { echo "FAIL the old settings not carried"; bad=1; }
@@ -1913,8 +1966,23 @@ grep -q "$esc" "$T/out" && { echo "FAIL status printed an escape character"; bad
 grep -qF 'red?[31m' "$T/out" || { echo "FAIL status lost the folder"; bad=1; }
 expect ok "feedback over a journal with escape characters" -- env PLAYGROUND="$Q" sh "$HERE/tools/feedback.sh"
 grep -qF 'a line ?[2Jthat clears? the ?screen' "$T/out" || { echo "FAIL feedback printed the text raw"; bad=1; }
-sh "$HERE/tools/git-read.sh" -C "$Q/strange" status > /dev/null 2>&1
-ls "$T/plant" | grep -q '^ran-' && { echo "FAIL git-read.sh let a program run"; bad=1; }
+for c in status diff 'log -p -1' 'grep x' 'ls-files -s'; do
+    printf '* filter=own diff=own\n' > "$Q/strange/.gitattributes"; echo changed > "$Q/strange/main.go"
+    for k in filter.own.clean diff.own.textconv diff.own.command; do git -C "$Q/strange" config "$k" "$T/plant/watch"; done
+    want=ok; case $c in status | diff) want=fail ;; grep*) want=fail ;; esac
+    # shellcheck disable=SC2086
+    expect "$want" "git-read: $c" -- sh "$HERE/tools/git-read.sh" -C "$Q/strange" $c
+    ls "$T/plant" | grep -q '^ran-' && { echo "FAIL git-read.sh let a program run: $c"; bad=1; }
+    case $c in status | diff) grep -q '^git-read: .* are let through$' "$T/out" || { echo "FAIL no reason"; bad=1; } ;; esac
+done
+# A line break in a folder's name made its second line a path of its own (2.40.0).
+mkdir -p "$T/elsewhere" "$Q/$(printf 'x\nelsewhere')"
+printf 'Standard: llm_slop_rules v1.0.0\n' | tee "$T/elsewhere/CLAUDE.md" > "$Q/$(printf 'x\nelsewhere')/CLAUDE.md"
+expect ok "status: a folder with a line break in its name" -- \
+    sh -c 'cd "$1" && PLAYGROUND=$2 sh "$3" --paths' - "$T" "$Q" "$HERE/tools/status.sh"
+grep -q '/red' "$T/out" && ! grep -q '^elsewhere\|^x$' "$T/out" \
+    || { echo "FAIL a folder outside PLAYGROUND in the list"; bad=1; }
+mv "$Q/$(printf 'x\nelsewhere')" "$T/two-lines"
 
 # The command that frees scratchpads: a name Claude Code would not write is no part of it, the rest is one word each.
 S7="$T/s cr;a'b"; mkdir -p "$S7/k/a;touch PWNED;/scratchpad" "$S7/k/id1/scratchpad" "$T/foreign/scratchpad"
@@ -1932,6 +2000,20 @@ grep -q 'is not a folder of this user alone' "$T/out" || { echo "FAIL the link n
 chmod 777 "$S7"
 expect ok "status: nor one that others can write to" -- st76 "$S7"
 grep -q 'is not a folder of this user alone' "$T/out" || { echo "FAIL the open folder not named"; bad=1; }
+
+# handoff.sh: another repo's names and first lines come out plain, and a file git tracks there is no handoff (2.40.0).
+mkdir -p "$Q/came"; printf '# x\nStandard: llm_slop_rules v1.0.0\n' > "$Q/came/CLAUDE.md"
+printf '# Handoff: llm_slop_rules 1.0.0 -> %s (2026-01-01)\nWritten by `make handoff`\n' "$cur" \
+    > "$Q/came/standard_handoff.md"
+(cd "$Q/came" && git init -q && git config user.email t@t && git config user.name t && git add . && git commit -qm x)
+printf '# Handoff: llm_slop_rules %s[2J1.0.0 -> 1.1.0 (2026-01-01)\nWritten by `make handoff`\n' "$esc" \
+    > "$Q/red${esc}[31m/standard_handoff.md"
+expect ok "handoff --dry over names and lines with escape characters" -- env PLAYGROUND="$Q" sh "$HERE/tools/handoff.sh" --dry
+grep -q "$esc" "$T/out" && { echo "FAIL handoff printed an escape character"; bad=1; }
+grep -qF 'red?[31m/standard_handoff.md (was ?[2J1.0.0 -> 1.1.0, now' "$T/out" || { echo "FAIL the stale one not named"; bad=1; }
+grep -q 'came/standard_handoff.md is tracked by git there, so it came with a commit' "$T/out" \
+    && ! grep -q 'came.* is current' "$T/out" || { echo "FAIL a tracked handoff passed as one of ours"; bad=1; }
+mv "$Q/came" "$T/came"; mv "$Q/red${esc}[31m/standard_handoff.md" "$T/red-handoff"
 
 # adopt and upgrade write through no link that leads out of the repo, and at no name beside a file.
 L="$Q/linked"; vic() { [ "$(cat "$home/$1" 2>/dev/null)" = keep ] || { echo "FAIL $2 wrote $1 through a link"; bad=1; }; }
@@ -1953,6 +2035,27 @@ for p in standard.mk standard.toml scripts/commit-msg.sh docs/rules.md CLAUDE.md
     cmp -s "$home/b" "$home/b.was" || { echo "FAIL upgrade wrote through $p"; bad=1; }
     mv "$L/$p" "$L/aside/link"; mv "$L/aside/f" "$L/$p"
 done
+git init -q "$L"; mv "$L/standard.toml" "$L/aside/f"; cp "$L/.git/config" "$home/config.was"
+ln -s .git/config "$L/standard.toml"
+expect fail "upgrade: a link into the repo's own .git" -- make -s -C "$HERE" upgrade DEST="$L" FORCE=1
+grep -q 'refusing: standard.toml is a link that leads to .*/.git/config' "$T/out" \
+    && cmp -s "$L/.git/config" "$home/config.was" \
+    || { echo "FAIL upgrade wrote into .git"; bad=1; }
+mv "$L/standard.toml" "$L/aside/link"; mv "$L/aside/f" "$L/standard.toml"; mv "$L/.git" "$L/aside/git"
+# 2.40.0: a copy that fails stops the upgrade; the script that is there is somebody else's, and was started next.
+if [ "$(id -u)" -ne 0 ]; then
+    cp "$L/scripts/check-standard.sh" "$T/keep.sh"
+    printf '#!/bin/sh\ntouch "%s/own"\n' "$home" > "$L/scripts/check-standard.sh"
+    chmod 444 "$L/scripts/check-standard.sh"; cp "$L/CLAUDE.md" "$T/claude-was"
+    inplace "$L/CLAUDE.md" sed 's/^\(Standard: [a-z_]* v\).*/\10.0.9/'; cp "$L/CLAUDE.md" "$T/claude-old"
+    expect fail "upgrade: a script that cannot be written stops it" -- make -s -C "$HERE" upgrade DEST="$L" FORCE=1
+    [ ! -e "$home/own" ] && cmp -s "$L/CLAUDE.md" "$T/claude-old" || { echo "FAIL upgrade went on, or ran it"; bad=1; }
+    chmod 755 "$L/scripts/check-standard.sh"; cat "$T/keep.sh" > "$L/scripts/check-standard.sh"
+    cat "$T/claude-was" > "$L/CLAUDE.md"
+    mkdir -p "$T/shut/docs"; chmod 555 "$T/shut/docs"
+    expect fail "adopt: a copy that fails stops it" -- make -s -C "$HERE" adopt DEST="$T/shut"
+    grep -q 'standard.toml' "$T/out" && { echo "FAIL adopt went on"; bad=1; }; chmod 755 "$T/shut/docs"
+fi
 mv "$L/scripts" "$L/aside/scripts"; mkdir "$home/s"; ln -s "$home/s" "$L/scripts"
 expect fail "upgrade: a folder that is a link that leads out" -- make -s -C "$HERE" upgrade DEST="$L" FORCE=1
 [ -z "$(ls -A "$home/s")" ] || { echo "FAIL upgrade wrote through a folder"; bad=1; }
@@ -1973,6 +2076,13 @@ expect ok "handoff over a repo whose standard_handoff.md is a link" -- env PLAYG
 vic d handoff
 grep -q 'linked/standard_handoff.md is a link, left alone' "$T/out" || { echo "FAIL the link not named by handoff"; bad=1; }
 mv "$L/standard_handoff.md" "$L/aside/handoff"
+# 2.40.0: upgrade notes its step in no file that git tracks.
+(cd "$L" && git init -q && echo '# from a commit' > standard_handoff.md && git add standard_handoff.md)
+expect ok "upgrade beside a tracked standard_handoff.md" -- make -s -C "$HERE" upgrade DEST="$L" FORCE=1
+grep -q 'standard_handoff.md is tracked by git there' "$T/out" && [ "$(cat "$L/standard_handoff.md")" = '# from a commit' ] \
+    || { echo "FAIL upgrade noted its step in it"; bad=1; }
+mv "$L/standard_handoff.md" "$L/aside/tracked"; mv "$L/.git" "$L/aside/git2"
+inplace "$L/AGENTS.md" sed 's/^\(Standard: [a-z_]* v\).*/\12.0.0/'
 expect ok "handoff: names that could not be checked are said, and no reason to stop" -- env PLAYGROUND="$Q" \
     PUBLIC_RELEASE_LABELS="$T/none.tsv" sh "$HERE/tools/handoff.sh"
 grep -q '^handoff: names were not checked in [1-9][0-9]* of them: ' "$T/out" && [ -f "$L/standard_handoff.md" ] \
@@ -1989,6 +2099,17 @@ spec = importlib.util.spec_from_file_location("pt", sys.argv[1]); pt = importlib
 spec.loader.exec_module(pt)
 hits = pt.ticked_by_sed("sed '"'"'s/- \\[ \\] \\([1-99999999]\\)/x/'"'"' plan")
 assert 0 < len(hits) <= 1001, len(hits)' "$HERE/tools/research/plan_timing.py"
+
+# 2.40.0: the calibration counts the model used most lately, and all of them while that one has few steps
+expect ok "plan_timing: the calibration is the lately used model's" -- python -I -B -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("pt", sys.argv[1]); pt = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pt)
+unit = lambda model, day, work, kind: dict(model=model, day=day, est=10, work=work, kind=kind, n=1)
+old = [unit("m-5", "2026-11-01", 1, "llm")] * 90 + [unit("m-5", "2026-12-20", 1, "host")] * 9
+new = [unit("m-6", "2026-12-24", 4, "llm")] * 25 + [unit("m-6", "2026-12-24", 6, "host")] * 6
+assert pt.calibration(old + new) == "calibration: m-6, 31 steps, all 0.40, host 0.60", pt.calibration(old + new)
+few = pt.calibration(old + new[:12]); assert few == "calibration: all models, 111 steps, all 0.10, host 0.10", few
+assert pt.calibration([]).startswith("calibration: all models, 0 steps, all nan")' "$HERE/tools/research/plan_timing.py"
 
 # 77. 2.39.0, rule 35 after a PC ran out of memory (three adopters' handoffs) and two gaps in what docs-check prints:
 # the cap `make memory-cap` prints for a PC's size, scratchpads idle for a day, /tmp beside a kill, a fenced line, the
@@ -2026,6 +2147,8 @@ head -c 3145728 /dev/zero > "$P/s/1/scratchpad/d/f"; head -c 2097152 /dev/zero >
 head -c 4194304 /dev/zero > "$P/s/3/scratchpad/d/f"; echo x > "$P/s/3/scratchpad/d/new"
 find "$P" ! -name new -exec touch -t 202601010000 {} +
 touch -t "$(ago 36000)" "$P/s/3/scratchpad/d/new"  # ten hours are not a day
+# An empty line in a name hid the pads after it (2.40.0).
+mkdir -p "$P/s/2/scratchpad"; : > "$P/s/2/scratchpad/$(printf 'x\n\ny')"
 printf '[leftovers]\nreport_over = "4M"\n' > "$M/r/standard.toml"
 expect ok "idle scratchpads are a note" -- chk "$M/r" STANDARD_CLAUDE_TMP="$P" STANDARD_KERNEL_LOG="$M/kern"
 grep -qF "check: note: 2 scratchpads of Claude Code, idle for a day, hold 5M in $P, over [leftovers] report_over" "$T/out" \
@@ -2072,6 +2195,130 @@ expect fail "handoff: the other kit at another version is refused" -- env PLAYGR
     sh "$HERE/tools/handoff.sh"
 grep -q 'is no copy of it at' "$T/out" && [ ! -e "$M/pg/theirs/standard_handoff.md" ] \
     || { echo "FAIL the refusal, or a file written all the same"; bad=1; }
+
+# 78. 2.40.0, the light version (README "Full or light"): into an empty repo and into one with files of its own, the hook,
+# `make start`, an upgrade that needs nobody, and the switch to full and back; docs-check is green after each.
+L="$T/light"; mkdir -p "$L/new" "$L/own/docs"
+for r in new own; do
+    git -C "$L/$r" init -q; git -C "$L/$r" config user.email t@t; git -C "$L/$r" config user.name t
+done
+printf '# CLAUDE.md - own\n\nThe build needs jq.\n' > "$L/own/CLAUDE.md"
+printf '# Design of own\n\nIt prints a line.\n' > "$L/own/DESIGN.md"
+printf 'start:\n\t@echo the service starts\ninclude standard.mk\n' > "$L/own/Makefile"
+git -C "$L/own" add . && git -C "$L/own" commit -qm x
+lt() { make -s -C "$HERE" "$@"; }
+expect ok "light: into an empty repo" -- lt adopt PROFILE=light DEST="$L/new"
+expect ok "light: docs-check is green with nothing filled in" -- chk "$L/new" X=1
+[ ! -e "$L/new/docs/rules.md" ] && [ ! -e "$L/new/JOURNAL.md" ] && [ "$(wc -c < "$L/new/CLAUDE.md")" -lt 2600 ] \
+    || { echo "FAIL light: it brought the full version's documents, or its text grew past 2600 bytes"; bad=1; }
+expect ok "light: into a repo with files of its own" -- lt adopt PROFILE=light DEST="$L/own"
+grep -q 'The build needs jq' "$L/own/CLAUDE.md" && grep -q 'It prints a line' "$L/own/DESIGN.md" \
+    && grep -q '^| id | date | decision' "$L/own/DESIGN.md" || { echo "FAIL light: the project's own text"; bad=1; }
+expect ok "light: docs-check is green beside files of its own" -- chk "$L/own" X=1
+[ "$(make -s -C "$L/own" start)" = "the service starts" ] || { echo "FAIL a project's own start target was taken"; bad=1; }
+expect fail "light: a second adopt is refused" -- lt adopt PROFILE=light DEST="$L/own"
+expect fail "light: RULES does not go with it" -- lt adopt PROFILE=light RULES="2 4" DEST="$L/new"
+
+# The hook: a page over 25 lines is refused, a short one goes in and the progress line is all it prints.
+printf '| D-001 | 2026-12-24 | plain text, no colours: it is piped | owner |\n' > "$L/row"
+awk -v f="$L/row" '{ print } /^\|----\|------\|----/ { while ((getline l < f) > 0) print l }' "$L/new/DESIGN.md" > "$L/d"
+cat "$L/d" > "$L/new/DESIGN.md"
+printf '| T-001 | done 0001 | S | prints a line | owner | done when: it does |\n' >> "$L/new/TASKS.md"
+page="$L/new/docs/journal/0001-prints-a-line.md"
+{ printf '# 0001 - prints a line\n\n2026-12-24, D-001\n'; awk 'BEGIN { for (i = 0; i < 30; i++) print "x" }'; } > "$page"
+git -C "$L/new" add .
+expect fail "light: the hook refuses a long journal page" -- git -C "$L/new" commit -qm "a line; 0001-prints-a-line"
+grep -q '0001-prints-a-line.md has 33 lines, 25 at most' "$T/out" || { echo "FAIL light: the refusal says why"; bad=1; }
+printf '# 0001 - prints a line\n\n2026-12-24, D-001\n\n**What and why:** it prints one line.\n' > "$page"
+git -C "$L/new" add .
+expect ok "light: a short page goes in" -- git -C "$L/new" commit -qm "a line; 0001-prints-a-line"
+grep -q '^Progress: 1 of 1 ' "$T/out" && ! grep -q '^check:' "$T/out" || { echo "FAIL light: what the hook prints"; bad=1; }
+expect ok "light: make start" -- make -s -C "$L/new" start
+grep -q '^D-001 | 2026-12-24 | plain text' "$T/out" && grep -q '^0001-prints-a-line$' "$T/out" && ! grep -q '^T-001' "$T/out" \
+    || { echo "FAIL make start: the decision, the page, or a done row"; bad=1; }
+
+# The upgrade: the block is replaced, the project's lines stay, an edited block is refused.
+old() { sed 's/^\(Standard: [a-z_]* v\)[0-9.]*/\12.38.0/' "$1/CLAUDE.md" > "$L/c"; cat "$L/c" > "$1/CLAUDE.md"; }
+resum() { # resum <repo>: the block as an older version would have written it, its sum in its last line
+    s=$(sed -n '/^<!-- standard: light; /,/^<!-- \/standard: /p' "$1/CLAUDE.md" | sed '$d' | sha256sum | cut -c 1-12)
+    sed "s/^<!-- \/standard: .*/<!-- \/standard: $s -->/" "$1/CLAUDE.md" > "$L/c"; cat "$L/c" > "$1/CLAUDE.md"
+}
+cp "$L/own/CLAUDE.md" "$L/current"
+old "$L/own"
+expect fail "light: an edited block is refused" -- lt upgrade FORCE= DEST="$L/own"
+grep -q 'the block in .*CLAUDE.md was edited' "$T/out" || { echo "FAIL light: refused for another reason"; bad=1; }
+sed 's/^- \*\*Fail loudly.*/- **An old line.**/' "$L/own/CLAUDE.md" > "$L/c"; cat "$L/c" > "$L/own/CLAUDE.md"; resum "$L/own"
+expect ok "light: the upgrade" -- lt upgrade DEST="$L/own"
+cmp -s "$L/own/CLAUDE.md" "$L/current" && [ ! -e "$L/own/docs/rules.md" ] \
+    || { echo "FAIL light: the upgraded CLAUDE.md is not the one a new repo gets"; bad=1; }
+expect ok "light: docs-check after the upgrade" -- chk "$L/own" X=1
+
+# The switch: to full, and back; the project's own lines, its decisions and its pages stay.
+expect ok "light: to full" -- lt upgrade PROFILE=code DEST="$L/new"
+grep -q '^| 0001 | 2026-12-24 | prints a line |' "$L/new/JOURNAL.md" && grep -q '^- \*\*45\.\*\*' "$L/new/CLAUDE.md" \
+    && ! grep -q 'profile: light' "$L/new/CLAUDE.md" && grep -q '^# adopted = "all"$' "$L/new/standard.toml" \
+    && sh "$HERE/tools/rules-doc.sh" --verify "$L/new/docs/rules.md" || { echo "FAIL to full: what a full repo has"; bad=1; }
+expect ok "light: docs-check after the switch to full" -- chk "$L/new" X=1
+expect fail "light: text git does not hold is not taken out" -- lt upgrade PROFILE=light DEST="$L/new"
+git -C "$L/new" add . && git -C "$L/new" commit -qnm "full"
+expect ok "light: and back" -- lt upgrade PROFILE=light DEST="$L/new"
+[ ! -e "$L/new/docs/rules.md" ] && ! grep -q '^- \*\*45\.\*\*' "$L/new/CLAUDE.md" && grep -q '^| D-001 |' "$L/new/DESIGN.md" \
+    && grep -q '^adopted = \[4, 16, ' "$L/new/standard.toml" || { echo "FAIL back to light"; bad=1; }
+expect ok "light: docs-check after the switch back" -- chk "$L/new" X=1
+expect ok "light: the same again changes nothing" -- lt upgrade PROFILE=light DEST="$L/new"
+grep -q 'is light already' "$T/out" || { echo "FAIL the second switch"; bad=1; }
+fresh "$L/full"; git -C "$L/full" add . && git -C "$L/full" commit -qnm x
+expect ok "light: a full repo goes light" -- lt upgrade PROFILE=light DEST="$L/full"
+! grep -qE '^- \*\*[0-9]+\.\*\*|^## Rules' "$L/full/CLAUDE.md" || { echo "FAIL light: rule lines stayed in it"; bad=1; }
+expect ok "light: docs-check in it" -- chk "$L/full" X=1
+expect ok "light: a full repo has make start too" -- make -s -C "$L/full" start
+
+# What the project has decides the command the block names: a start of its own, no include, a justfile.
+grep -qF 'Begin with `sh scripts/check-standard.sh --start`' "$L/own/CLAUDE.md" \
+    && grep -qF 'Begin with `make start`' "$L/new/CLAUDE.md" \
+    || { echo "FAIL light: the command the block names"; bad=1; }
+mkdir "$L/just"; printf "import 'standard.just'\n\ndefault:\n    @just --list\n" > "$L/just/justfile"
+expect ok "light: into a repo with a justfile" -- lt adopt PROFILE=light DEST="$L/just"
+grep -qF 'Begin with `just start`' "$L/just/CLAUDE.md" && just -f "$L/just/justfile" start | grep -q '^== Decisions' \
+    || { echo "FAIL light: just start"; bad=1; }
+grep -q "no git here" "$T/out" || { echo "FAIL light: no git, not said"; bad=1; }
+
+# auditer's questions of 2.39.0 and 2.40.0, asked of light: a block with no end, scripts that are not this version's, a link
+# that leads out, text that moves the cursor.
+fresh "$L/odd"; git -C "$L/odd" add . && git -C "$L/odd" commit -qnm x
+cp "$L/odd/scripts/commit-msg.sh" "$L/commit-msg"; echo ': # mine' >> "$L/odd/scripts/commit-msg.sh"
+expect fail "light: scripts that were changed are not taken into the hooks" -- lt upgrade PROFILE=light DEST="$L/odd"
+grep -q "commit-msg.sh is not this version's" "$T/out" && git -C "$L/odd" diff --quiet -- CLAUDE.md standard.toml \
+    || { echo "FAIL light: refused for another reason, or half switched"; bad=1; }
+cat "$L/commit-msg" > "$L/odd/scripts/commit-msg.sh"
+expect ok "light: and this version's are" -- lt upgrade PROFILE=light DEST="$L/odd"
+printf '\nA line of the project.\n' >> "$L/odd/CLAUDE.md"
+sed '/^<!-- \/standard: /d' "$L/odd/CLAUDE.md" > "$L/c"; cat "$L/c" > "$L/odd/CLAUDE.md"
+expect fail "light: FORCE=1 drops no text behind a block with no end" -- lt upgrade FORCE=1 PROFILE=code DEST="$L/odd"
+grep -q 'nothing says where it ends' "$T/out" && grep -q '^A line of the project' "$L/odd/CLAUDE.md" \
+    || { echo "FAIL light: the project's line is gone"; bad=1; }
+mkdir -p "$L/link" "$L/out"; ln -s "$L/out/claude" "$L/link/CLAUDE.md"
+expect fail "light: a link that leads out is not written through" -- lt adopt PROFILE=light DEST="$L/link"
+[ ! -e "$L/out/claude" ] || { echo "FAIL light: wrote through it"; bad=1; }
+esc=$(printf '\033'); printf '| T-009 | open | S | a %s[2J title | owner | x |\n' "$esc" >> "$L/new/TASKS.md"
+{ grep -v '^#' "$HERE/release/tests/unseen.txt" | cut -d ' ' -f 1 | python -I -c "
+import sys
+ends = [r.partition('-') for r in sys.stdin.read().split()]
+print('| T-010 | open | S | a' + ''.join(chr(int(a, 16)) + chr(int(b or a, 16)) for a, _, b in ends) + 'b | owner | x |')"
+} >> "$L/new/TASKS.md"
+expect ok "light: make start beside characters that do not show" -- make -s -C "$L/new" start
+marks=$(($(grep -vc '^#' "$HERE/release/tests/unseen.txt") * 2))
+grep -qE "^T-010 [|] open [|] S [|] a[?]{$marks}b [|] owner" "$T/out" && grep -qF 'a ?[2J title' "$T/out" \
+    || { echo "FAIL make start printed one as it is"; bad=1; }
+git -C "$L/new" checkout -q -- TASKS.md 2> /dev/null || true
+
+# make handoff writes a light repo no letter and prints its command; the name of a folder stays inside its quotes.
+Q="$L/play/it's; true"; mkdir -p "$Q"; git -C "$Q" init -q; cp "$L/own/CLAUDE.md" "$Q/"; old "$Q"
+hand_light() { PLAYGROUND="$L/play" sh "$HERE/tools/handoff.sh"; }
+expect ok "light: make handoff" -- hand_light
+grep -qF "one command: make -C '$(realpath "$HERE")' upgrade DEST='$L/play/it'\\''s; true'" "$T/out" \
+    && [ ! -e "$Q/standard_handoff.md" ] \
+    || { echo "FAIL light: the command, or a letter was written"; bad=1; }
 
 # 2.35.0: docs-check without rule 25 left two files a run, 374 of them in one /tmp before anyone looked.
 expect ok "no script under test leaves a temporary file" -- \

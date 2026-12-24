@@ -261,6 +261,16 @@ run --only private-data,identity --rev HEAD "$n"; is "--rev: a branch beside the
 c tag -a -m 'a zorblax secret' v1; run --only private-data,identity --rev HEAD "$n"
 has "--rev: a tag is" "FAIL token:1 tag-message refs/tags/v1:1"
 c tag -d v1 > /dev/null
+c tag -a -m plain zorblax-player; c tag v1 zorblax-player; c tag -d zorblax-player > /dev/null; run --only private-data,identity --rev HEAD "$n"
+has "--rev: the name inside a tag, which a copy under a new one keeps" "FAIL name:2 tag-header refs/tags/v1"
+c tag -d v1 > /dev/null
+nul=$({ c cat-file commit HEAD; printf '\000a zorblax secret\n'; } | c hash-object -t commit -w --literally --stdin)
+run --only private-data --rev "$nul" "$n"
+has "--rev: what follows a zero byte in a message" "FAIL token:1 message-as-stored $H:2"
+# From a hook of another repo: the one that is named is read.
+git init -q "$dir/hook"; set +e; GIT_DIR="$dir/hook/.git" GIT_WORK_TREE="$dir/hook" GIT_INDEX_FILE="$dir/hook/.git/index" \
+    sh "$check" --only private-data,identity --rev HEAD "$n" > "$dir/out" 2> "$dir/err"; st=$?; set -e
+is "a GIT_DIR handed down does not win over the repo that is named" "$st $(cat "$dir/err")" "0 "
 c tag side "$new"; run --only private-data --rev HEAD "$n"
 has "--rev: a commit only a tag leads to is read" "FAIL token:1 history $H a\\.md:1"
 c tag -d side > /dev/null
@@ -289,7 +299,11 @@ run --staged "$n"
 is "--staged: a private word fails" "$st" 1
 has "  by its place, as it is staged" "FAIL token:1 tree b\.md:1"
 has "  the verdict says what was read" "release-check: FAIL \(1\), only private-data in what is staged"
-c commit -q -m 'a zorblax secret'; printf 'a zorblax secret\n' > "$n/b.md"; c rm -q --cached b.md
+cp "$n/.git/index" "$dir/index"; c rm -q -f --cached b.md; run --staged "$n"; is "  taken out again it passes" "$st" 0
+set +e; (cd "$n" && GIT_INDEX_FILE=../index sh "$check" --staged) > "$dir/out" 2> "$dir/err"; st=$?; set -e
+has "--staged: the index a hook hands down is the one that is read" "FAIL token:1 tree b\\.md:1"
+printf 'a zorblax secret\n' > "$n/b.md"; c add b.md
+c commit -q -m 'a zorblax secret'; c rm -q --cached b.md
 printf 'GIF89a\000' > "$n/p.gif"; c add p.gif
 began=$(date +%s%N); run --staged "$n"; took=$((($(date +%s%N) - began) / 1000000))
 is "--staged: a clean index passes, whatever the history holds" "$st" 0

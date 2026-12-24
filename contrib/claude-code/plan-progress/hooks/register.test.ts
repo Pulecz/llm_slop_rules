@@ -204,7 +204,7 @@ test('stamp, version order, median and the standard dir', async () => {
   expect(standardDirOf('/r', '/opt/std/')).toBe('/opt/std')
   expect(behindText('1.0.0', '2.14.0', '/s', false).includes('stamped v1.0.0 and the standard is at v2.14.0')).toBe(true)
   expect(behindText('1.0.0', '2.14.0', '/s', false).includes('standard_handoff')).toBe(false)
-  expect(behindText('1.0.0', '2.14.0', '/s', true).includes('standard_handoff.md in the root is applied first')).toBe(true)
+  expect(behindText('1.0.0', '2.14.0', '/s', true).includes('name it to the owner')).toBe(true)
 })
 
 test('a repo stamped behind the standard gets a system-prompt line at session start', async ($, on) => {
@@ -251,7 +251,7 @@ test('a repo stamped behind the standard gets a system-prompt line at session st
   const again = await $.prompt.compose({ model: 'claude-test', promptModel: 'claude-test', surfaces: ['terminal'],
     tools: [], outputStyle: null, traits: [] })
   const ours = again.sections.find(x => x.id === 'plan-progress:behind')
-  expect(ours !== undefined && ours.text.includes('standard_handoff.md in the root is applied first')).toBe(true)
+  expect(ours !== undefined && ours.text.includes('A standard_handoff.md that git does not track lies in the root')).toBe(true)
   expect(again.sections.some(x => x.id === 'plan-progress:uncapped')).toBe(false)
 })
 

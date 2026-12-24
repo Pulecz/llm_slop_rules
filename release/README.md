@@ -137,7 +137,14 @@ checks alone. `--next <commit>` checks a commit of your own that a hook is about
 `scripts/release-check` describe every option and every check.
 
 **A contributor's commit** is checked from your own branch, before the merge: `release-check --rev <commit>`. Nothing in it is
-run, and your `.release-check` counts, not the one it brings: a WARN says when the two differ.
+run, and your `.release-check` counts, not the one it brings: a WARN says when the two differ. The contributor's own name
+and time zone are right in it, and stay right after `git merge --no-ff`: `LIST identity` names each contributor once. A name
+or an address of yours fails there as everywhere. So does a contributor's commit without a merge (a fast-forward, a rebase),
+since nothing then tells it from one of yours. A contributor's real mail address is private data: ask for their host's
+noreply address, in the sign-off too.
+
+**What two options leave out.** `--names` knows the label map alone, neither the tokens nor the host name; `--staged` knows all
+three. `scrub-history --drop` has no row for the message of a tag: delete the tag first, and make it again with other words.
 
 What is right and still fails is ruled in `.release-check`, a tracked file, its fields separated by tabs:
 

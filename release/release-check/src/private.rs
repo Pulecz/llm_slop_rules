@@ -262,8 +262,17 @@ fn commits(run: &Run, ledger: &mut Ledger) -> Result<(), Fail> {
     }
     for (name, tag) in run.tags()? {
         let end = tag.windows(2).position(|pair| pair == b"\n\n").unwrap_or(tag.len());
-        for line in lines(tag.get(..end).unwrap_or_default()).filter_map(|l| l.strip_prefix(b"tagger ")) {
-            ledger.all(&names.hits(&without_date(line)), &format!("tagger {}", masked.show(&name)), b"");
+        // The name in the object stays when a tag is copied under a new one, and is pushed with it.
+        let same = |own: &[u8]| name.strip_prefix(b"refs/tags/") == Some(own);
+        for line in lines(tag.get(..end).unwrap_or_default()) {
+            if let Some(person) = line.strip_prefix(b"tagger ") {
+                ledger.all(&names.hits(&without_date(person)), &format!("tagger {}", masked.show(&name)), b"");
+            } else if !line.starts_with(b"object ")
+                && !line.starts_with(b"type ")
+                && !line.strip_prefix(b"tag ").is_some_and(same)
+            {
+                ledger.all(&names.hits(line), &format!("tag-header {}", masked.show(&name)), b"");
+            }
         }
         names.scan(tag.get(end + 2..).unwrap_or_default(), |number, hits| {
             ledger.all(&hits, &format!("tag-message {}:{number}", masked.show(&name)), b"");
@@ -277,7 +286,8 @@ fn without_date(person: &[u8]) -> Vec<u8> {
 }
 
 /// Every commit as it is stored. `git log` prints neither the signed tag a merge took in, with its tagger and its text,
-/// nor any other header, and what it prints of a message in another encoding is not what is pushed.
+/// nor any other header, what it prints of a message in another encoding is not what is pushed, and it stops at a zero
+/// byte.
 fn headers(run: &Run, ledger: &mut Ledger, seen: &mut HashSet<(&str, Vec<u8>)>) -> Result<(), Fail> {
     let names = &run.names;
     let ids = run.git.read(&run.revisions(&["rev-list", "--reverse"]))?;
@@ -302,7 +312,7 @@ fn headers(run: &Run, ledger: &mut Ledger, seen: &mut HashSet<(&str, Vec<u8>)>) 
                 ledger.all(&names.hits(line), &format!("commit-header {short}:{}", number + 1), b"");
             }
         }
-        if encoded {
+        if encoded || message.contains(&0) {
             names.scan(message.get(2..).unwrap_or_default(), |number, hits| {
                 ledger.all(&hits, &format!("message-as-stored {short}:{number}"), b"");
             });

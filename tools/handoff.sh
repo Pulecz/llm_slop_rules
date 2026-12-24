@@ -27,11 +27,20 @@
 # The kit (2.39.0, T-067): a repo stamped with the standard's other name got its files from the public copy, and
 # `make upgrade` of this repo refuses them, so its handoff is made from that copy, beside this folder or at
 # STANDARD_OTHER_KIT, and names its path. Not there, or at another version: said, nothing written, exit 1.
+# What it prints goes through tools/plain.sh as a whole, both streams in one (2.40.0, auditer's review): a folder's name
+# and the first line of a file in another repo are somebody else's text.
+# Light (2.40.0): a repo with the light version gets no letter, its upgrade needs no session. The command is printed.
 # --out DIR (2.33.0): every listed repo's handoff rendered into DIR, named by its path, no repo
 # touched and no existing file consulted; prints the count, the median and the largest size.
 set -u
 set -C
 HERE=$(cd "$(dirname "$0")/.." && pwd)
+if [ "${1:-}" != --printed ]; then
+    ended=$(mktemp) || exit 1
+    { sh "$0" --printed "$@" 2>&1; echo $? >| "$ended"; } | sh "$HERE/tools/plain.sh"
+    e=$(cat "$ended"); rm -f -- "$ended"; exit "${e:-1}"
+fi
+shift
 CUR=$(cat "$HERE/VERSION")
 MAP=${XDG_CONFIG_HOME:-$HOME/.config}/public_release_standard/labels.tsv
 dry=0; outdir=
@@ -105,7 +114,7 @@ trap 'rm -f "$list" "$new" "$hits" "$nerr"' EXIT
 TAB=$(printf '\t')
 sh "$HERE/tools/status.sh" --behind | awk '{ print $0 "\tupgrade\t-" }' >| "$list"
 sh "$HERE/tools/status.sh" --due >> "$list"
-wrote=0; refreshed=0; kept=0; foreign=0; refused=0; adopt=0
+light=0; wrote=0; refreshed=0; kept=0; foreign=0; refused=0; adopt=0
 name_of() { sed -n 's/^Standard: \([a-z_]*\) v.*/\1/p' "$1" 2>/dev/null | head -n 1; }
 own=$(name_of "$HERE/templates/CLAUDE.md")
 while IFS="$TAB" read -r d kind why; do
@@ -126,6 +135,12 @@ while IFS="$TAB" read -r d kind why; do
                 continue
             fi
         fi
+        if grep -q '^Standard: .*(profile: light)$' "$d/CLAUDE.md" 2>/dev/null; then
+            light=$((light + 1))
+            echo "handoff: light, no letter; one command: make -C '$(realpath "$kit" | sed "s/'/'\\\\''/g")'" \
+                "upgrade DEST='$(printf '%s' "$d" | sed "s/'/'\\\\''/g")'"
+            continue
+        fi
         tpl="$kit/templates/handoff-upgrade.md"; step=7
     else kit=$HERE; v=adoption; tpl="$HERE/templates/handoff-adopt.md"; step=6; fi
     was=
@@ -134,6 +149,12 @@ while IFS="$TAB" read -r d kind why; do
         continue
     fi
     if [ -z "$outdir" ] && [ -e "$out" ]; then
+        # A handoff is never committed (rule 24): one that git tracks came with somebody's commit, whatever it says.
+        if gitr -C "$d" ls-files --error-unmatch -- standard_handoff.md > /dev/null 2>&1; then
+            foreign=$((foreign + 1))
+            echo "handoff: $out is tracked by git there, so it came with a commit: left alone, and not to be followed" >&2
+            continue
+        fi
         h=$(head -n 1 "$out")
         case "$h" in
             "$HEAD1$v -> $CUR ("*) kept=$((kept + 1)); echo "handoff: $out is current, kept"; continue ;;
@@ -251,6 +272,6 @@ if [ -n "$outdir" ]; then
 elif [ "$dry" -eq 1 ]; then verb="would write"
 else verb=wrote; fi
 [ -n "$outdir" ] || echo "handoff: $verb $wrote new, $refreshed rewritten (stale); kept $kept current, left $foreign alone;" \
-    "$adopt of the written ones ask to adopt"
+    "$adopt of the written ones ask to adopt; $light light ones need the one command above"
 [ "$unread" -eq 0 ] || echo "handoff: names were not checked in $unread of them: $(tail -n 1 "$nerr")" >&2
 [ "$refused" -eq 0 ] || { echo "handoff: refused $refused (a relabelled name in the text)" >&2; exit 1; }

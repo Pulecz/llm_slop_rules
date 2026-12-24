@@ -6,6 +6,7 @@ Fixtures live in a temp dir removed at exit, pass or fail, so nothing is left in
 """
 import atexit
 import hashlib
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -48,7 +49,7 @@ def run(*extra, expect_ok=True):
 
 def bounded_sub(t):
     import re
-    return re.sub(r"(?<!/mnt)" + re.escape(str(OLD)) + r"(?![A-Za-z0-9_.-])", lambda m: str(NEW), t)
+    return re.sub(r"(?<!/mnt)" + re.escape(str(OLD)) + r"(?! copy)(?![\w.-])", lambda m: str(NEW), t)
 
 
 def check(cond, msg):
@@ -74,6 +75,7 @@ lines = [
     {"msg": "quote \" and unicode \u00e9 survive"},
     {"msg": f"/mnt{OLD}/a is another project"},
     {"msg": f"lines\n{OLD}/a\t{OLD}\x1f{OLD} and nested \\n{OLD}"},
+    {"cwd": f"{OLD} copy", "msg": f"cd {OLD} && ls '{OLD}' \"{OLD} copy/a\" {OLD}\u00e9"},
 ]
 (pd / "s1.jsonl").write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines))
 (pd / "sub" / "agent.jsonl").write_text(json.dumps({"cwd": str(OLD) + "/reference/cprojold"}) + "\n")
@@ -92,6 +94,8 @@ sib.mkdir()
 cj_raw = ('{\n  "projects": {\n    "' + str(OLD) + '": {\n      "hasTrustDialogAccepted": true,\n'
           '      "costUSD": 0.00008580000000000001\n    },\n    "' + str(OLD) + '/reference/cprojold": {\n'
           '      "allowedTools": []\n    },\n    "' + str(OLD) + '2": {\n      "x": 1\n    },\n'
+          '    "' + str(OLD) + ' copy": {\n      "hasTrustDialogAccepted": true\n    },\n'
+          '    "' + str(OLD) + '\u00e9": {\n      "hasTrustDialogAccepted": true\n    },\n'
           '    "/mnt' + str(OLD) + '": {\n      "hasTrustDialogAccepted": true\n    }\n  },\n'
           '  "githubRepoPaths": {\n    "r": [\n      "' + str(OLD) + '"\n    ]\n  }\n}')
 CJ.write_text(cj_raw)
@@ -99,6 +103,15 @@ hist = CH / "history.jsonl"
 hist.write_text("".join(json.dumps(x, separators=(",", ":")) + "\n" for x in [
     {"display": "a", "project": str(OLD)}, {"display": "b", "project": str(OLD) + "/sub"},
     {"display": "c", "project": str(OLD) + "2"}, {"display": "d", "project": "/elsewhere"}]))
+
+spec = importlib.util.spec_from_file_location("move", SCRIPT)
+move = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(move)
+ranges = [x.split()[0].split("-") for x in (HERE.parents[2] / "release/tests/unseen.txt").read_text().splitlines()
+          if not x.startswith("#")]
+unseen = [chr(c) for r in ranges for c in range(int(r[0], 16), int(r[-1], 16) + 1)]
+check(not [c for c in unseen if c in move.shown(f"a{c}b")] and move.shown("na\u00efve \u4e2d") == "na\u00efve \u4e2d",
+      f"each of the {len(unseen)} characters that do not show is escaped")
 
 before = tree_hash(T)
 out = run()
@@ -140,6 +153,9 @@ check(got[3]["msg"] == "quote \" and unicode \u00e9 survive", "escapes and unico
 check(got[4]["msg"] == f"/mnt{OLD}/a is another project", "a longer path that ends in this one is untouched")
 check(got[5]["msg"] == f"lines\n{NEW}/a\t{NEW}\x1f{NEW} and nested \\n{NEW}", "a path behind an escape is rewritten")
 check(f'"/mnt{OLD}": {{' in CJ.read_text(), "and that project's entry keeps its name, its trust with it")
+check(got[6] == {"cwd": f"{OLD} copy", "msg": f"cd {NEW} && ls '{NEW}' \"{OLD} copy/a\" {OLD}\u00e9"},
+      "a path that goes on behind a space or outside ASCII is another project; in a sentence the path ends there")
+check(all(f'"{OLD}{end}": {{' in CJ.read_text() for end in (" copy", "\u00e9")), "and their entries keep their names and trust")
 check(json.loads((npd / "sub" / "agent.jsonl").read_text())["cwd"] == str(NEW) + "/reference/cprojold",
       "nested transcript rewritten")
 cj_new = CJ.read_text()

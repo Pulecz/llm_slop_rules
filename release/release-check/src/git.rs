@@ -7,9 +7,11 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 /// A check that could not run ends the program: the text says which one.
 pub type Fail = Box<dyn std::error::Error>;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Git {
     pub dir: PathBuf,
+    /// The index a hook hands over for the commit being made, where the question is about that index.
+    pub index: Option<PathBuf>,
 }
 
 pub struct Object {
@@ -28,12 +30,46 @@ const SETTINGS: [&str; 7] = [
     "i18n.logOutputEncoding=UTF-8",
 ];
 
+/// What a hook inherits and `-C` does not undo: with GIT_DIR set, a call for one repo answers from another, or writes there.
+/// All of `git rev-parse --local-env-vars` but the settings of the caller (GIT_CONFIG_*), and the two set below.
+const INHERITED: [&str; 12] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_NAMESPACE",
+    "GIT_CONFIG",
+];
+
+/// A program that may ask git itself, about the folder it is given and not the one a hook stands in.
+pub fn on_its_own(command: &mut Command) -> &mut Command {
+    INHERITED.iter().fold(command, |command, name| command.env_remove(name))
+}
+
+/// The most that is taken of one answer: a few small trees that hold each other ten times over list more files than any
+/// memory has room for.
+const ANSWER: u64 = 1 << 30;
+
 impl Git {
+    pub fn at(dir: impl Into<PathBuf>) -> Git {
+        Git { dir: dir.into(), index: None }
+    }
+
     pub fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new("git");
         command.arg("-C").arg(&self.dir);
         for setting in SETTINGS {
             command.args(["-c", setting]);
+        }
+        on_its_own(&mut command);
+        if let Some(index) = &self.index {
+            command.env("GIT_INDEX_FILE", index);
         }
         command.args(args).env("LC_ALL", "C").stdin(Stdio::null()).stderr(Stdio::null());
         // The objects as they are pushed: no replacement and no graft in front of them, and none fetched. A graft file
@@ -49,8 +85,21 @@ impl Git {
 
     /// The output, or None when git says no.
     pub fn ask(&self, args: &[&str]) -> Result<Option<Vec<u8>>, Fail> {
-        let done = self.command(args).output().map_err(|e| format!("git cannot be started: {e}"))?;
-        Ok(done.status.success().then_some(done.stdout))
+        self.up_to(ANSWER, args)
+    }
+
+    /// `ask`, refused past `most` bytes.
+    pub fn up_to(&self, most: u64, args: &[&str]) -> Result<Option<Vec<u8>>, Fail> {
+        let mut child = self.command(args).stdout(Stdio::piped()).spawn().map_err(|e| format!("git cannot be started: {e}"))?;
+        let mut out = Vec::new();
+        child.stdout.take().ok_or("no pipe from git")?.take(most + 1).read_to_end(&mut out)?;
+        if u64::try_from(out.len())? > most {
+            // Our own child, by its handle; it only reads.
+            child.kill().ok();
+            child.wait()?;
+            return Err(format!("git {} answers with over {} MB: refused", args.first().unwrap_or(&""), most >> 20).into());
+        }
+        Ok(child.wait()?.success().then_some(out))
     }
 
     /// The first line of the output, or None when git says no or nothing.
@@ -152,11 +201,15 @@ pub fn text(bytes: &[u8]) -> String {
 }
 
 /// A text as it may be printed: a character that moves the cursor, starts a line, turns the reading order or cannot be
-/// seen is written out. A file's name is chosen by whoever made the file, and could end in a line of a verdict.
+/// seen is written out. A file's name is chosen by whoever made the file, and could end in a line of a verdict. The list
+/// is `../../tests/unseen.txt`.
 pub fn printable(line: &str) -> String {
     let unseen = |c: char| {
         c.is_control()
-            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+            || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}')
+            || matches!(c, '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
+            || matches!(c, '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}')
+            || matches!(c, '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
     };
     line.chars().fold(String::with_capacity(line.len()), |mut shown, c| {
         if unseen(c) {
@@ -197,7 +250,7 @@ impl Drop for Scratch {
 
 #[cfg(test)]
 mod tests {
-    use super::{lines, printable};
+    use super::*;
 
     #[test]
     fn a_name_cannot_forge_a_line() {
@@ -211,5 +264,33 @@ mod tests {
         let count = |data: &[u8]| lines(data).count();
         assert_eq!((count(b""), count(b"\n"), count(b"a"), count(b"a\n"), count(b"a\n\n"), count(b"\n\nb")), (0, 1, 1, 1, 2, 3));
         assert_eq!(lines(b"a\n\nb\n").collect::<Vec<_>>(), [b"a".as_slice(), b"", b"b"]);
+    }
+
+    #[test]
+    fn every_character_of_the_list_is_written_out() {
+        for line in include_str!("../../tests/unseen.txt").lines().filter(|l| !l.starts_with('#')) {
+            let range = line.split(' ').next().unwrap_or_default();
+            let (first, last) = range.split_once('-').unwrap_or((range, range));
+            let code = |hex| u32::from_str_radix(hex, 16).unwrap_or(u32::MAX);
+            for c in (code(first)..=code(last)).filter_map(char::from_u32) {
+                assert_eq!(printable(&format!("a{c}b")), format!("a{}b", c.escape_unicode()), "{line}");
+            }
+        }
+        assert_eq!(printable("na\u{ef}ve \u{4e2d} \u{1f600}"), "na\u{ef}ve \u{4e2d} \u{1f600}");
+    }
+
+    #[test]
+    fn nothing_inherited_names_another_repo() {
+        let known = Command::new("git").args(["rev-parse", "--local-env-vars"]).output().expect("git").stdout;
+        let kept = [
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_CONFIG_COUNT",
+            "GIT_GRAFT_FILE",
+            "GIT_NO_REPLACE_OBJECTS",
+            "GIT_INTERNAL_SUPER_PREFIX",
+        ];
+        for name in lines(&known).map(text).filter(|name| !kept.contains(&name.as_str())) {
+            assert!(INHERITED.contains(&name.as_str()), "{name} is new in git: take it out in Git::command, or say why not");
+        }
     }
 }

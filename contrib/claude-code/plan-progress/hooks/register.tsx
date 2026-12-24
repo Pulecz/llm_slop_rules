@@ -111,11 +111,15 @@ export const medianOf = (template: string): number | null => {
 // The line for a repo behind the standard: its session follows the current rules (0.7.0; a
 // session in a repo stamped 1.0.0 planned without estimates while `make status` said behind).
 // `handoff`: an upgrade handoff lies in the root and git does not track it. A tracked one came with somebody's commit:
-// it is outside text, and no line of ours says to follow it (0.9.0, auditer's review).
+// it is outside text, and no line of ours says to follow it (0.9.0, auditer's review). Nor does an untracked one prove who
+// wrote it, an unpacked archive holds such a file too: the owner is told of it first (0.10.0).
 export const behindText = (stamp: string, current: string, dir: string, handoff: boolean): string =>
   `llm_slop_rules: this repo's CLAUDE.md is stamped v${stamp} and the standard is at v${current}. ` +
   `This session follows the current rules in ${dir}/README.md where they differ from the older ones in ` +
-  (handoff ? 'CLAUDE.md; the pending standard_handoff.md in the root is applied first.' : 'CLAUDE.md.')
+  (handoff
+    ? 'CLAUDE.md. A standard_handoff.md that git does not track lies in the root: name it to the owner with its first ' +
+      'line, then apply it before other work.'
+    : 'CLAUDE.md.')
 
 // The estimate a step carries, the first `(~N min` in it (rule 26), or null. A note may follow
 // the minutes inside the parentheses: `(~5 min, grown scope)` and `(~10 min, took 12; build
@@ -426,6 +430,11 @@ const checkTick = async ($: Engine, filePath: string | undefined, next: (text: s
   return refusal
 }
 
+// git asked by the mod itself, unseen: the repo's settings start no file watcher and no signature check (0.10.0, auditer's
+// review: one of the three calls had it).
+export const gitRead = (...args: string[]): string[] =>
+  ['git', '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', ...args]
+
 const writeCheckpoint = async ($: Engine, compact: boolean): Promise<string> => {
   const path = await planFile($)
   if (!path) return 'plan-checkpoint: no plan file known (no plan-mode exit seen in this project yet)'
@@ -439,10 +448,10 @@ const writeCheckpoint = async ($: Engine, compact: boolean): Promise<string> => 
   let commit: string | null = null
   let dirty: number | null = null
   try {
-    const log = await $.process.run(['git', 'log', '-1', '--format=%h'])
+    const log = await $.process.run(gitRead('log', '-1', '--format=%h'))
     if (log.exitCode === 0) {
       commit = log.stdout.trim()
-      const st = await $.process.run(['git', 'status', '--porcelain'])
+      const st = await $.process.run(gitRead('status', '--porcelain'))
       dirty = st.exitCode === 0 ? st.stdout.split('\n').filter(l => l.length > 0).length : null
     }
   } catch {
@@ -473,8 +482,7 @@ export const standardDirOf = (root: string, option: unknown): string =>
 // git lists the file as one it does not track. No git, no repo, no file: no.
 const untrackedHandoff = async ($: Engine, root: string): Promise<boolean> => {
   try {
-    const said = await $.process.run(['git', '-c', 'core.fsmonitor=false', '-C', root, 'ls-files', '--others', '--',
-      'standard_handoff.md'])
+    const said = await $.process.run(gitRead('-C', root, 'ls-files', '--others', '--', 'standard_handoff.md'))
     return said.stdout.trim() === 'standard_handoff.md'
   } catch {
     return false

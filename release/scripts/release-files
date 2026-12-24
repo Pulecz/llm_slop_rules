@@ -17,6 +17,8 @@ set -eu
 die() { echo "release-files: $*" >&2; exit 1; }
 [ $# -ge 1 ] && [ $# -le 3 ] || { echo "usage: release-files <tag> [<repo>] [<output directory>]" >&2; exit 2; }
 tag=$1
+# From a hook git hands down which repo it is in, and that would win over -C.
+for v in $(git rev-parse --local-env-vars); do case $v in GIT_CONFIG_*) ;; *) unset "$v" ;; esac; done
 repo=$(git -C "${2:-.}" rev-parse --show-toplevel) || die "not a git repository: ${2:-.}"
 name=${RELEASE_NAME:-$(basename "$repo")}
 version=${tag#v}
@@ -24,6 +26,9 @@ out=${3:-$repo/dist/release-$tag}
 [ "$(git -C "$repo" cat-file -t "refs/tags/$tag" 2>/dev/null)" = tag ] || die "$tag is not an annotated tag"
 git -C "$repo" cat-file tag "refs/tags/$tag" | grep -q '^-----BEGIN SSH SIGNATURE-----$' ||
     die "$tag is not signed with an SSH key"
+# The signature covers the name inside the tag: an old one copied under a new name still holds.
+inside=$(git -C "$repo" cat-file tag "refs/tags/$tag" | sed -n '/^$/q; s/^tag //p')
+[ "$inside" = "$tag" ] || die "$tag is another tag under a new name: the signed one is called $(printf %s "$inside" | tr -cd ' -~')"
 command -v syft >/dev/null || die "syft not found: no SBOM, no release files"
 [ ! -e "$out" ] || die "$out exists; move it aside first"
 
@@ -43,7 +48,9 @@ if [ -z "$signers" ]; then
     signers=$w/signers
     printf '* namespaces="git" %s\n' "$key" > "$signers"
 fi
-git -C "$repo" -c gpg.ssh.allowedSignersFile="$signers" verify-tag "refs/tags/$tag" 2> "$w/verify" ||
+# git asks the program of the last signature in the text. Only SSH may answer: any key in a PGP keyring would do.
+git -C "$repo" -c gpg.program=false -c gpg.openpgp.program=false -c gpg.x509.program=false \
+    -c gpg.ssh.allowedSignersFile="$signers" verify-tag "refs/tags/$tag" 2> "$w/verify" ||
     die "the signature of $tag does not hold: $(tail -n 1 "$w/verify")"
 base=$name-$version
 git -C "$repo" archive --format=tar.gz --prefix="$base/" -o "$w/$base.tar.gz" "refs/tags/$tag"

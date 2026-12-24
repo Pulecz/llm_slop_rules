@@ -410,14 +410,25 @@ impl Scrub {
                     "a ref outside refs/heads, refs/tags and refs/remotes (notes, replace, stash): not supported",
                 ));
             }
+            // Its new name: the old one can be what the run is there to take out.
+            let new_name = self.renamed(&name);
+            let shown = printable(&text(&new_name));
             let annotated = kind == b"tag";
             if !annotated && kind != b"commit" {
-                return Err(Stop::cited(format!("ref {} points at a {}: not supported", text(&name), text(kind))));
+                return Err(Stop::cited(format!("ref {shown} points at a {}: not supported", text(kind))));
             }
-            if annotated && Raw::new(&trees.object(old)?).one("type") != Some(b"commit") {
-                return Err(Stop::cited(format!("tag {} points at a non-commit: not supported", text(&name))));
+            if annotated {
+                let data = trees.object(old)?;
+                let tag = Raw::new(&data);
+                if tag.one("type") != Some(b"commit") {
+                    return Err(Stop::cited(format!("tag {shown} points at a non-commit: not supported")));
+                }
+                // A signature of another kind would stay, and can hold its maker's name and address.
+                if re!(r"(?m)^-----BEGIN ").is_match(unsigned(tag.message).0) {
+                    let what = "holds a `-----BEGIN` block that is no PGP or SSH signature: not supported";
+                    return Err(Stop::refused(format!("tag {shown} {what}")));
+                }
             }
-            let new_name = self.renamed(&name);
             refs.push(Ref { annotated, old: old.to_vec(), new_name, new: Vec::new() });
         }
         if refs.is_empty() {
@@ -444,9 +455,8 @@ impl Scrub {
             }
             let data = trees.object(&one.old)?;
             let raw = Raw::new(&data);
-            let signature = re!(r"(?m)^-----BEGIN (?:PGP|SSH) SIGNATURE-----$").find(raw.message);
-            self.signed_tags += usize::from(signature.is_some());
-            let message = raw.message.get(..signature.map_or(raw.message.len(), |m| m.start())).unwrap_or_default();
+            let (message, signed) = unsigned(raw.message);
+            self.signed_tags += usize::from(signed);
             let name = self.renamed(raw.one("tag").unwrap_or_default());
             let target = new_of(&self.cited, raw.one("object").unwrap_or_default())?;
             let mut new = [b"object ", target.as_slice(), b"\ntype commit\ntag ", &name, b"\n"].concat();
@@ -519,11 +529,11 @@ fn earlier(dir: &Path, rules: &[u8], order: &[Id]) -> Result<Result<HashMap<Id, 
 pub fn start(args: &[OsString]) -> Result<ExitCode, Fail> {
     let started = Instant::now();
     let given = options(args)?;
-    let source = Git { dir: given.source.clone() };
+    let source = Git::at(&given.source);
     if source.ask(&["rev-parse", "--git-dir"])?.is_none() {
         return Err(Stop::refused(format!("not a git repository: {}", given.source.display())));
     }
-    let source = Git { dir: given.source.canonicalize()? };
+    let source = Git::at(given.source.canonicalize()?);
     if given.out.symlink_metadata().is_ok() {
         return Err(Stop::refused(format!("{} exists", given.out.display())));
     }
@@ -582,7 +592,7 @@ pub fn start(args: &[OsString]) -> Result<ExitCode, Fail> {
     known.into_iter().for_each(|(old, new)| run.cited.rewritten(old, new));
 
     let out = make_out(&given.out)?;
-    let repo = Git { dir: out.join("repo.git") };
+    let repo = Git::at(out.join("repo.git"));
     let bundle = out.join("old.bundle");
     let path = |p: &Path| p.to_str().map(str::to_string).ok_or_else(|| Stop::refused("a path that is no UTF-8"));
     git_does(&run.source, &["bundle", "create", "-q", &path(&bundle)?, "--all"], b"")?;
@@ -652,6 +662,12 @@ pub fn start(args: &[OsString]) -> Result<ExitCode, Fail> {
     write(&out.join("rules"), &rules)?;
     std::io::stdout().write_all(report.as_bytes())?;
     Ok(ExitCode::from(u8::from(checks.fails > 0)))
+}
+
+/// A tag's message without the signature at its end, and whether there was one.
+fn unsigned(message: &[u8]) -> (&[u8], bool) {
+    let signature = re!(r"(?m)^-----BEGIN (?:PGP|SSH) SIGNATURE-----$").find(message);
+    (message.get(..signature.map_or(message.len(), |m| m.start())).unwrap_or_default(), signature.is_some())
 }
 
 /// The out dir, readable by its owner alone: it holds the old history, and the map from it to the new one.

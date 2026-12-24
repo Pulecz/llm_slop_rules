@@ -30,6 +30,14 @@ handoff-done: export STANDARD_HANDOFF_SHA = $(value SHA)
 handoff-done: ## remove an applied handoff: FILE=<name> SHA=<its sha256 at the read applied from>; a changed file is kept
 	@sh scripts/check-standard.sh --handoff-done "$$STANDARD_HANDOFF_FILE" "$$STANDARD_HANDOFF_SHA"
 
+# A project that has a `start` of its own keeps it; `sh scripts/check-standard.sh --start` prints the same.
+ifeq ($(shell grep -lE '^([^\#:=]* )?start( [^:=]*)?:([^=]|$$)' \
+    $(filter-out %standard.mk,$(MAKEFILE_LIST)) Makefile 2>/dev/null),)
+.PHONY: start
+start: ## for the start of a session: decisions, open questions, open work, the owner's queue, the journal's pages
+	@sh scripts/check-standard.sh --start
+endif
+
 progress: ## how far the project is: TASKS rows by heading and in total, what waits, what no row covers yet
 	@sh scripts/check-standard.sh --progress
 

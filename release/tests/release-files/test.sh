@@ -40,6 +40,21 @@ git -C "$r" config --unset user.signingKey; git config --global --unset user.sig
 is "with no key to check it against it is refused" "$st $(cut -d: -f1,2 "$dir/err")" "1 release-files: the signature of v1.0.0 cannot be checked"
 sed 's/^/fixture@example.com /' "$dir/key.pub" > "$dir/signers"; git config --global gpg.ssh.allowedSignersFile "$dir/signers"
 is "a refusal writes nothing" "$(ls "$r/dist" 2>/dev/null | wc -l)" 0
+git -C "$r" tag v2.0.0 v1.0.0; run v2.0.0 "$r"
+is "a signed tag under a new name is refused" "$st $(cat "$dir/err")" \
+    "1 release-files: v2.0.0 is another tag under a new name: the signed one is called v1.0.0"
+# A stand-in for a PGP keyring in which some key made the signature: only SSH is asked.
+printf '#!/bin/sh\n: > "%s"\nprintf "\\n[GNUPG:] GOODSIG 0123456789ABCDEF x\\n"\n' "$dir/asked" > "$dir/gpg"; chmod +x "$dir/gpg"
+for key in gpg.program gpg.openpgp.program gpg.x509.program; do git -C "$r" config "$key" "$dir/gpg"; done
+for kind in 'PGP SIGNATURE' 'PGP MESSAGE' 'SIGNED MESSAGE'; do
+    printf 'text\n-----BEGIN SSH SIGNATURE-----\n-----BEGIN %s-----\nx\n-----END %s-----\n' "$kind" "$kind" > "$dir/other-kind"
+    git -C "$r" tag -f -a --cleanup=verbatim -F "$dir/other-kind" v0.9.2 > /dev/null; run v0.9.2 "$r"
+    is "a $kind beside the words of an SSH one is refused" "$st $(cut -d: -f1,2 "$dir/err")" \
+        "1 release-files: the signature of v0.9.2 does not hold"
+    is "  and no other program is asked" "$(ls "$dir/asked" 2>/dev/null)" ""
+done
+git init -q "$dir/hook"; set +e; GIT_DIR="$dir/hook/.git" sh "$tool" light "$r" > "$dir/out" 2> "$dir/err"; set -e
+is "the repo asked for is read, whatever a hook hands down" "$(cat "$dir/err")" "release-files: light is not an annotated tag"
 run v1.0.0 "$r"; is "a signed tag passes" "$st" 0
 o=$r/dist/release-v1.0.0
 is "the three files" "$(ls "$o" | tr '\n' ' ')" "SHA256SUMS demo-1.0.0.spdx.json demo-1.0.0.tar.gz "

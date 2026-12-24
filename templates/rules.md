@@ -202,6 +202,9 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
     typing by rules or counting;
   - carries literal values, never a shell variable, alias or function from an earlier step or session, and
     restates a value the owner already gave; a secret is said in chat only, never written to a tracked file;
+  - carries the real value: a command with a made-up one gets run as it stands. An example is a sentence or shown
+    output, never in a fenced block; where only the owner knows the value, the step asks for it first, and the
+    command is written with the answer in it;
   - names a window or terminal by what runs in it ("the terminal running the tool"), never by a label the
     owner must track ("window A"), and carries no rehearsal's script and no canned prompt to type;
   - puts each command in its own fenced block (one block, one `Enter`), a long one split between its
@@ -219,7 +222,8 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   Reason: 2026-10-10, a long script of commands to paste failed twice and the spike then passed in 20 minutes
   as a conversation; 2026-10-13, a variable set two days earlier was empty in a new terminal; 2026-12-09, an
   adopter's owner asked for one format for every step; 2026-12-19, steps printed while the session's own disk
-  test ran had the owner delete the file under it.
+  test ran had the owner delete the file under it; 2026-12-24, three commands with made-up values as an example were
+  run as they stood, and the made-up entries stood in the owner's archive.
 <!-- /rule -->
 <!-- rule:21 -->
 - **Rule 21: TODO_human.md is a queue, not a log.**

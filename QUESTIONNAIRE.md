@@ -8,16 +8,26 @@ project before the human's go on the exact command (part 4).
 Read `README.md` and this file. Then tell the human, in plain sentences and in a few lines:
 - what the standard is: rules for working with an LLM coding agent, each written after a failure,
   and a small kit (`make adopt`, `docs-check`, two git hooks) that checks the ones a script can;
-- that all 44 rules are recommended (40 to 43 and 45 on trial; 44 is a number this cut does not use), and each has
+- that there are two versions, full and light, and what both cost and miss: the README's "What it costs,
+  measured", in three or four sentences, with the bad sides;
+- that for full all 44 rules are recommended (40 to 43 and 45 on trial; 44 is a number this cut does not use), and each has
   a page in `rules/` with why it exists, what happened, how it is checked, and how often it helped or
   hurt in the projects that used it;
 - what you found in the project: new or existing (a git repo, a `CLAUDE.md`, a `DESIGN.md` already
   there), code or documents only (`PROFILE=research`), Makefile or justfile.
 
-## 2. The first question
-One question, these three options, the first marked recommended:
-- **All 44 rules (recommended).** The default; leaving a rule out later is one line in
-  `standard.toml`, deleting its line from `CLAUDE.md` and its block from `docs/rules.md`.
+## 2. The first questions
+First: **full or light?** Put the one that fits first and mark it recommended, with the reason in one line: light for a small
+project or a tool for the human alone, full where others install it or where real data or real devices are involved.
+- **Light.** One block of 25 lines, the checks of 13 rules, nothing to fill in, an upgrade by script. Against: many small
+  questions for the human, fewer tests, no spike before risky code.
+- **Full.** All rules and all checks. Against: about twice the price in tokens on a small project, and documents to fill in.
+
+A project can switch later in both directions. For light, go on at part 4 with `PROFILE=light` and leave part 3 out.
+
+For full, a second question, these three options, the first marked recommended:
+- **All 44 rules (recommended).** The default; leaving a rule out later is one line in `standard.toml`, deleting its line from
+  `CLAUDE.md` and its block from `docs/rules.md`.
 - **Choose rule by rule.** 11 dialogs of 4 rules, about 11 minutes.
 - **Read the rules first.** Point the human to `rules/` and stop until they come back.
 
@@ -204,13 +214,17 @@ Show the human the commands, with the rules they took, and wait for their go:
 git clone https://git.pulec.foo/llm_slop_rules.git    # beside the project, once
 git init /path/to/project                             # a new project only, before adopt
 cd llm_slop_rules
-make adopt DEST=/path/to/project RULES="1 2 4 ..."    # leave RULES out for all 44
+make adopt DEST=/path/to/project PROFILE=light        # light
+make adopt DEST=/path/to/project RULES="1 2 4 ..."    # full; leave RULES out for all 44
 ```
 Add `MERGE=1` for a project that already has any of the files (each template is written beside
 yours as `<name>.standard`, to merge by hand), `PROFILE=research` for a project of documents only.
+Neither goes with `PROFILE=light`, which keeps every file that is there.
 Read what adopt prints and act on it (the `include standard.mk` line for an existing Makefile).
 
 ## 5. First steps, with the human
+For light: the git identity (1), one commit, and `make start` to show what each session begins with. The rest is for full.
+
 1. The git identity the human publishes under. A public project also sets `[commits] email` in
    `standard.toml` (rule 17).
 2. Fill the placeholders by asking the human: `CLAUDE.md` and `DESIGN.md` sections 1 to 3 (what it is,

@@ -20,6 +20,9 @@ and printed only when that run has ended: an item that mixes the two is split at
   typing by rules or counting;
 - carries literal values, never a shell variable, alias or function from an earlier step or session, and
   restates a value the owner already gave; a secret is said in chat only, never written to a tracked file;
+- carries the real value: a command with a made-up one gets run as it stands. An example is a sentence or shown
+  output, never in a fenced block; where only the owner knows the value, the step asks for it first, and the
+  command is written with the answer in it;
 - names a window or terminal by what runs in it ("the terminal running the tool"), never by a label the
   owner must track ("window A"), and carries no rehearsal's script and no canned prompt to type;
 - puts each command in its own fenced block (one block, one `Enter`), a long one split between its
@@ -56,6 +59,8 @@ break something. A conversation lets the agent see the output and fix the next s
 - 2026-12-19: steps were printed while the agent's own disk test was running. The human trimmed the disk before the
   first test, so the speed before the trim was never measured, and later deleted the test file under a running
   test. The agent then stopped its own run on an unclear "yes" ("why do you stop it?").
+- 2026-12-24: three commands were handed over with made-up values, as an example. The human ran them as they stood ("I have
+  no idea what I did"), and the made-up entries stood in the archive.
 
 ## How it is checked
 `docs-check` check 12 notes an `H-n` that points to a RUN.md or uses a variable no step of it

@@ -157,7 +157,8 @@ pub struct Tree {
 impl Tree {
     fn read(git: &Git, commit: &str) -> Result<Tree, Fail> {
         // <mode> <kind> <id>\t<path>
-        Tree::of(&git.read(&["ls-tree", "-r", "-z", commit])?, |fields| match fields {
+        let listed = git.up_to(256 << 20, &["ls-tree", "-r", "-z", commit])?.ok_or("git cannot list the commit's files")?;
+        Tree::of(&listed, |fields| match fields {
             [mode, kind, id] => Some((mode.to_vec(), kind.to_vec(), id.to_vec())),
             _ => None,
         })
@@ -208,6 +209,8 @@ pub struct Run {
     git: Git,
     /// The commit that is checked; None in a repo without one.
     head: Option<String>,
+    /// The end of the owner's own line of commits: HEAD, or the commit of `--next`.
+    own: Option<String>,
     /// `head` was named by `--rev`: the history is what leads to it, and the tags.
     named: bool,
     staged: bool,
@@ -269,6 +272,15 @@ impl Run {
         Ok(tags)
     }
 
+    /// Somebody in a commit's header is the owner: under the public name or login, or by a word of the owner's lists.
+    fn is_owner(&self, name: &[u8], address: &[u8]) -> bool {
+        let login = self.public.mail.rsplit('+').next().unwrap_or_default().as_bytes();
+        let tail = address.rsplit(|b| *b == b'+').next().unwrap_or_default();
+        name.trim_ascii().eq_ignore_ascii_case(self.public.name.as_bytes())
+            || tail.eq_ignore_ascii_case(login)
+            || self.names.knows(&[name, b" <", address, b">"].concat())
+    }
+
     /// A file or ref name as it may be printed.
     fn shown(&self, name: &[u8]) -> String {
         if self.names.hits(name).is_empty() { text(name) } else { "a name withheld: it holds a private word".to_string() }
@@ -301,7 +313,9 @@ fn label_map() -> PathBuf {
 fn prepare(repo: &Path, options: &Options) -> Result<Run, Fail> {
     let counts = options.counts || options.authors;
     let mut out = Report { out: BufWriter::new(std::io::stdout()), counts, fails: 0 };
-    let git = Git { dir: repo.to_path_buf() };
+    // The hook's index, or a copy somebody made to ask about: `--staged` alone reads one.
+    let index = std::env::var_os("GIT_INDEX_FILE").filter(|_| options.staged).map(std::path::absolute).transpose()?;
+    let git = Git { dir: repo.to_path_buf(), index };
     let tokens =
         std::fs::read(setting("PUBLIC_RELEASE_TOKENS").map_or_else(|| private_folder().join("tokens"), PathBuf::from)).ok();
     if tokens.is_none() {
@@ -343,6 +357,8 @@ fn prepare(repo: &Path, options: &Options) -> Result<Run, Fail> {
     if named && head.is_none() {
         return Err("--rev names no commit of this repo".into());
     }
+    let own = if named && !options.next { git.line(&["rev-parse", "-q", "--verify", "HEAD^{commit}"])? } else { None };
+    let own = own.or_else(|| head.clone());
     let staged = options.staged;
     let tree = match head.as_deref() {
         _ if staged => Tree::staged(&git)?,
@@ -358,6 +374,7 @@ fn prepare(repo: &Path, options: &Options) -> Result<Run, Fail> {
         out,
         git,
         head,
+        own,
         named,
         staged,
         has_commits,
@@ -411,7 +428,7 @@ fn start(args: &[OsString]) -> Result<ExitCode, Fail> {
         eprintln!("{USAGE}");
         return Ok(ExitCode::from(2));
     };
-    let Some(repo) = (Git { dir: options.repo.clone() }).line(&["rev-parse", "--show-toplevel"])? else {
+    let Some(repo) = Git::at(&options.repo).line(&["rev-parse", "--show-toplevel"])? else {
         eprintln!("release-check: not a git repository: {}", printable(&options.repo.display().to_string()));
         return Ok(ExitCode::from(2));
     };

@@ -165,6 +165,8 @@ pub fn all(run: &Scrub, repo: &Git, map: &[u8], home: &str, refs: &[Ref], order:
         let (was, is) = (old_trees.object(&one.old)?, new_trees.object(&one.new)?);
         let of = |data: &[u8]| Raw::new(data).one("tagger").unwrap_or_default().to_vec();
         taggers += usize::from(!run.as_ruled(&of(&was), &of(&is)));
+        // Here and not with the commits: a run that adds no commit can still add a tag.
+        texts.text(Raw::new(&is).message);
     }
     checks.same("annotated tags not as ruled", 0, taggers);
     let mut known = Vec::new();
@@ -215,14 +217,15 @@ impl Left<'_> {
         self.binaries += usize::from(found);
     }
 
-    /// Every text the new history holds, but what the commits of an earlier run reach, `known`: they were read then.
+    /// Every text of the new history but that of its tags, less what the commits of an earlier run reach, `known`: that
+    /// was read then.
     fn read(&mut self, repo: &Git, known: &[&Id]) -> Result<(), Fail> {
         let known: Vec<u8> = known.iter().flat_map(|id| [b"^", id.as_slice(), b"\n"].concat()).collect();
         let list = git_does(repo, &["rev-list", "--objects", "--all", "--stdin"], &known)?;
         let ids: Vec<&[u8]> = lines(&list).filter_map(|line| line.split(|b| *b == b' ').next()).collect();
         repo.each(&ids, |_, object| {
             match object.kind.as_slice() {
-                b"tree" => {}
+                b"tree" | b"tag" => {}
                 b"blob" if object.data.contains(&0) => self.binary(&object.data),
                 b"blob" => self.text(&object.data),
                 _ => self.text(Raw::new(&object.data).message),

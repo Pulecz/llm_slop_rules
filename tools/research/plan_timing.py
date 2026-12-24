@@ -357,6 +357,7 @@ def main():
                                                                        ('est 16-30', 16, 30), ('est > 30', 31, 10**6))})
     table('by day of the tick', group(units, 'day'))
     table('all', {'all': units})
+    print('\n' + calibration(units))
     per = [statistics.median(u['work'] / u['est'] for u in us)
            for us in group([u for u in units if u['est']], 'project').values() if len(us) >= 10]
     if per:
@@ -368,6 +369,27 @@ def main():
               f'work {sum(u["work"] for u in e):.1f} min, owner wait {sum(u["owner"] for u in e):.1f} min, '
               f'wall {sum(u["wall"] for u in e):.1f} min; '
               f'median work/est {statistics.median(u["work"] / u["est"] for u in e):.3f}')
+
+
+def calibration(units):
+    """The line `make bump` writes into rule 26 (2.40.0, the owner: "they probably need recalibration after switching from
+    opus 5.5 to 5.6"; the two take 0.14 and 0.37 of an estimate, and one number for both was wrong for each). It counts the
+    units of the model that did the most estimated ones in the last 14 days with a tick; with under 30 of them, or under 5
+    dominated by host commands, all units of all models."""
+    dated = [u for u in units if u['est'] and u['day']]
+    who, mine = 'all models', units
+    if dated:
+        last = dt.date.fromisoformat(max(u['day'] for u in dated))
+        since = (last - dt.timedelta(days=13)).isoformat()
+        lately = group([u for u in dated if u['day'] >= since], 'model')
+        top = max(sorted(lately), key=lambda m: len(lately[m]))
+        found = [u for u in units if u['model'] == top]
+        est = [u for u in found if u['est']]
+        if len(est) >= 30 and sum(u['kind'] == 'host' for u in est) >= 5:
+            who, mine = top, found
+    ratio = {k: [u['work'] / u['est'] for u in mine if u['est'] and k in ('all', u['kind'])] for k in ('all', 'host')}
+    return (f'calibration: {who}, {sum(u["n"] for u in mine)} steps, all {q(ratio["all"], .5):.2f}, '
+            f'host {q(ratio["host"], .5):.2f}')
 
 
 def group(units, field):

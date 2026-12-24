@@ -36,6 +36,7 @@ from pathlib import Path
 SKIP_DIRS = {".git", "node_modules", "target", "__pycache__", ".venv-cache"}
 SCAN_SKIP = {"projects", "file-history"}  # large; projects is handled above
 SCAN_MAX_BYTES = 32 * 1024 * 1024
+UNSEEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\ufe00-\ufe0f\uffa0\U000e0000-\U000e0fff]")
 
 
 class Refuse(Exception):
@@ -51,8 +52,10 @@ def is_under(p: str, root: str) -> bool:
 
 
 def shown(x) -> str:
-    """A name for the terminal: what moves the cursor, starts a line or turns the reading order is escaped."""
-    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in str(x))
+    """A name for the terminal: what moves the cursor, starts a line, turns the reading order or does not show is
+    escaped. isprintable() knows the controls and the format characters; UNSEEN holds the letters and marks that do not
+    show either."""
+    return "".join(c if c.isprintable() and not UNSEEN.match(c) else c.encode("unicode_escape").decode() for c in str(x))
 
 
 def own_dir(p: Path) -> bool:
@@ -66,20 +69,31 @@ def own_dir(p: Path) -> bool:
 
 class Subs:
     """Bounded string replacements: the old string with no name character on either side, so that a move of
-    /tmp/work/p leaves /mnt/tmp/work/p and /tmp/work/p2 alone. The text of a JSON file holds a line break as
-    two characters, whose second is a letter and belongs to no name."""
+    /tmp/work/p leaves /mnt/tmp/work/p, /tmp/work/p2 and /tmp/work/p\\u00e9 alone. The text of a JSON file holds a
+    line break as two characters, whose second is a letter and belongs to no name.
+    What begins a string or a quotation is a path and no sentence: it is replaced only where the path ends there or
+    goes on below it. "/tmp/work/p copy" is another project, and its entry in ~/.claude.json says what is trusted
+    there."""
 
-    LEFT = r"(?:(?<![A-Za-z0-9_.-])|(?<=\\[nrtbf])|(?<=\\u[0-9a-fA-F]{4}))"
+    LEFT = r"(?:(?<![\w.-])|(?<=\\[nrtbf])|(?<=\\u[0-9a-fA-F]{4}))"
+    QUOTES = "\"'`"
 
     def __init__(self, pairs):
-        self.pairs = [(re.compile(self.LEFT + re.escape(a) + r"(?![A-Za-z0-9_.-])"), b)
+        self.pairs = [(re.compile(self.LEFT + re.escape(a) + r"(?![\w.-])"), b)
                       for a, b in sorted(pairs, key=lambda p: -len(p[0]))]
 
     def text(self, s: str) -> tuple[str, int]:
         n = 0
         for pat, rep in self.pairs:
-            s, k = pat.subn(lambda m, rep=rep: rep, s)
-            n += k
+            def one(m, rep=rep):
+                nonlocal n
+                begins = m.start() == 0 or s[m.start() - 1] in self.QUOTES
+                after = s[m.end():m.end() + 1]
+                if begins and after >= " " and after not in "/\\" + self.QUOTES:
+                    return m.group()
+                n += 1
+                return rep
+            s = pat.sub(one, s)
         return s, n
 
     def obj(self, o):

@@ -1,0 +1,22 @@
+# Characters that do not show, or that turn the order of a line: Unicode's Default_Ignorable_Code_Point (16.0), the controls,
+# and the two line separators. One list for every place that prints a name or a text from somebody else, or refuses it:
+# `printable` in release-check, and in the kit tools/plain.sh and the names docs-check reads. Their tests read this file.
+0001-001F controls
+007F-009F controls
+00AD soft hyphen
+034F combining grapheme joiner
+061C Arabic letter mark
+115F-1160 Hangul fillers
+17B4-17B5 Khmer vowels that do not show
+180B-180F Mongolian separators
+200B-200F zero-width characters and direction marks
+2028-202E line separators, bidi embeddings and overrides
+2060-206F word joiner, bidi isolates
+3164 Hangul filler
+FE00-FE0F variation selectors
+FEFF byte-order mark
+FFA0 halfwidth Hangul filler
+FFF0-FFFB unassigned ignorables, interlinear annotation
+1BCA0-1BCA3 shorthand controls
+1D173-1D17A musical controls
+E0000-E0FFF tags, more variation selectors

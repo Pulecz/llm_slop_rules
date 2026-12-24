@@ -2,7 +2,7 @@
 //! The settings of the project's own checks (llm_slop_rules' `standard.toml`). The standard's check script is asked,
 //! never the file read here: the script alone knows which file wins. It is the one beside this program, never the
 //! project's own copy, which a stranger may have changed, and runs in a folder that holds the commit's standard.toml.
-use crate::git::{Fail, Scratch, lines, text};
+use crate::git::{Fail, Scratch, lines, on_its_own, text};
 use crate::{Run, re};
 use std::process::{Command, Stdio};
 
@@ -23,7 +23,7 @@ pub fn check(run: &mut Run) -> Result<(), Fail> {
         if let Some(own) = own {
             std::fs::write(folder.path().join("standard.toml"), own)?;
         }
-        let said = Command::new("sh")
+        let said = on_its_own(&mut Command::new("sh"))
             .arg(script)
             .arg("--settings")
             .current_dir(folder.path())

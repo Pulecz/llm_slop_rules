@@ -6,12 +6,13 @@ Claude Opus 5.6 and Claude Fable 5.1 (Fable 5 and Opus 5 for four commits), foll
 No human wrote it line by line. Treat it as potentially wrong, with hallucinated content possible, and check what
 it tells you before you rely on it.
 
-Version: 2.39.0 (cut from the private standard's 2.39.0: all 44 of its public rules, DESIGN D-001)
+Version: 2.40.0 (cut from the private standard's 2.40.0: all 44 of its public rules, DESIGN D-001)
 
 ## What is different here
 - **Estimates are checked against the clock.** Every plan step carries `(~N min)`; a Claude Code
-  mod draws `done N of M` from the plan file and tells the agent how far off it was. Across 12,857
-  steps, a step took a median 0.14 of its estimate ([rule 26](rules/26-estimates.md)).
+  mod draws `done N of M` from the plan file and tells the agent how far off it was. Across 1,349
+  steps of Opus 5.6, a step took a median 0.38 of its estimate; over all models before it, 0.14
+  ([rule 26](rules/26-estimates.md)).
 - **Everything has an id the checks can follow.** Decisions `D-nnn`, tasks `T-nnn`, the human's
   queue `H-n`, spikes `Sn`, benchmarks `B-n`, walkthroughs `W-n`; `docs-check` fails a cited id
   with no row ([rule 16](rules/16-decisions-carry-ids.md)).
@@ -28,26 +29,72 @@ Version: 2.39.0 (cut from the private standard's 2.39.0: all 44 of its public ru
   ([rule 24](rules/24-handoffs.md)), and upgrades of the standard travel the same way
   ([rule 23](rules/23-upgrades-as-handoffs.md)).
 
+## What it costs, measured
+There are two versions since 2.40.0: **full**, all the rules and their checks, and **light**, one block of 25 lines in
+`CLAUDE.md` with the checks of 13 rules. Both were tried against plain Claude Code and two other ways, with Opus 5.6 on
+2026-12-24.
+
+**The test:** one small command line tool, eight requests, a new session for each. Then a ninth session that has to say what
+was decided, why, and what is still open. 32 hidden checks say whether the requests are met, 9 whether earlier rulings still
+hold.
+
+| | plain Claude Code | one sentence | ponytail 5.4.0 | light, two rounds | full |
+|---|---|---|---|---|---|
+| requests met, of 32 | 32 | 32 | 32 | 31, then 32 | 32 |
+| rulings kept, of 9 | 9 | 9 | 8 | 9, 9 | 9 |
+| facts the ninth session knew, of 18 | 18 | 16 | 18 | 18, 18 | 18 |
+| of these, written in the project | 6 | 16 | 6 | 18, 18 | 18 |
+| dollars | 7.10 | 6.67 | 6.37 | 6.99, 7.33 | 14.17 |
+| minutes | 21 | 20 | 16 | 22, 21 | 32 |
+| lines of code | 1663 | 1680 | 1367 | 1533, 1467 | 1621 |
+| lines of tests | 1467 | 1244 | 884 | 1038, 977 | 1833 |
+| lines of documents | 520 | 732 | 478 | 690, 713 | 2717 |
+| questions left open for you | none written down | 0 | none written down | 29, 25 | 14 |
+
+"One sentence" is a `CLAUDE.md` that says only: "Keep NOTES.md: what was decided, why, and what is open; read it first."
+ponytail (https://github.com/dietrichgebert/ponytail) asks the agent for the least code that does the job. It wrote the least,
+which is its goal; keeping a record is not.
+
+**Full.** Good: all that was said is written in the project, for another person, another PC or another tool. Plain Claude Code
+knew as much only from its own memory of old chats on that one PC. Most tests of all. Bad: twice the price, no more requests
+met, no more rulings kept, and about 2,700 lines of documents for eight requests.
+
+**Light.** Good: half the price of full with the same facts written down, nothing to fill in, and an upgrade that needs no
+session. Bad, and known:
+- In both rounds: a long list of small questions for you. Fewer tests than plain Claude Code writes. Sessions read the kit's
+  scripts although the block says not to. A commit is made twice when a line of a document is over 128 columns.
+- In one round: an option became an error where the request said that it doesn't matter.
+- Left out on purpose: the spike before risky code, the sizes of a change, the labels in commit messages, the check for ASCII,
+  and most checks of the documents.
+
+**What this cannot show.** The project was small, and each way ran once, light twice, so a difference of one or two says
+nothing. Nobody answered questions, though asking you is a large part of the rules. Nearly every way met nearly everything.
+And one model, Claude, wrote the test, the standard and light. If one sentence is enough for your project, take the sentence.
+
+**Which one?** Light for a small project or a tool for yourself. Full where others install it, or where real data or real
+devices are involved. A project can switch later, in both directions.
+
 ## Start
 The way we recommend: clone this repo beside your projects and hand your agent the questionnaire.
 
 > Read QUESTIONNAIRE.md of llm_slop_rules and follow it for my project at /path/to/project.
 
-It explains the rules, asks whether you take all 44 (recommended) or choose them in 11 dialogs
-of 4, adopts them with your go, and walks the first steps with you.
+It explains the rules and asks: light or full, and for full whether you take all 44 (recommended) or
+choose them in 11 dialogs of 4. Then it adopts them with your go and walks the first steps with you.
 
 ### By hand
 ```sh
 git clone https://git.pulec.foo/llm_slop_rules.git   # beside your projects
 cd llm_slop_rules
 git init /path/to/project                            # a new project; an existing repo skips this
-make adopt DEST=/path/to/project                     # all 44 rules
+make adopt DEST=/path/to/project PROFILE=light       # light: nothing to fill in, commit and go on
+make adopt DEST=/path/to/project                     # full: all 44 rules
 make adopt DEST=/path/to/project RULES="2 4 16"      # only the rules you choose (numbers below)
 make adopt DEST=/path/to/project MERGE=1             # a project that already has some of the files:
                                                      # <name>.standard beside each, to merge by hand
 make adopt DEST=/path/to/project ONLY=tooling        # the checks only, no documents
 ```
-Then, in the project:
+Then, in the project (light needs only step 1 and a commit; its hook is already in):
 1. Give git an identity if it has none: `git config user.name` and `git config user.email`.
 2. Fill or delete the placeholders: `make docs-check` lists each one left, by file and line, and
    stays red until they are gone.
@@ -64,7 +111,8 @@ then delete them; nothing checks that they are gone. `CLAUDE.md` says bare `make
 your Makefile's first target builds, add a `help` target first or delete that line.
 
 To upgrade, `git pull --tags` in this clone, then `make upgrade DEST=...`: it refuses a tooling file
-you edited, and one it cannot verify unless `FORCE=1`.
+you edited, and one it cannot verify unless `FORCE=1`. For light that is all. `PROFILE=light` or
+`PROFILE=code` with it switches the project to light or to full.
 
 ### What adopt writes
 | file | what it is for | what you do |
@@ -112,6 +160,12 @@ value stops `make docs-check`; `make settings` prints what differs from the defa
 value came from.
 
 ### Profiles
+`PROFILE=light` writes `CLAUDE.md` (the block first, your own lines below it), two tables at the end of
+`DESIGN.md`, `TASKS.md`, `TODO_human.md`, a short form for journal pages, `standard.toml`, the checks and
+their hook, and `.claude/settings.json`, which refuses `pkill`, `killall` and a deleting `rsync` and asks
+before a push: a guard against a slip, no security boundary. A file you have already is kept. `make start`
+prints where the project stands, in both versions.
+
 `PROFILE=code` (the default) is a software project: spikes, tests, a test command in `CLAUDE.md`.
 `PROFILE=research` is a document repo: no `spikes/`, the prose width off, and the rules that hold
 for code only (3, 31, 38, 40) left out.
