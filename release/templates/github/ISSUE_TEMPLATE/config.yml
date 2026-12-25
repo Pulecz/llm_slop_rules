@@ -1,7 +1,7 @@
 # "New issue" on GitHub leads a security problem away from the public list. The address is the one place that SECURITY.md
-# names: <issue form URL>, or <GitHub URL>/security/advisories/new where there is no form of the project's own.
+# names. GitHub opens that page only once private reports are switched on in the repo's settings.
 blank_issues_enabled: false
 contact_links:
   - name: Security problem
-    url: <issue form URL>
+    url: <GitHub URL>/security/advisories/new
     about: Report it privately here, never as a public issue.

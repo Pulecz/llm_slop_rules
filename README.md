@@ -266,8 +266,8 @@ its counts.
 This is one person's setup, tested on one person's projects. Tell us where it does not fit yours:
 https://github.com/Pulecz/llm_slop_rules/issues. The most useful report is the line
 the rules came from: which rule, helped, hurt or never applied, and what happened. Read
-`CONTRIBUTING.md` first; no response time is promised. A security problem goes privately to the form that
-`SECURITY.md` names. This repo's home is https://git.pulec.foo/llm_slop_rules; GitHub holds a copy of the code, and the
+`CONTRIBUTING.md` first; no response time is promised. A security problem goes there too, privately, as
+`SECURITY.md` says. This repo's home is https://git.pulec.foo/llm_slop_rules; GitHub holds a copy of the code, and the
 issues.
 
 ## Why not ...

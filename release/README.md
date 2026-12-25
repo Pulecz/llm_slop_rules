@@ -95,10 +95,11 @@ placeholder. The README says where to report. Anything with a user interface sho
 **One place for issues.** A project that lives on a git host of its own and has a copy on GitHub takes issues in one of the
 two, and every file names that one. Two places are never kept equal by anybody, and a reader does not know which one is read.
 Against GitHub: whoever has no account there cannot report, and its issues are gone when it closes yours. Against a form of
-your own: who does not know it may leave without a word. Security problems have one place too, a private one: the own host's
-form if it can keep a report private, else GitHub's "Report a vulnerability". `templates/CONTRIBUTING.md` and
-`templates/SECURITY-private.md` carry both texts; `templates/github/ISSUE_TEMPLATE/config.yml` leads a security problem away
-from GitHub's public list.
+your own: who does not know it may leave without a word. A security problem goes to the same place,
+privately: GitHub's "Report a vulnerability", or the own host's form if that can keep a report private. On GitHub you switch it
+on in each repo (Settings, Advanced Security, Private vulnerability reporting), and you hear of a report only if you watch the
+repo. `templates/CONTRIBUTING.md` and `templates/SECURITY-private.md` carry both texts;
+`templates/github/ISSUE_TEMPLATE/config.yml` leads a security problem away from GitHub's public list.
 
 A film shows the program in use. It is a video the reader can pause and wind, never only a GIF, an animated WebP or an
 animated SVG, which nobody can. The README shows a still picture that links to it:

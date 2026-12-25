@@ -5,11 +5,11 @@ so a vulnerability in it can hurt someone who only opened a file or a page. Repo
 first; the fix ships, then the details are published.
 
 ## How to report
-<!-- One place, so that none is overlooked: the first item where that host's form can keep a report
-     private, else the second. -->
+<!-- One place, so that none is overlooked: the one where the issues go. The second item only where
+     that host's form can keep a report private. -->
+- On GitHub: the Security tab, "Report a vulnerability" (<GitHub URL>/security/advisories/new).
 - With the form on <the project's own git host>: <issue form URL>. Choose the private report; it is
   encrypted when it arrives and is never published.
-- On GitHub: the Security tab, "Report a vulnerability" (<GitHub URL>/security).
 
 Include what you found, how to reproduce it (a file or a request that triggers it), and which
 version (`<version command>`).

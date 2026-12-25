@@ -23,7 +23,7 @@ before you open anything.
   clone (or the `Standard:` line of your CLAUDE.md), your Arch version, and your agent and its
   version (Claude Code, Codex, ...).
 - Written with an LLM? Say so, and check that it is true before you send it.
-- A security problem never goes into a public issue: `SECURITY.md` names the private form.
+- A security problem never goes into a public issue: `SECURITY.md` names the private way.
 - Before a PR, claim the issue ("working on this"); one PR per issue.
 
 ## Pull requests: the baseline for everyone, human or agent

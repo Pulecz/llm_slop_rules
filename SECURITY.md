@@ -5,8 +5,8 @@ PC, and `release-check` reads commits from strangers, so a crafted file, name or
 about.
 
 ## How to report
-Privately, with the form at https://git.pulec.foo/llm_slop_rules/issue-new.html: choose the private report. It is encrypted
-when it arrives and is never published. No account is needed. Please open no public issue for it.
+Privately, on GitHub: https://github.com/Pulecz/llm_slop_rules/security/advisories/new (the Security tab, "Report a
+vulnerability"). Please open no public issue for it.
 
 Include what you found, how to reproduce it (a file, a name or a commit that triggers it), and which version (`cat VERSION`
 in your clone, or the `Standard:` line of your CLAUDE.md).
