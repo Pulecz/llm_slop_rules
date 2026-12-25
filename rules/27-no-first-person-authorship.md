@@ -2,8 +2,11 @@
 
 No file, commit message or text meant for others says "I wrote", "I built", "I made" or "my code" for the
 owner. The owner had it written by the models named in the `Co-Authored-By` trailers: "tools that <name> had
-made". `docs-check` notes the obvious forms in docs (check 13), never a quotation of someone's words; for a
-project that goes public, `release-check` refuses them at release.
+made". Quotation marks, "you said" and "the owner wants" are only for words the owner wrote, as they stand,
+the message or file at hand. A session's own idea, a guess, and a line a session wrote (TASKS.md, a plan, a
+journal) is called that, and work that rests on such a line alone is not work the owner asked for.
+`docs-check` notes the obvious forms of the first in docs (check 13), never a quotation of someone's words;
+for a project that goes public, `release-check` refuses them at release.
 
 ## Why
 Code written by models and presented as one's own misleads every reader about who wrote it and how

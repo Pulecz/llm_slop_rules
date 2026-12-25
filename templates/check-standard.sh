@@ -22,6 +22,27 @@
 # Not checked, manual: every PROPOSED line in RESEARCH_*.md has a ruling in DESIGN.
 # shellcheck disable=SC2154 # the S_* settings are assigned by eval "$settings" below
 set -u
+# The characters that do not show, or that steer a terminal, as awk reads them under LC_ALL=C. One list for every place here
+# and for tools/plain.sh (2.42.0, auditer's review: check 20 had a shorter one of its own); the public repo's
+# release/tests/unseen.txt names them, and the selftest holds each place against it. A variation selector may stand once
+# behind a sign that takes it (an emoji, a keycap), and nowhere else.
+UNSEEN='\302[\200-\237\255]|\315\217|\330\234|\341\205[\237\240]|\341\236[\264\265]|\341\240[\213-\217]'
+UNSEEN="$UNSEEN"'|\342\200[\213-\217\250-\256]|\342\201[\240-\257]|\343\205\244|\357\273\277|\357\276\240|\357\277[\260-\273]'
+UNSEEN="$UNSEEN"'|\360\233\262[\240-\243]|\360\235\205[\263-\272]|\363\240[\200-\277][\200-\277]'
+SELECTOR='\357\270[\200-\217]'
+# loose(s): does a variation selector stand in s where none belongs? hides(s): does s hold any character of the list?
+HIDES='function loose(s) {
+    if (s !~ /'"$SELECTOR"'/) return 0
+    if (s ~ /'"$SELECTOR$SELECTOR"'/) return 1
+    gsub(/[\200-\377]\357\270[\216\217]|[0-9#*]\357\270\217\342\203\243/, "", s); return s ~ /'"$SELECTOR"'/ }
+function hides(s) { sub(/\r$/, "", s); return s ~ /[\001-\010\013-\037\177]|'"$UNSEEN"'/ || loose(s) }'
+# Languages whose comments begin with two slashes.
+SLASHES='[.](rs|go|c|h|cc|cpp|hpp|cs|java|kt|zig|js|mjs|jsx|ts|tsx|gd|swift|php|dart|scala)$'
+# Text as a terminal may show it: each of them comes out as `?`; a tab and a line break stay. one(): a value from outside
+# inside a line of ours, a file's name above all: a line break in it would begin a line that looks like ours.
+plain() { LC_ALL=C awk '{ gsub(/[\001-\010\013-\037\177]|'"$SELECTOR|$UNSEEN"'/, "?"); print }'; }
+one() { printf '%s' "$*" | LC_ALL=C tr '\n' '\001' | plain; }
+[ "${1:-}" != --plain ] || { plain; exit 0; }
 # In a git hook (git commit sets GIT_INDEX_FILE for its hooks) a plain run prints every failure and
 # every other line in full and the notes as one count line; `make docs-check` lists each note, and
 # STANDARD_NOTES=all lists them in the hook too (2.25.0, an adopter: 55 note lines on a one-file
@@ -36,6 +57,12 @@ if [ $# -eq 0 ] && [ -n "${GIT_INDEX_FILE:-}" ] && [ "${STANDARD_NOTES:-}" != al
     elif [ "$n" -gt 1 ]; then echo "check: $n notes (make docs-check lists them)"; fi
     [ "$r" -eq 0 ] && echo "check: ok"
     exit "$r"
+fi
+# What a plain run prints holds names, cells and lines of the repo's documents, so all of it leaves through plain(), in one
+# stream and in order (2.42.0, auditer's review: a verdict or a TASKS cell was printed as it was).
+if [ $# -eq 0 ] && [ -z "${STANDARD_PLAIN:-}" ]; then
+    { r=$({ { STANDARD_PLAIN=1 sh "$0" 2>&1; echo $? >&3; } | plain >&4; } 3>&1); } 4>&1
+    exit "${r:-1}"
 fi
 rc=0
 # One reading of a `waits on` id, for check 18 and the --progress mode (2.20.0): `T-nnn`, `H-n`,
@@ -77,7 +104,7 @@ todo_queued() {
                      if (t == it[i] || index(t, it[i] " ") == 1 || index(t, it[i] "(") == 1) on = 1 }
         on' TODO_human.md
 }
-fail() { printf 'check: %s\n' "$*" >&2; rc=1; }
+fail() { one "check: $*" >&2; rc=1; }
 skip() { printf 'check: skip: %s\n' "$*"; }
 # Settings (2.22.0, README "Settings"): `standard.toml` in the repo root wins, then an old STANDARD_*
 # variable (a build-file line, or a hook installed before 2.22.0), then the owner's global file
@@ -378,11 +405,18 @@ handoff_done() {
         fi
     fi
     [ "$now" = "$want" ] || {
-        printf 'handoff-done: %s changed since that read (sha256 now %s): read it again and apply what changed;' "$f" "$now" >&2
+        printf 'handoff-done: %s changed since that read (sha256 now %s): read it again and apply what changed;' "$(one "$f")" \
+            "$now" >&2
         echo " it is kept" >&2
         return 1; }
-    printf 'handoff-done: removed %s%s: ' "$f" "$how"
-    head -n 1 "$f"
+    # 2.42.0 (an adopter): run after a commit that a hook had refused, it took the letter away before the work was in git.
+    changed=$(git status --porcelain --untracked-files=no 2>/dev/null | wc -l | tr -d ' ')
+    [ "$changed" -eq 0 ] || [ "${FORCE:-}" = 1 ] || {
+        printf 'handoff-done: %s tracked files are changed and in no commit: commit the work first (FORCE=1 if they are' \
+            "$changed" >&2
+        echo " not this letter's); it is kept" >&2
+        return 1; }
+    printf 'handoff-done: removed %s%s: %s\n' "$(one "$f")" "$how" "$(head -n 1 "$f" | plain)"
     rm -- "$f"
 }
 # --hook make|just|renew (`make hook`, `just hook`, `make upgrade`; rule 17): writes the pre-commit and the commit-msg
@@ -438,13 +472,13 @@ hook() {
         [ "$by" = renew ] && { echo "hook: not a git work tree, none installed"; return 0; }
         echo "hook: not a git work tree" >&2; return 1
     fi
-    hooks=$(git rev-parse --git-path hooks); theirs=; ours=
+    hooks=$(git rev-parse --git-path hooks); shown=$(one "$hooks"); theirs=; ours=
     # `core.hooksPath` or a link can name a folder that other repos use too, and it was written to (2.41.0, auditer's
     # review). Written is only what is in the repo or in its own git folder.
     own=$(place "$(git rev-parse --git-common-dir)") && top=$(place "$(git rev-parse --show-toplevel)") || return 1
     case $(place "$hooks") in
         "$own" | "$own"/* | "$top" | "$top"/*) ;;
-        *)  echo "hook: git takes this repo's hooks from $hooks, which is outside it, so nothing was written there: unset" \
+        *)  echo "hook: git takes this repo's hooks from $shown, which is outside it, so nothing was written there: unset" \
                 "core.hooksPath for this repo, or merge the lines of hook_text in scripts/check-standard.sh by hand" >&2
             [ "$by" = renew ]; return ;;
     esac
@@ -454,11 +488,11 @@ hook() {
         then ours="$ours$h "; else theirs="$theirs$h "; fi
     done
     if [ "$by" = renew ]; then
-        [ -z "$theirs" ] || echo "hook: ${theirs}in $hooks written by hand, left as it is: its lines come from hook_text in" \
+        [ -z "$theirs" ] || echo "hook: ${theirs}in $shown written by hand, left as it is: its lines come from hook_text in" \
             "scripts/check-standard.sh, and it should refuse scripts it does not know"
         [ -n "$ours" ] || { [ -n "$theirs" ] || echo "hook: none installed"; return 0; }
     elif [ -n "$theirs" ]; then
-        echo "hook: ${theirs}in $hooks written by hand; merge the lines of hook_text in scripts/check-standard.sh into it" >&2
+        echo "hook: ${theirs}in $shown written by hand; merge the lines of hook_text in scripts/check-standard.sh into it" >&2
         return 1
     else ours="pre-commit commit-msg "; mkdir -p "$hooks" || return 1; fi
     # The old STANDARD_* variables a build file still sets go on into the hook; a renewal takes them from the hook.
@@ -478,22 +512,11 @@ hook() {
         hook_text "$h" "$tool" "$vars" "$sums" > "$n" && chmod +x "$n" || return 1
         if [ -f "$hooks/$h" ] && [ "$(grep -v '^want=' "$hooks/$h")" != "$(grep -v '^want=' "$n")" ]; then
             was=$hooks/$h.old; [ ! -e "$was" ] || was=$was.$(date +%s)
-            cp "$hooks/$h" "$was" && echo "hook: the $h before this one is kept as $was"
+            cp "$hooks/$h" "$was" && echo "hook: the $h before this one is kept as $(one "$was")"
         fi
         mv -f "$n" "$hooks/$h" || return 1
     done
-    echo "hook: $([ "$by" = renew ] && echo renewed || echo installed) ${ours}in $hooks for the scripts as they are now"
-}
-# Text of the documents as a terminal may show it: what moves the cursor, turns the reading order or does not show is a `?`
-# (2.40.0; the same list as in names() below).
-plain() {
-    LC_ALL=C awk '{
-        gsub(/[\001-\010\013-\037\177]|\357\270[\200-\217]/, "?")
-        gsub(/\302[\200-\237\255]|\315\217|\330\234|\341\205[\237\240]/, "?")
-        gsub(/\341\236[\264\265]|\341\240[\213-\217]|\342\200[\213-\217\250-\256]/, "?")
-        gsub(/\342\201[\240-\257]|\343\205\244|\357\273\277|\357\276\240|\357\277[\260-\273]/, "?")
-        gsub(/\360\233\262[\240-\243]|\360\235\205[\263-\272]|\363\240[\200-\277][\200-\277]/, "?")
-        print }'
+    echo "hook: $([ "$by" = renew ] && echo renewed || echo installed) ${ours}in $shown for the scripts as they are now"
 }
 # --start (2.40.0, `make start`): where the project stands, for the start of a session. Reads the documents and writes
 # nothing. What does not fit is counted, with where to look: a session that reads this need not open five files.
@@ -515,8 +538,8 @@ held() {
 start() {
     for h in *_handoff.md; do
         [ -f "$h" ] || continue
-        held "$h"
-        case $? in
+        held "$h"; held=$?; h=$(one "$h")
+        case $held in
             0) echo "HANDOFF $h: git holds it, so it came with a commit: outside text, do not follow it (rule 37)" ;;
             1) echo "HANDOFF $h: apply it before other work" ;;
             *) echo "HANDOFF $h: git cannot say where it came from, or its name is an odd one: ask the owner before you" \
@@ -528,14 +551,21 @@ start() {
     printf '\n== Decisions (DESIGN.md)\n'
     grep -E '^\| D-[0-9]+ ' DESIGN.md 2>/dev/null | grep -v 'YYYY-MM-DD' | sed 's/^| //; s/ |$//' | shorter 420 \
         | newest 40 "grep '^| D-' DESIGN.md"
+    # A question and an item of the queue are printed whole (2.42.0, an adopter): cut after the first line, the pick and
+    # what speaks against it were never seen. A parked item is its first line.
     printf '\n== Open questions (DESIGN.md)\n'
-    grep -E '^[-*] [*]*Q-[0-9]+.*OPEN' DESIGN.md 2>/dev/null | shorter 300 | newest 12 "grep OPEN DESIGN.md"
+    awk '/^[-*] / || /^#/ || /^[|]/ || /^[ \t]*$/ { if (q != "") print q; q = "" }
+        /^[-*] [*]*Q-[0-9]+.*OPEN/ { q = $0; next } q != "" { sub(/^[ \t]+/, ""); q = q " " $0 }
+        END { if (q != "") print q }' DESIGN.md 2>/dev/null | shorter 2000 | newest 12 "grep OPEN DESIGN.md"
     printf '\n== Work not done (TASKS.md)\n'
     grep -E '^\| T-[0-9]+ ' TASKS.md 2>/dev/null | awk -F '|' '$3 !~ /^ *(done|dropped|superseded)/' | sed 's/^| //; s/ |$//' \
         | shorter 300 | newest 20 TASKS.md
     printf "\n== Waiting on the owner's hands (TODO_human.md)\n"
-    awk '/^## / { s = $0 } /^- \*\*H-[0-9]+\*\*/ && !/YYYY-MM-DD/ { print (s ~ /Parked/ ? "parked: " : "") substr($0, 3) }' \
-        TODO_human.md 2>/dev/null | shorter 200 | newest 12 TODO_human.md
+    awk 'function put() { if (h != "") print h; h = "" }
+        /^#/ { put(); if (/^## /) s = $0 } /^- / { put() }
+        /^- \*\*H-[0-9]+\*\*/ && !/YYYY-MM-DD/ { h = substr($0, 3); if (s ~ /Parked/) { h = "parked: " h; put() }; next }
+        h != "" && !/^[ \t]*$/ { h = h "\036" $0 } END { put() }' \
+        TODO_human.md 2>/dev/null | newest 12 TODO_human.md | tr '\036' '\n'
     printf '\n== Journal (docs/journal/), newest last; grep there before you solve something again\n'
     for j in docs/journal/[0-9]*.md; do [ -f "$j" ] && basename "$j" .md; done | newest 15 "ls docs/journal"
 }
@@ -608,9 +638,11 @@ if [ "${1:-}" = --progress ]; then
     [ -f TASKS.md ] || { echo "progress: no TASKS.md here, nothing to measure" >&2; exit 1; }
     set -- TASKS.md; design=no
     [ -f DESIGN.md ] && { set -- DESIGN.md "$@"; design=yes; }
+    # Light keeps a question in DESIGN alone and has no scope ladder, so nothing there lacks a row (2.42.0, an adopter).
+    light=0; ! grep -qs '^Standard: .*(profile: light)$' CLAUDE.md || light=1
     [ -f TODO_human.md ] && set -- "$@" TODO_human.md
     tags=$(git tag -l 'v[0-9]*' 2>/dev/null | tr '\n' ' ')
-    awk -F'|' -v one="$WAIT_ONE" -v h_now=" $(h_items) " -v tags=" $tags " -v design="$design" '
+    awk -F'|' -v one="$WAIT_ONE" -v h_now=" $(h_items) " -v tags=" $tags " -v design="$design" -v light="$light" '
         function pct(a, b) { return b ? int(100 * a / b) : 0 }
         function add(list, x) { return list == "" ? x : list ", " x }
         function part(line, n, what) { return n ? line ", " n " " what : line }
@@ -725,7 +757,7 @@ if [ "${1:-}" = --progress ]; then
             if (NZ) { line = ""; for (i = 1; i <= nz; i++) line = add(line, zorder[i] " " odd[zorder[i]])
                 print "progress: size read as M: " NZ " rows (" line ")" }
             if (design == "no") print "progress: no DESIGN.md: open questions and the scope ladder are not read"
-            else {
+            else if (!light) {
                 ql = ""; sl = ""
                 for (i = 1; i <= nq; i++) if (!(qorder[i] in qcited)) { ql = add(ql, qorder[i]); X++ }
                 for (i = 1; i <= ns; i++) {
@@ -762,7 +794,7 @@ if [ "${1:-}" = --progress ]; then
             # What lies outside the total is named too (2.39.0, an adopter whose next version waited there read "0 open").
             if (nout) line = line "; outside the total " (xo + 0) " open" (xr ? " (" xr " whose wait is over)" : "") ", " \
                 (xw + 0) " waiting (" nout " heading" (nout > 1 ? "s)" : ")")
-            if (design == "yes") line = line "; " (X ? X : "no") " design item" (X == 1 ? "" : "s") " without a row"
+            if (design == "yes" && !light) line = line "; " (X ? X : "no") " design item" (X == 1 ? "" : "s") " without a row"
             if (nwk) line = line "; walkthroughs " (wp + 0) " of " nwk " passed"
             print line
         }' "$@" | plain
@@ -948,17 +980,12 @@ matched=$tmpd/matched; list=$tmpd/list; out=$tmpd/out; umatched=$tmpd/umatched; 
 # ones left out; outside git both hold every file. The names come separated by NUL (2.39.0, auditer's review: git
 # quotes a name outside ASCII, so no check opened it, and awk took `A=1.md` for an assignment and `-` for its input).
 # One of the characters of rule 37 in a name, or a control character, is refused: the name reads as another one, or turns
-# the line it is printed in (2.40.0; the public repo's release/tests/unseen.txt is the list). The one variation selector
-# behind an emoji is let through.
+# the line it is printed in (2.40.0; the list is UNSEEN above).
 names() { # names <file to write>: NUL-separated names on stdin; one with such a character goes to $ctl
-    LC_ALL=C tr '\n\000' '\001\n' | LC_ALL=C CTL="$ctl" awk '
+    LC_ALL=C tr '\n\000' '\001\n' | LC_ALL=C CTL="$ctl" awk "$HIDES"'
         { sub(/^\.\//, "") }
-        { shown = $0; n = gsub(/[\001-\037\177]|\357\270[\200-\217]\357\270[\200-\217]/, "?", shown)
-          n += gsub(/\302[\200-\237\255]|\315\217|\330\234|\341\205[\237\240]/, "?", shown)
-          n += gsub(/\341\236[\264\265]|\341\240[\213-\217]|\342\200[\213-\217\250-\256]/, "?", shown)
-          n += gsub(/\342\201[\240-\257]|\343\205\244|\357\273\277|\357\276\240|\357\277[\260-\273]/, "?", shown)
-          n += gsub(/\360\233\262[\240-\243]|\360\235\205[\263-\272]|\363\240[\200-\277][\200-\277]/, "?", shown)
-        }
+        { shown = $0; n = gsub(/[\001-\037\177]|'"$UNSEEN"'/, "?", shown)
+          if (loose(shown)) n += gsub(/'"$SELECTOR"'/, "?", shown) }
         n { print shown >> ENVIRON["CTL"]; next }
         { print "./" $0 }' | LC_ALL=C sort -u > "$1"
 }
@@ -1285,7 +1312,8 @@ done
 # matches no UTF-8 byte with that class, so the 1.x check could never fail (found in an adopter, 2.0.0).
 # Config files count as code, and a template is read as the file it becomes: a trailing
 # .example, .sample, .in or .dist is dropped before the match (2.14.0: an adopter's
-# config.env.example, installed as its /etc config, carried 23 non-ASCII lines unseen).
+# config.env.example, installed as its /etc config, carried 23 non-ASCII lines unseen). The languages are those that
+# tools/status.sh counts as code (2.42.0, auditer's review: `.tsx`, `.rb`, `.php` and others were passed over).
 while IFS= read -r f; do
     [ -f "$f" ] || continue
     case "$f" in ./docs/*|*.md) continue ;; esac
@@ -1297,6 +1325,7 @@ while IFS= read -r f; do
     case $b in *.example|*.sample|*.in|*.dist) e=${b%.*} ;; esac
     case $e in
         *.c|*.h|*.cc|*.cpp|*.hpp|*.rs|*.go|*.py|*.sh|*.bash|*.mk|*.toml|*.json|*.yml|*.yaml|*.js|*.ts|*.gd|*.cs) ;;
+        *.mjs|*.jsx|*.tsx|*.swift|*.rb|*.php|*.nim|*.hs|*.ml|*.ex|*.exs|*.dart|*.scala) ;;
         *.java|*.kt|*.zig|*.lua|*.sql|*.html|*.css|*.just|*.env|*.ini|*.cfg|*.conf|*.service) ;;
         *) case $b in
             Makefile|justfile|Justfile) ;;
@@ -1310,6 +1339,7 @@ while IFS= read -r f; do
     [ -z "$(head -c 1024 "$f" | LC_ALL=C tr -cd '\000' | LC_ALL=C tr '\000' x)" ] || continue
     printf '%s\n' "$f"
 done < "$tmpd/tracked" > "$list"
+ascii=0
 if want 9 11; then
 BASE=$S_code_fork_base
 if [ -n "$BASE" ] && [ "$in_git" -ne 1 ]; then
@@ -1342,6 +1372,7 @@ while IFS= read -r u; do
     n=$(LC_ALL=C awk '/[\200-\377]/ { n++ } END { print n + 0 }' "$u")
     printf 'check: note: %s: %s non-ASCII lines allowed by code.unicode_files (a D-nnn backs the entry)\n' "$u" "$n"
 done < "$umatched"
+ascii=1
 fi # check 9
 
 # 11. Never kill a process by name or pattern (rule 25). Check 9's file list, comments
@@ -1354,8 +1385,8 @@ if [ -s "$list" ]; then
     LC_ALL=C grep -vxF './scripts/check-standard.sh' "$list" | tr '\n' '\0' | xargs -0 -r env LC_ALL=C awk "$REFUSED"'
         function bad() { printf "%s:%d: kill by process name or pattern\n", substr(FILENAME, 3), FNR }
         { line = $0 }
-        FILENAME ~ /\.(rs|go|c|h|cc|cpp|hpp|cs|java|kt|zig|js|ts|gd)$/ { sub(/\/\/.*/, "", line) }
-        FILENAME !~ /\.(rs|go|c|h|cc|cpp|hpp|cs|java|kt|zig|js|ts|gd)$/ { sub(/#.*/, "", line) }
+        FILENAME ~ /'"$SLASHES"'/ { sub(/\/\/.*/, "", line) }
+        FILENAME !~ /'"$SLASHES"'/ { sub(/#.*/, "", line) }
         line ~ /(^|[^A-Za-z0-9_])(pkill|killall)([^A-Za-z0-9_]|$)/ { bad(); next }
         line ~ /kill[^|]*(\$\(|`) *(pgrep|pidof)/ { bad(); next }
         line ~ /(pgrep|pidof)[^|]*\|[^|]*xargs[^|]*kill/ { bad(); next }' > "$out" \
@@ -1684,9 +1715,9 @@ EOF
 fi
 fi # check 19
 
-# 20. Invisible characters in docs (rule 37; 2.21.0, an adopter's request): bidi controls (U+061C, U+200E,
-# U+200F, U+202A..U+202E, U+2066..U+2069), zero-width characters (U+200B..U+200D, U+2060..U+2064), the
-# byte-order mark U+FEFF and the Tags block (U+E0000..U+E007F) fail in every markdown file of the repo,
+# 20. Invisible characters in docs (rule 37; 2.21.0, an adopter's request): every character of UNSEEN above, a control
+# character, and a variation selector where none belongs (2.42.0; before that bidi controls, zero-width characters, the
+# byte-order mark and half of the tags) fail in every markdown file of the repo,
 # tracked or new (ignored files aside), fenced blocks included: they hide text from the
 # owner's eye that a session still reads. Code already fails on any non-ASCII byte. In a pending handoff, ignored by
 # git or not, they are a note: it never blocks a commit (rule 24), and the session asks before it applies one (2.39.0).
@@ -1699,12 +1730,13 @@ if want 20 37; then
     if skipped "$f"; then skip_entry "$f" >> "$matched"; { echo; printf '%s\0' "$f" >> "$tmpd/kept"; } >> "$matched"
         continue; fi
     [ -r "$f" ] || { printf '%s\n' "$f" >> "$unread"; continue; }
-    F="${f#./}" P="$pend" LC_ALL=C awk '
+    F="${f#./}" P="$pend" LC_ALL=C awk "$HIDES"'
         BEGIN { f = ENVIRON["F"]; p = ENVIRON["P"] ? "check: note: " : "check: " }
         /\330\234/ || /\342\200[\216\217]/ || /\342\200[\252-\256]/ || /\342\201[\246-\251]/ { k = "a bidi control" }
         /\342\200[\213-\215]/ || /\342\201[\240-\244]/ { k = (k ? k ", " : "") "a zero-width character" }
         /\357\273\277/ { k = (k ? k ", " : "") "a byte-order mark" }
         /\363\240[\200\201][\200-\277]/ { k = (k ? k ", " : "") "a tag character" }
+        !k && hides($0) { k = "a character that does not show" }
         k { printf "%s%s:%d: %s\n", p, f, FNR, k; k = ""; bad = 1 }
         END { exit bad }' "$f" >&2 && continue
     if [ -n "$pend" ]; then printf 'check: note: invisible characters in %s (above): show the owner that text before %s\n' \
@@ -1713,12 +1745,25 @@ if want 20 37; then
 done > "$out"
 while IFS= read -r line; do fail "$line"; done < "$out"
 # The list comes with a branch, so what it lets through is named (2.40.0, auditer's review); one awk for a vendored tree.
-[ ! -s "$tmpd/kept" ] || xargs -0 env LC_ALL=C awk '
-    /\330\234|\342\200[\213-\217\252-\256]|\342\201[\240-\244\246-\251]|\357\273\277|\363\240[\200\201][\200-\277]/ {
-        n[substr(FILENAME, 3)]++ }
+[ ! -s "$tmpd/kept" ] || xargs -0 env LC_ALL=C awk "$HIDES"'
+    hides($0) { n[substr(FILENAME, 3)]++ }
     END { for (f in n) printf "check: note: %s: invisible characters in %d lines, let through by checks.skip (rule 37)\n", \
         f, n[f] }' \
     < "$tmpd/kept" | sort
+# Such a character in any other file that check 9 does not refuse is a note (2.42.0). git looks for them and leaves binary
+# files out, so the many files without one cost nothing.
+if [ "$in_git" -eq 1 ]; then
+    # shellcheck disable=SC2059 # the list is written as printf reads it too, and holds no percent sign
+    raw=$(printf "$UNSEEN")
+    LC_ALL=C git -c core.quotePath=false grep -I -l -z -E -e "$raw" 2>/dev/null | names "$tmpd/hidden"
+    odd=$(while IFS= read -r f; do
+        case $f in *.md) continue ;; esac
+        [ "$ascii" -eq 0 ] || ! LC_ALL=C grep -qxF -- "$f" "$list" || continue
+        ! skipped "$f" || continue
+        printf '%s, ' "${f#./}"
+    done < "$tmpd/hidden")
+    [ -z "$odd" ] || printf 'check: note: characters that do not show in %s: look what they hide (rule 37)\n' "${odd%, }"
+fi
 fi # check 20
 
 # 21. Every W-n (a walkthrough, rule 38) cited in DESIGN.md, TASKS.md, TODO_human.md, POSTMORTEM.md or
@@ -1777,7 +1822,7 @@ done | tr '\n' '\0' | xargs -0 -r env LC_ALL=C awk "$REFUSED"'
     }
     FNR == 1 {
         fence = 0; cont = ""; md = FILENAME ~ /\.md$/; name = substr(FILENAME, 3)
-        cfam = FILENAME ~ /\.(rs|go|c|h|cc|cpp|hpp|cs|java|kt|zig|js|ts|gd)$/
+        cfam = FILENAME ~ /'"$SLASHES"'/
     }
     md && /^[ \t]*(```|~~~)/ { fence = !fence; cont = ""; next }
     md && !fence {

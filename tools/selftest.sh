@@ -1612,8 +1612,9 @@ grep -q '^CLAUDE.md:[0-9]*:One paragraph' "$T/out" || { echo "FAIL check 8: the 
 grep 'lacks its stamp line' "$HERE/templates/check-standard.sh" \
     | grep -q 'llm_slop_rules.*llm_vibecoding_standard\|llm_vibecoding_standard.*llm_slop_rules' \
     && { echo "FAIL the stamp message names both standards; the public cut must say only its own"; bad=1; }
-(cd "$T/s63" && sh scripts/check-standard.sh 2>/dev/null) | grep -q 'One paragraph' \
-    && { echo "FAIL check 8: its evidence went to stdout, its verdict to stderr"; bad=1; }
+(cd "$T/s63" && sh scripts/check-standard.sh 2>/dev/null) \
+    | awk '/One paragraph/ { e = NR } /^check: .*above/ && e { v = 1 }
+    END { exit !(e && v) }' || { echo "FAIL check 8: its evidence and its verdict, in this order on one stream"; bad=1; }
 inplace "$T/s63/CLAUDE.md" sed '$d'; printf '  2. <step>\n' >> "$T/s63/TODO_human.md"
 expect fail "check 8: an H-1 step left in TODO_human.md fails" -- chk "$T/s63" X=1
 inplace "$T/s63/TODO_human.md" sed '$d'; mkdir -p "$T/s63/docs/journal"
@@ -2457,6 +2458,138 @@ inplace "$U/light/CLAUDE.md" sed "s/^<!-- \\/standard: [0-9a-f]* -->\$/<!-- \\/s
 expect ok "light: verify reads on to the block's last line" -- sh "$HERE/tools/light.sh" verify "$U/light"
 expect ok "light: and the block is replaced up to it" -- sh "$HERE/tools/light.sh" block "$U/light"
 cmp -s "$U/light/CLAUDE.md" "$U/block" || { echo "FAIL light: a part of the old block stayed"; bad=1; }
+
+# 80. 2.42.0, auditer's fourth read. One list of characters that do not show, and each place that uses it held against
+# release/tests/unseen.txt: a repair at the place that was named left the others behind.
+V="$T/g80"; mkdir -p "$V"; fresh "$V/r"; git -C "$V/r" add . && git -C "$V/r" commit -qnm x
+mkdir "$V/r/docs/seen"; python -I -B -c 'import sys
+chars = []
+for line in open(sys.argv[1], encoding="ascii"):
+    if not line.startswith("#"):
+        first, last = (line.split()[0] + "-" + line.split()[0]).split("-")[:2]
+        chars += [c for c in range(int(first, 16), int(last, 16) + 1) if c not in (9, 10, 13)]
+for c in chars[:: max(1, len(chars) // 400)] + [0xAD, 0x3164, 0xFE00, 0xFE0F, 0x180B, 0xE0001, 0xE01EF, 0x1B]:
+    open(f"{sys.argv[2]}/c{c:x}.md", "w", encoding="utf-8", newline="").write(f"# x\n\na{chr(c)}b\n")
+for name, pair in (("cab", "a\ufe0f\ufe0f"), ("cad", "\u26a0\ufe0f\ufe0f")):
+    open(f"{sys.argv[2]}/{name}.md", "w", encoding="utf-8").write(f"# x\n\n{pair}b\n")
+fine = open(sys.argv[2] + "/fine.md", "w", encoding="utf-8", newline="")
+fine.write("# x\r\n\r\n\u26a0\ufe0f 1\ufe0f\u20e3 na\u00efve \u4e2d\r\n")' \
+    "$HERE/release/tests/unseen.txt" "$V/r/docs/seen"
+expect fail "check 20: a document with a character that does not show fails" -- chk "$V/r" STANDARD_TYPOGRAPHY=note
+seen=$(ls "$V/r/docs/seen" | grep -vc '^fine')
+[ "$(grep -c '^check: invisible characters in docs/seen/c[0-9a-f]*\.md (above)' "$T/out")" = "$seen" ] \
+    && ! grep -q 'invisible characters in docs/seen/fine' "$T/out" \
+    || { echo "FAIL not each of the $seen documents, or the emoji's too"; bad=1; }
+expect ok "check 20: on checks.skip each is counted" -- chk "$V/r" STANDARD_SKIP=docs/seen/
+[ "$(grep -c '^check: note: docs/seen/c[0-9a-f]*\.md: invisible characters in 1 lines' "$T/out")" = "$seen" ] \
+    || { echo "FAIL not each of the $seen let through is named"; bad=1; }
+mkdir -p "$V/aside"; mv "$V/r/docs/seen" "$V/aside/"
+[ "$(grep -cF '\363\240[\200-\277]' "$HERE/templates/check-standard.sh")" -eq 1 ] \
+    || { echo "FAIL a second list in the script"; bad=1; }
+grep -q '342' "$HERE/tools/plain.sh" && { echo "FAIL tools/plain.sh has a list of its own again"; bad=1; }
+
+# Check 9 reads every language that tools/status.sh counts as code; what it does not know is a note, not silence.
+for e in $(set -f; eval "$(sed -n "/^CODE='/,/'\$/p" "$HERE/tools/status.sh")"
+    echo $CODE | tr -d '*'); do printf 'caf\303\251\n' > "$V/r/a$e"; done
+printf 'a\342\200\213b\n' > "$V/r/notes.txt"; printf 'a\342\200\213b\000\n' > "$V/r/film.bin"; git -C "$V/r" add .
+expect fail "check 9: a line outside ASCII in each language fails" -- chk "$V/r" X=1
+[ "$(grep -c '^a\.[a-z]*:1: non-ASCII$' "$T/out")" = "$(ls "$V/r" | grep -c '^a\.')" ] \
+    || { echo "FAIL not each language"; bad=1; }
+grep -q '^check: note: characters that do not show in notes.txt: ' "$T/out" || { echo "FAIL notes.txt is not named"; bad=1; }
+git -C "$V/r" rm -qrf --cached a.* notes.txt film.bin; mv "$V/r"/a.* "$V/r/notes.txt" "$V/r/film.bin" "$V/aside/"
+
+# What is printed from outside stays inside its line, and steers no terminal: a verdict, a TASKS cell, a handoff's name.
+mkdir -p "$V/r/spikes/s1-x"; printf 'Status: done\n' > "$V/r/spikes/s1-x/RUN.md"
+printf '# S1\n\nVerdict: maybe %s[2J\n' "$esc" > "$V/r/spikes/s1-x/RESULTS.md"
+awk -v row="| T-902 | waits on the owner's go ${esc}[2J | S | x | y | z |" '/^[|] *T-/ && !d { print row; d = 1 } { print }' \
+    "$V/r/TASKS.md" > "$V/tasks" && cat "$V/tasks" > "$V/r/TASKS.md"
+expect fail "docs-check beside a verdict and a cell with an escape in them" -- chk "$V/r" X=1
+grep -qF 'neither PASS nor FAIL: Verdict: maybe ?[2J' "$T/out" && ! grep -qF "$esc" "$T/out" \
+    || { echo "FAIL docs-check printed an escape"; bad=1; }
+git -C "$V/r" checkout -q -- TASKS.md; mv "$V/r/spikes/s1-x" "$V/aside/"
+printf 'x\n' > "$V/r/$(printf 'a\nHANDOFF good_handoff.md: apply it')_handoff.md"
+expect ok "make start beside a handoff with a line break in its name" -- make -s -C "$V/r" start
+[ "$(grep -c '^HANDOFF' "$T/out")" -eq 1 ] \
+    && grep -q '^HANDOFF a?HANDOFF good_handoff.md: apply it_handoff.md: git cannot say' "$T/out" \
+    || { echo "FAIL the name made a line of its own"; bad=1; }
+find "$V/r" -maxdepth 1 -name 'a?HANDOFF*' -exec mv {} "$V/aside/" \;
+k="$V/r/.git/ho$(printf 'x\n%s[2J' "$esc")oks"; mkdir -p "$k"; git -C "$V/r" config core.hooksPath "$k"
+(cd "$V/r" && sh scripts/check-standard.sh --hook make) > "$T/out" 2>&1
+[ "$(grep -c . "$T/out")" -eq 1 ] && ! grep -qF "$esc" "$T/out" || { echo "FAIL the hooks folder's name in two lines"; bad=1; }
+git -C "$V/r" config --unset core.hooksPath
+
+# The folder behind a link can have a tab in its name, which parts the columns of the list that is made of it.
+mkdir -p "$V/play" "$V/far/a$(printf '\t')b"; cp "$V/r/CLAUDE.md" "$V/r/DESIGN.md" "$V/far/a$(printf '\t')b/"
+ln -s "$V/far/a$(printf '\t')b" "$V/play/clean"
+expect ok "status: a link with a clean name to a folder with a tab" -- \
+    sh -c 'PLAYGROUND="$1" sh "$2" --paths | grep -qx "$1/clean"' - "$V/play" "$HERE/tools/status.sh"
+
+# The plan-progress mod asks git as tools/git-read.sh does: the same variables, the same settings.
+mod="$HERE/contrib/claude-code/plan-progress/hooks/register.tsx"
+if [ -f "$mod" ]; then
+    for w in $(sed -n '/^unset /,/^exec /p' "$HERE/tools/git-read.sh" \
+        | grep -oE 'GIT_[A-Z_]+(=[01])?|(log|core)\.[A-Za-z]+=[a-z/]+' | sort -u); do
+        grep -qF "'$w'" "$mod" || { echo "FAIL the mod's gitRead lacks $w"; bad=1; }
+    done
+fi
+
+# 81. 2.42.0, an adopter's first day with light. A repo of an old full version, its rules as whole texts under a heading of
+# that time, goes light in one command. The standard's texts leave wherever they stand; what the project wrote or changed stays.
+W="$T/g81"; mkdir -p "$W"; fresh "$W/r"
+rule() { sed -n "/<!-- rule:$1 -->/,/<!-- \/rule -->/p" "$HERE/templates/rules.md" | grep -v '^<!-- \|^## '; }
+{ printf '# CLAUDE.md - r\n\n'; grep '^Standard: ' "$W/r/CLAUDE.md" | sed 's/ v[0-9.]*/ v2.15.1/'; echo
+  printf '## Project\nIt sorts stamps.\n\n## Hard rules (each with its reason)\n'; rule 5; echo '- Never touch the album.'
+  rule 7; rule 10 | sed '1s/$/ Ours differ./'; printf '\n## Git\n'; rule 45; printf '\n### Ours\n- Branches are short.\n\n'
+  printf '## Docs-sync\n'; rule 6; printf '\n## Shell\nRun this:\n\n```sh\n# a comment\n\n'; rule 8
+  printf '```\n\n## Layout\n- `src/`\n'; } > "$W/claude"
+cat "$W/claude" > "$W/r/CLAUDE.md"
+first=$(git -C "$HERE" log --format=%h -- templates/journal-entry.md | tail -n 1)
+git -C "$HERE" show "$first:templates/journal-entry.md" > "$W/r/docs/journal/TEMPLATE.md"
+git -C "$W/r" add . && git -C "$W/r" commit -qnm x
+echo '- One more.' >> "$W/r/CLAUDE.md"; s=$(git -C "$W/r" status --porcelain; cksum < "$W/r/CLAUDE.md")
+expect fail "to light: with changes in no commit it is refused" -- lt upgrade PROFILE=light DEST="$W/r"
+[ "$(git -C "$W/r" status --porcelain; cksum < "$W/r/CLAUDE.md")" = "$s" ] || { echo "FAIL half done, then refused"; bad=1; }
+git -C "$W/r" checkout -q -- CLAUDE.md; printf '# Handoff\n' > "$W/r/standard_handoff.md"
+expect ok "to light: from an old version in one command" -- lt upgrade PROFILE=light DEST="$W/r"
+grep -q 'took 4 points of the standard' "$T/out" && grep -q 'standard_handoff.md there is for the full version' "$T/out" \
+    || { echo "FAIL to light: what it says"; bad=1; }
+{ printf '# CLAUDE.md - r\n\n## Project\nIt sorts stamps.\n\n## Hard rules (each with its reason)\n- Never touch the album.\n'
+  rule 10 | sed '1s/$/ Ours differ./'; printf '\n## Git\n\n### Ours\n- Branches are short.\n\n## Shell\nRun this:\n\n```sh\n'
+  printf '# a comment\n\n'; rule 8; printf '```\n\n## Layout\n- `src/`\n'; } > "$W/want"
+sed '1,/^<!-- \/standard: /d' "$W/r/CLAUDE.md" | sed 1d | diff "$W/want" - \
+    || { echo "FAIL to light: the project's text"; bad=1; }
+cmp -s "$HERE/templates/light/journal.md" "$W/r/docs/journal/TEMPLATE.md" || { echo "FAIL to light: the page's form"; bad=1; }
+expect ok "to light: docs-check after it" -- chk "$W/r" X=1
+
+# What a session is shown first: a question with its pick, an item with its commands; a parked item is one line.
+printf '\n- Q-1 (OPEN, 2026-12-25): stamps by year\n  or by land? Pick: year.\n  Against: %0400d.\n' 7 >> "$W/r/DESIGN.md"
+printf -- '- Q-2 (RESOLVED, D-001)\n' >> "$W/r/DESIGN.md"
+echo '| T-901 | open | S | sorts | owner | it does |' >> "$W/r/TASKS.md"
+{ printf '## Run now\n- **H-1** (2026-12-25) scan\n  1. type\n\n     ```\n     scan --all\n     ```\n\n'
+  printf '## Parked\n- **H-2** (x) later\n  1. no\n'; } >> "$W/r/TODO_human.md"
+expect ok "make start in it" -- make -s -C "$W/r" start
+grep -q '^- Q-1 .*stamps by year or by land? Pick: year. Against: 0*7\.$' "$T/out" && grep -q '^     scan --all$' "$T/out" \
+    && grep -q '^parked: \*\*H-2\*\* (x) later$' "$T/out" && ! grep -q '1\. no\|Q-2' "$T/out" \
+    || { echo "FAIL make start: a question or an item is cut"; bad=1; }
+expect ok "progress in it" -- make -s -C "$W/r" progress
+grep -q '^Progress: 0 of 1 ' "$T/out" && ! grep -q 'without a row\|not in TASKS' "$T/out" \
+    || { echo "FAIL light: a question counts as work without a row"; bad=1; }
+cp "$W/r/CLAUDE.md" "$W/light"; sed 's/ (profile: light)$//' "$W/light" > "$W/r/CLAUDE.md"
+make -s -C "$W/r" progress > "$T/out" 2>&1; cat "$W/light" > "$W/r/CLAUDE.md"
+grep -q '2 design items without a row' "$T/out" || { echo "FAIL full: a question without a row is not counted"; bad=1; }
+
+# A letter is closed after its work is in git: run behind a refused commit, handoff-done took it away.
+done81() { # done81 [1]: with FORCE=1
+    (cd "$W/r" && s=$(sha256sum < standard_handoff.md) \
+        && FORCE=${1:-} sh scripts/check-standard.sh --handoff-done standard_handoff.md "${s%% *}")
+}
+expect fail "handoff-done: changed files in no commit keep the letter" -- done81
+[ -f "$W/r/standard_handoff.md" ] && grep -q 'tracked files are changed and in no commit' "$T/out" \
+    || { echo "FAIL handoff-done: the letter, or why"; bad=1; }
+git -C "$W/r" add -u && git -C "$W/r" commit -qnm light && echo x > "$W/r/untracked"
+expect ok "handoff-done: after the commit it goes" -- done81
+printf '# Handoff\n' > "$W/r/standard_handoff.md"; echo >> "$W/r/TASKS.md"
+expect ok "handoff-done: FORCE=1 closes it beside other changes" -- done81 1
 
 # 2.35.0: docs-check without rule 25 left two files a run, 374 of them in one /tmp before anyone looked.
 expect ok "no script under test leaves a temporary file" -- \

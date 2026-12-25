@@ -108,6 +108,13 @@ impl Git {
         Ok(first.filter(|line| !line.is_empty()))
     }
 
+    /// The commit that a record names by its id, whole or short. git takes hex digits for the name of a tag or a branch
+    /// before it takes them for a commit, so a tag called like the record would lead it to any other one.
+    pub fn commit(&self, id: &str) -> Result<Option<String>, Fail> {
+        let said = self.line(&["rev-parse", "-q", "--verify", &format!("{id}^{{commit}}")])?;
+        Ok(said.filter(|full| full.starts_with(&id.to_ascii_lowercase())))
+    }
+
     /// Every object of `names` in turn. Nothing is kept: a history is larger than the memory.
     pub fn each(&self, names: &[&[u8]], mut take: impl FnMut(usize, Object) -> Result<(), Fail>) -> Result<(), Fail> {
         let mut child =

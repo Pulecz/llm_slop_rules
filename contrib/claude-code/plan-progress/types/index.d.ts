@@ -12,6 +12,15 @@ export type Progress = {
   openEstimated: number
 }
 
+// What the session was told about the step under way, so that each line comes once (0.12.0).
+export type Said = {
+  step: string
+  twice: boolean
+  machine: boolean
+  // The minute of the last line about a step without an estimate.
+  bare: number
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'plan-progress': {
@@ -34,6 +43,7 @@ declare module 'claude-code' {
       median: number | null
       // Tool calls since the last tick; null before the first (0.8.0).
       callsSinceTick: number | null
+      said: Said | null
     }
   }
 }

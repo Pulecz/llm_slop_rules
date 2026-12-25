@@ -147,7 +147,7 @@ pub fn gate(run: &mut Run) -> Result<(), Fail> {
             "no read-through record in .release-check: a candidate pass over the whole repo, ruled by the owner",
         ),
         Some(record) => {
-            let commit = run.git.line(&["rev-parse", "-q", "--verify", &format!("{record}^{{commit}}")])?;
+            let commit = run.git.commit(&record)?;
             match commit {
                 Some(commit) if run.git.ask(&["merge-base", "--is-ancestor", &commit, &head])?.is_some() => {
                     // What each commit between them changed, one that merges too (-c: what is in none of its

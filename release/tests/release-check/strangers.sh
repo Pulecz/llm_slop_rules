@@ -114,6 +114,10 @@ run --only identity --rev ada .; is "--rev: somebody new fails once" "$st $(grep
 id=$(git rev-parse --short=12 ada); has "  with the row to add" "FAIL identity author $id: somebody new, .* contributor<TAB>$id<TAB><why>"
 printf 'contributor\t0123456789ab\tnobody\n' > .release-check; commit nobody; run --only identity --rev ada .
 has "a row for a commit that is not there fails" "FAIL identity \.release-check: the contributor row's 0123456789ab is no commit here"
+# git reads the row's twelve digits as the name of a tag first: one called like it would let its own author in.
+git tag "$id" main; printf 'contributor\t%s\ta fix\n' "$id" > .release-check; commit row; run --only identity --rev ada . 2> /dev/null
+has "a row that a tag of that name leads elsewhere is refused" "FAIL identity \.release-check: the contributor row's $id is no commit here"
+git tag -d "$id" > /dev/null; git reset -q --hard HEAD~1
 git checkout -q ada; printf 'contributor\t%s\tmyself\n' "$id" > .release-check; git add -A; as "$ada" git commit -q -m mine
 git checkout -q main; run --only identity --rev ada .; has "a row the contributor brings lets nobody in" "FAIL identity author $id: .*"
 git branch -q -f ada "$id"
@@ -158,6 +162,9 @@ run --only gate .; has "gate: a file that came with the merge commit asks a read
 git checkout -q side; echo y >> .auditer-stamp; commit side; git checkout -q main; git merge -q --no-ff --no-commit side > /dev/null 2>&1
 git rm -q -f brought.md; git commit -q -m gone; run --only gate .
 has "  and one that is gone again too" "FAIL gate commits after the read-through record change more.*"
+repo tagged; mark=$(git rev-parse --short=12 HEAD); echo new > new.md; commit new; git tag "$mark"
+printf 'read-through\t%s\t2026-01-03\n' "$mark" > .release-check; commit record; run --only gate .
+has "gate: a tag called like the record does not move it" "FAIL gate read-through record names no ancestor of HEAD"
 repo merged; mark=$(git rev-parse HEAD); printf 'read-through\t%s\t2026-01-03\n' "$mark" > .release-check; commit record
 git checkout -q -b side "$mark"; printf 'x\n' > .auditer-stamp; commit side; git checkout -q main; git merge -q --no-ff -m merge side
 run --only gate .; hasnt "gate: a merge that brings nothing new does not" "read-through"

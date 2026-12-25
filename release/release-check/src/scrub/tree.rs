@@ -41,6 +41,16 @@ pub struct Changes {
     bytes: usize,
 }
 
+impl Changes {
+    /// Asked at each folder and at each file: one folder alone can hold enough of them.
+    fn within(&self) -> Result<(), Fail> {
+        if self.steps > STEPS || self.bytes > BYTES {
+            return Err(format!("a commit's folders hold over {STEPS} entries, or paths of {} MB: refused", BYTES >> 20).into());
+        }
+        Ok(())
+    }
+}
+
 pub struct Trees {
     batch: Batch,
     seen: HashMap<Id, Rc<Vec<Entry>>>,
@@ -111,9 +121,7 @@ impl Trees {
         let (old, new) = (old.as_deref().map_or(&[][..], Vec::as_slice), new.as_deref().map_or(&[][..], Vec::as_slice));
         let was: HashMap<&[u8], &Entry> = old.iter().map(|e| (e.name.as_slice(), e)).collect();
         out.steps += old.len() + new.len();
-        if out.steps > STEPS || out.bytes > BYTES {
-            return Err(format!("a commit's folders hold over {STEPS} entries, or paths of {} MB: refused", BYTES >> 20).into());
-        }
+        out.within()?;
         let is: HashMap<&[u8], &Entry> = new.iter().map(|e| (e.name.as_slice(), e)).collect();
         for entry in old.iter().filter(|e| !is.contains_key(e.name.as_slice())) {
             self.change(Some(entry), None, above, out)?;
@@ -132,6 +140,7 @@ impl Trees {
         let path = [above, name].concat();
         let below = [path.as_slice(), b"/"].concat();
         out.bytes += below.len();
+        out.within()?;
         let tree = |entry: Option<&Entry>| entry.filter(|e| e.is_tree()).map(|e| e.id.clone());
         let (from, to) = (tree(old), tree(new));
         if from.is_some() || to.is_some() {
@@ -205,4 +214,17 @@ impl<'a> Raw<'a> {
 pub fn address(person: &[u8]) -> Vec<u8> {
     let after = person.iter().position(|b| *b == b'<').and_then(|at| person.get(at + 1..)).unwrap_or(person);
     after.split(|b| *b == b'>').next().unwrap_or_default().to_ascii_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BYTES, Changes, STEPS};
+
+    #[test]
+    fn a_commit_has_a_limit_on_its_paths_and_its_entries() {
+        let of = |steps, bytes| Changes { files: Vec::new(), steps, bytes }.within().is_ok();
+        assert!(of(STEPS, BYTES));
+        assert!(!of(STEPS + 1, 0));
+        assert!(!of(0, BYTES + 1));
+    }
 }

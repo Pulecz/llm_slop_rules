@@ -3,6 +3,34 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.42.0] - 2026-12-25
+### Security
+Found by auditer (published as fuguhiki) in its fourth look at this repo, twelve points with six causes; each cause has a test.
+- docs-check, `make start` and the names of files use one list of characters that do not show; each had its own, and some let a
+  few through. Everything docs-check prints leaves through one filter, so a file's name or a table cell steers no terminal.
+- A file's name with a line break in it could write a line into `make start`'s list of handoffs.
+- `release-check`: a tag called like the digits of a `contributor` or `read-through` row led it to another commit.
+- `release-check` and `scrub-history` have limits on what they unpack and how many paths they hold.
+- The plan-progress mod's git calls fetch nothing and answer for this repo alone.
+### Added
+- Rule 26: a check that nobody asked for runs only when it ends within two minutes; a longer one is one line in chat.
+- Rule 27 covers quotes: quotation marks and "you said" only for words you wrote (D-042).
+- Rule 35: a command that can wait for a mirror or a download has a time limit near what it should take.
+- The plan-progress mod says when a step passes twice its estimate, when a command starts a container no step names, and every
+  ten minutes on a step without an estimate.
+### Changed
+- docs-check reads 13 more languages for characters outside ASCII, and fails on hidden characters in markdown that it did not
+  know.
+- docs-check prints on standard output alone.
+- `make upgrade PROFILE=light` works from any older version in one command and leaves every line that you wrote or changed.
+- `make start` prints open questions and the items of your queue whole.
+- `make handoff-done` keeps a letter while its work is in no commit.
+- The light version's block names the 128 columns, and how a letter is sent and closed.
+- Rule 26: the calibration is 0.39 for Opus 5.6, over 1677 steps.
+### Asked of adopters
+- docs-check fails on something new: take the character out, or name the file in `[code] unicode_files` or `[checks] skip`.
+- A script that reads docs-check's failures from standard error: read standard output.
+
 ## [2.41.0] - 2026-12-25
 ### Security
 Found by auditer (published as fuguhiki) in its third look at this repo, 15 points, two of them heavy; each has a test.

@@ -241,7 +241,11 @@ impl Run {
     fn contributors(&self) -> Result<rulings::Contributors, Fail> {
         let mut known = rulings::Contributors::default();
         for commit in &self.rulings.contributors {
-            match self.git.ask(&["log", "-1", "--format=%ae%n%ce", &format!("{commit}^{{commit}}"), "--"])? {
+            let said = match self.git.commit(commit)? {
+                Some(id) => self.git.ask(&["log", "-1", "--format=%ae%n%ce", &id, "--"])?,
+                None => None,
+            };
+            match said {
                 Some(both) => known.addresses.extend(git::lines(&both).map(<[u8]>::to_ascii_lowercase)),
                 None => known.unknown.push(commit.clone()),
             }

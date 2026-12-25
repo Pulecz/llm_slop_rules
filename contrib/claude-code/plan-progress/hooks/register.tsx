@@ -20,7 +20,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Engine, Register } from 'claude-code'
 
-import type { Progress } from '../types'
+import type { Progress, Said } from '../types'
 
 const planPath = atom({ plugin: 'plan-progress', key: 'planPath' } as const, null)
 const progress = atom({ plugin: 'plan-progress', key: 'progress' } as const, null)
@@ -39,6 +39,7 @@ const behind = atom({ plugin: 'plan-progress', key: 'behind' } as const, null)
 const uncapped = atom({ plugin: 'plan-progress', key: 'uncapped' } as const, false)
 const median = atom({ plugin: 'plan-progress', key: 'median' } as const, null)
 const callsSinceTick = atom({ plugin: 'plan-progress', key: 'callsSinceTick' } as const, null)
+const said = atom({ plugin: 'plan-progress', key: 'said' } as const, null)
 
 const OWNER_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode'])
 const RECORDS_KEY = 'steps'
@@ -67,6 +68,49 @@ export const isGitCommit = (command: string): boolean => /\bgit\b[^|;&]*\bcommit
 export const nudgeText = (p: Progress): string =>
   `plan-progress: plan ${p.done}/${p.total} in ${p.path} has not moved since the previous commit;` +
   ' tick `- [x]` with the Edit tool for each step that is done, or rewrite the steps if the plan changed.'
+
+// Rule 26's two minutes (0.12.0): a session made up a check that no step named, pulled a system image for it, repaired it
+// when it hung, and spent 50 minutes on a step without an estimate. A paragraph had forbidden that already. These lines come
+// while it happens, each once for a step; none of them stops anything.
+const MACHINE = new RegExp(
+  '(?:^|[\\s;&|(])(?:' + [
+    '(?:podman|docker|nerdctl)\\s(?:[^;&|]*\\s)?(?:run|pull|build|create|up|start)', 'buildah\\s+(?:from|bud|build|pull)',
+    '(?:distrobox|toolbox)(?:\\s+|-)(?:create|enter|run)', 'systemd-nspawn', 'machinectl\\s+(?:start|pull-\\w+)',
+    'qemu-system-\\w+', 'quickemu', 'virt-install', 'virsh\\s+(?:start|create)', 'vagrant\\s+up',
+    '(?:lxc|incus)\\s+(?:launch|start)',
+  ].join('|') + ')(?=\\s|$)',
+)
+export const startsMachine = (command: string): boolean => MACHINE.test(command)
+// A step that speaks of one has asked for it.
+export const namesMachine = (steps: string): boolean =>
+  /\b(?:containers?|podman|docker|buildah|distrobox|toolbox|nspawn|qemu|vagrant|VMs?|virtual machines?)\b/i.test(steps)
+
+const BARE_EVERY = 10
+// The lines due after a command, and what has been said with them. `machine`: it started one, and no step names one.
+export const stepLines = (
+  p: Pick<Progress, 'now' | 'estimate'>, workMs: number, machine: boolean, before: Said | null,
+): { lines: string[]; said: Said } => {
+  const step = p.now ?? ''
+  const now: Said = before !== null && before.step === step ? { ...before } : { step, twice: false, machine: false, bare: 0 }
+  const min = Math.floor(workMs / 60000)
+  const lines: string[] = []
+  if (p.now !== null && p.estimate !== null && !now.twice && min >= 2 * p.estimate) {
+    now.twice = true
+    lines.push(`plan-progress: ${min} min of work on this step, estimated ~${p.estimate}. Name what you run that the plan ` +
+      'does not ask for, and drop it; what it asks for goes on, with a new estimate in the progress line (rule 26).')
+  }
+  if (p.now !== null && p.estimate === null && min - now.bare >= BARE_EVERY) {
+    now.bare = min
+    lines.push(`plan-progress: ${min} min into a step without an estimate: "${step}". Write (~N min) on its line (rule 26).`)
+  }
+  if (machine && !now.machine) {
+    now.machine = true
+    lines.push('plan-progress: that command starts a container or a VM, or fetches an image for one, and no step of the plan ' +
+      'names it. A check nobody asked for ends within two minutes or is one line in chat; the owner may have a real machine ' +
+      'for it (rule 26).')
+  }
+  return { lines, said: now }
+}
 
 // Until the first tick: the plan's estimates against the fleet's measured median, so the
 // estimates meet the calibration while they can still change (0.7.0; an adopter's session
@@ -456,8 +500,13 @@ const checkTick = async ($: Engine, filePath: string | undefined, next: (text: s
 
 // git asked by the mod itself, unseen: the repo's settings start no file watcher and no signature check (0.10.0, auditer's
 // review). Never `status` or `diff`: they start the filters those settings name, and nothing switches these off (0.11.0).
+// As tools/git-read.sh: no fetch of what a partial clone lacks, which starts a program too, and no answer about another
+// repo that git's own variables name (0.12.0).
+const GIT_OWN = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX']
 export const gitRead = (...args: string[]): string[] =>
-  ['git', '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', ...args]
+  ['env', ...GIT_OWN.flatMap(name => ['-u', name]), 'GIT_NO_LAZY_FETCH=1', 'GIT_OPTIONAL_LOCKS=0', 'git',
+    '-c', 'log.showSignature=false', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...args]
 
 const writeCheckpoint = async ($: Engine, compact: boolean): Promise<string> => {
   const path = await planFile($)
@@ -490,6 +539,23 @@ const writeCheckpoint = async ($: Engine, compact: boolean): Promise<string> => 
     }
   }
   return `${block}written to ${path}${tail}`
+}
+
+// The lines about the step under way, after a command that ticked nothing (0.12.0).
+const stepNotes = async ($: Engine, p: Progress, command: string, t: number | null): Promise<string[]> => {
+  const since = await read($, nowSince)
+  let machine = startsMachine(command)
+  if (machine) {
+    try {
+      machine = !namesMachine(itemsOf(await $.fs.read(p.path)).map(i => i.text).join('\n'))
+    } catch {
+      machine = false
+    }
+  }
+  const work = t === null || since === null ? 0 : t - since - (await read($, waitMs))
+  const due = stepLines(p, work, machine, await read($, said))
+  await update($, said, () => due.said)
+  return due.lines
 }
 
 // Where the standard's checkout is: the option, or llm_slop_rules beside the root.
@@ -602,6 +668,7 @@ export const register: Register = (on, options) => {
       await update($, planSession, () => id)
       await update($, doneAtLastCommit, () => null)
       await update($, callsSinceTick, () => null)
+      await update($, said, () => null)
       await update($, openSteps, () => null)
       await update($, planEst, () => 0)
       await update($, planWork, () => 0)
@@ -654,6 +721,7 @@ export const register: Register = (on, options) => {
     if ('deny' in ran || ran.isError) return ran
     const ctx: string[] = note === null ? [] : [note]
     const p = await read($, progress)
+    if (note === null && p !== null && p.done < p.total) ctx.push(...(await stepNotes($, p, e.command, t1)))
     if (isGitCommit(e.command) && p !== null && p.total > 0) {
       const mark = await read($, doneAtLastCommit)
       await update($, doneAtLastCommit, () => p.done)

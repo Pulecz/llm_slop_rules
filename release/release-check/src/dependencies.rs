@@ -8,6 +8,8 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const LICENCES: &str = include_str!("../../scripts/release-check-licences.toml");
+/// All files of a commit together, as they are written for cargo-deny. A large project has some 2 GB.
+const UNPACKED: usize = 4 << 30;
 const UNREAD: &str = "dependencies of a language no check reads yet";
 
 /// A finding: the place an accept row names, and what is wrong there.
@@ -93,13 +95,20 @@ fn steers(path: &[u8]) -> bool {
 
 /// The files of the commit in `folder`, but for those that steer cargo. Blob by blob: `git archive` would run a filter
 /// the repo's settings name, and leave out what the commit's .gitattributes says.
+///
+/// What it writes has a limit as a whole: a few small objects, each named by many files, fill any disk.
 fn unpack(run: &Run, folder: &Path) -> Result<(), Fail> {
     use std::os::unix::ffi::OsStrExt;
     let files: Vec<_> = run.tree.entries.iter().filter(|e| e.kind == b"blob" && !steers(&e.path)).collect();
     let ids: Vec<&[u8]> = files.iter().map(|e| e.id.as_slice()).collect();
     let mut links: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut written = 0;
     run.git.each(&ids, |index, object| {
         let Some(entry) = files.get(index) else { return Ok(()) };
+        written += object.data.len();
+        if written > UNPACKED {
+            return Err(format!("the files of the commit are over {} GB together: refused", UNPACKED >> 30).into());
+        }
         let path = Path::new(std::ffi::OsStr::from_bytes(&entry.path));
         // git refuses such a name in an index, and a tree can be made without one.
         if !path.components().all(|part| matches!(part, Component::Normal(_))) {

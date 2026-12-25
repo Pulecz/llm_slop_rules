@@ -558,8 +558,7 @@ pub fn start(args: &[OsString]) -> Result<ExitCode, Fail> {
     let labels = Labels::new(lists::label_rows(&map, &home, &public_name)?)?;
     // A hash that names no commit stays in, matches nothing, and so fails a check.
     for swap in &mut drops.messages {
-        let named = source.line(&["rev-parse", "-q", "--verify", &format!("{}^{{commit}}", text(&swap.key))])?;
-        swap.key = named.unwrap_or_default().into_bytes();
+        swap.key = source.commit(&text(&swap.key))?.unwrap_or_default().into_bytes();
     }
     let order: Vec<Id> = lines(&source.read(&["rev-list", "--topo-order", "--reverse", "--all"])?).map(<[u8]>::to_vec).collect();
     let public = format!("{public_name} <{public_mail}>");

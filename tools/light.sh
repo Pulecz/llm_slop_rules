@@ -5,6 +5,7 @@
 #   sh tools/light.sh adopt <repo>           into a repo without the standard; what is there already is kept
 #   sh tools/light.sh verify <repo>          exit 0: the block is as it was written, 1: edited or not there
 #   sh tools/light.sh block <repo>           write this version's block in place of the old one
+#   sh tools/light.sh ready <repo> <light|code>    before an upgrade that switches: exit 1 if the switch would refuse
 #   sh tools/light.sh switch <repo> <light|code>   from full to light, or back; the same as it is: nothing to do
 # The repo may be somebody else's: nothing of it is run, git reads it through tools/git-read.sh, and its text is printed
 # through tools/plain.sh.
@@ -108,9 +109,12 @@ own_scripts() { # the hooks take the two scripts as they lie there, so they have
             || no "$D/scripts/$f is not this version's: look at what changed, then copy $T/$f over it"
     done
 }
-template() { # template <from> <to>: the journal's form follows the version, unless the project changed it
-    if cmp -s "$1" "$D/docs/journal/TEMPLATE.md"; then cat "$2" > "$D/docs/journal/TEMPLATE.md"
-    else put "$2" docs/journal/TEMPLATE.md; fi
+template() { # template <from> <to>: the journal's form follows the version, unless the project changed it. The form of
+    # any version is the kit's (2.42.0): one from 2.15.1 stayed, and the block asked for pages of another length.
+    f=$D/docs/journal/TEMPLATE.md
+    if [ -f "$f" ] && sh "$HERE/tools/known-tooling.sh" "$version" "$1" "$f"; then
+        cat "$T/$2" > "$f"; say "docs/journal/TEMPLATE.md is this version's form now"
+    else put "$T/$2" docs/journal/TEMPLATE.md; fi
 }
 
 adopt() {
@@ -137,35 +141,86 @@ adopt() {
 held() { # the last commit has this file as it lies there
     id=$(gitr rev-parse -q --verify "HEAD:./$1") && [ "$id" = "$(git hash-object --stdin < "$D/$1")" ]
 }
-to_light() {
-    own_scripts
-    adopted_fits
+ready() { # ready <light|code>: what the switch would refuse, asked before `make upgrade` changes these files itself
+    [ ! -e "$D/standard.toml" ] || adopted_fits # before 2.22.0 there was none: the upgrade writes it
+    if [ "$1" = code ]; then
+        verify || [ "${FORCE:-}" = 1 ] \
+            || no "the block in CLAUDE.md was edited; move your lines below it, or FORCE=1 drops them"
+        return
+    fi
     for f in CLAUDE.md standard.toml docs/rules.md; do
         [ ! -e "$D/$f" ] || held "$f" \
             || no "$f has changes that are in no commit, and the switch takes text out of it: commit first"
     done
-    # Out go the stamp, the paragraph on what to read first, and the rule lines: the block replaces all three.
-    { new_block; echo; awk '
-        /^Standard: (llm_vibecoding_standard|llm_slop_rules) v/ { next }
-        /^Guidance for LLM sessions in this repo/ { para = 1 }
-        para { if ($0 == "") para = 0; next }
-        $0 == ENVIRON["RULES_HEAD"] { rules = 1; next }
-        rules && /^##? / { rules = 0 }
-        rules { next }
-        $0 == "" && blank { next }
-        { blank = $0 == ""; print }' "$C"; } > "$w/claude"
+}
+texts() { # what the standard has put into a CLAUDE.md: its template and its rules, in each committed version
+    cat "$T/CLAUDE.md" "$T/rules.md"
+    git -C "$HERE" log --no-abbrev --raw --format= -- templates/CLAUDE.md templates/rules.md 2> /dev/null \
+        | awk '{ print $4 }' | sort -u | git -C "$HERE" cat-file --batch 2> /dev/null || true
+}
+# Out go the stamp, the paragraph on what to read first, the rule lines, and each point that is word for word the standard's
+# in any version, wherever it stands (2.42.0): before 2.29.0 the rules lay under other headings, and 138 lines of them stayed
+# and spoke against the block. A point is a line that begins with `- `, or a paragraph, up to the next one. What the project
+# changed or wrote is no such text and stays; a paragraph stays with whatever else of its section does.
+OWN='
+    function words(s) { gsub(/[ \t\r]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); return s }
+    function end() { if (open) { if (std) known[words(t)] = 1; else text[b] = words(t) } open = 0; t = "" }
+    function begin(k) { end(); kind[++b] = k; open = 1 }
+    { std = FILENAME == ARGV[1]; if (std != was) { end(); fence = b = 0; was = std } }
+    std && (/^<!-- / || /^[0-9a-f]+ blob [0-9]+$/) { end(); fence = 0; next }
+    !std { line[++n] = $0 }
+    !std && /^Standard: (llm_vibecoding_standard|llm_slop_rules) v/ { of[n] = -1; end(); next }
+    /^[ \t]*```/ { if (!open) begin("p"); fence = !fence; t = t " " $0; of[n] = b; next }
+    fence { t = t " " $0; of[n] = b; next }
+    /^[ \t]*$/ { end(); next }
+    /^#+ / { begin("#"); t = $0; of[n] = b; end(); next }
+    /^- / { begin("-") }
+    !open { begin("p") }
+    { t = t " " $0; of[n] = b }
+    END {
+        end()
+        for (i = 1; i <= b; i++) {
+            if (kind[i] == "#") { h = i; under = text[i] == ENVIRON["RULES_HEAD"]; continue }
+            mine = !(text[i] in known) && !(under && text[i] ~ /^- [*][*][0-9]+[.][*][*]/)
+            if (text[i] ~ /^Guidance for LLM sessions in this repo/) mine = 0; else if (mine) keeps[h] = 1; else had[h] = 1
+            if (!mine && (kind[i] == "-" || text[i] ~ /^Guidance/)) out[i] = 1
+            sect[i] = h
+        }
+        for (i = b; i; i--) if (kind[i] == "#") { # one with a lower heading that stays under it stays
+            match(text[i], /^#+/)
+            if (had[i] && !keeps[i] && text[i] in known && deep <= RLENGTH) out[i] = gone[i] = 1; else deep = RLENGTH
+        }
+        for (i = 1; i <= b; i++) { if (kind[i] == "p" && sect[i] && gone[sect[i]]) out[i] = 1
+            if (out[i] && kind[i] != "#") points++ }
+        for (i = 1; i <= n; i++) {
+            if (of[i] == -1 || (of[i] && out[of[i]])) continue
+            if (line[i] == "" && blank) continue
+            blank = line[i] == ""; print line[i]
+        }
+        print points + 0 > ENVIRON["POINTS"]
+    }'
+to_light() {
+    own_scripts
+    [ "${LIGHT_READY:-}" = 1 ] || ready light
+    texts > "$w/texts"
+    new_block > "$w/new"
+    POINTS="$w/points" awk "$OWN" "$w/texts" "$C" > "$w/own" || no "CLAUDE.md could not be read"
+    { cat "$w/new"; echo; cat "$w/own"; } > "$w/claude"
     cat "$w/claude" > "$C"
+    say "took $(cat "$w/points") points of the standard out of CLAUDE.md, word for word as one of its versions had them"
     adopted "adopted = [$(echo "$RULES" | sed 's/ /, /g')]"
     if [ -f "$D/docs/rules.md" ]; then
         if sh "$HERE/tools/rules-doc.sh" --verify "$D/docs/rules.md"; then
             rm -- "$D/docs/rules.md"; say "took docs/rules.md away"
         else say "kept docs/rules.md: it was edited"; fi
     fi
-    template "$T/journal-entry.md" "$T/light/journal.md"
+    template journal-entry.md light/journal.md
     refuse_commands
     hooks
-    say "$D is light now. CLAUDE.md below the block is the project's own: cut what repeats the block, such as a list of"
-    say "documents to read first. JOURNAL.md stays as it is, and needs no new rows"
+    say "$D is light now. CLAUDE.md below the block is what the project wrote or changed: read it once and cut what"
+    say "speaks against the block. JOURNAL.md stays as it is, and needs no new rows"
+    [ ! -f "$D/standard_handoff.md" ] \
+        || say "standard_handoff.md there is for the full version: nothing in it is left to do, close it after the commit"
 }
 
 index_journal() { # a row in JOURNAL.md for each page that has none, newest first
@@ -182,8 +237,7 @@ index_journal() { # a row in JOURNAL.md for each page that has none, newest firs
 }
 to_full() {
     own_scripts
-    adopted_fits
-    verify || [ "${FORCE:-}" = 1 ] || no "the block in CLAUDE.md was edited; move your lines below it, or FORCE=1 drops them"
+    ready code
     { printf 'Standard: %s v%s\n\n' "$(sed -n 's/^Standard: \([a-z_]*\) v.*/\1/p' "$T/CLAUDE.md" | head -n 1)" "$version"
         awk '/^Guidance for LLM sessions/ { on = 1 } /^## Project$/ { on = 0 } $0 == ENVIRON["RULES_HEAD"] { on = 1; r = 1 }
             r && /^# / { exit } r && /^## / && $0 != ENVIRON["RULES_HEAD"] { exit } /^<!-- / { next } on' "$T/CLAUDE.md"
@@ -198,7 +252,7 @@ to_full() {
     done
     index_journal
     put "$T/spikes-README.md" spikes/README.md
-    template "$T/light/journal.md" "$T/journal-entry.md"
+    template light/journal.md journal-entry.md
     hooks
     say "$D is full now. A session still fills in what light never had: the sections of $T/CLAUDE.md and $T/DESIGN.md"
 }
@@ -207,11 +261,16 @@ case $what in
     adopt) adopt ;;
     verify) verify ;;
     block) new_block > "$w/new"; in_place_of_block "$w/new" ;;
+    ready)
+        case ${3:-} in
+            light) is_light || ready light ;;
+            code) ! is_light || ready code ;;
+        esac ;;
     switch)
         case ${3:-} in
             light) if is_light; then say "$D is light already"; else to_light; fi ;;
             code) if is_light; then to_full; else say "$D is not light, nothing to switch"; fi ;;
             *) no "a switch goes to light or code, not ${3:-}" ;;
         esac ;;
-    *) echo "light: adopt, verify, block or switch, not $what" >&2; exit 2 ;;
+    *) echo "light: adopt, verify, block, ready or switch, not $what" >&2; exit 2 ;;
 esac

@@ -4,7 +4,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import {
   afterEdit, applyCheckpoint, asEntry, bar, behindText, checkpointBlock, composeText, doneWhenOf, estimateOf, isGitCommit,
   gitRead, itemsOf, medianOf, nudgeText, openStepsOf, parse, planKey, semverLt, shortHead, stampOf, standardDirOf,
-  tickedBy, tickNote, tickRefusal, timing,
+  namesMachine, startsMachine, stepLines, tickedBy, tickNote, tickRefusal, timing,
 } from './register'
 
 test('parse counts ticked and open steps and names the next one', async () => {
@@ -327,6 +327,11 @@ test('a checkpoint asks git for the last commit and for nothing else', async ($,
   on('ui.status', async () => ({ value: undefined }))
   await $.command.run({ command: 'plan-checkpoint', args: '' })
   expect(asked).toEqual([gitRead('log', '-1', '--format=%h')])
+  // What tools/git-read.sh switches off is off here too; the selftest holds the two lists against each other.
+  const argv = gitRead('log')
+  expect(argv[0]).toBe('env')
+  expect(argv.indexOf('GIT_NO_LAZY_FETCH=1') < argv.indexOf('git')).toBe(true)
+  expect(argv[argv.indexOf('GIT_DIR') - 1]).toBe('-u')
   expect(wrote.includes('- last commit abc1234\n')).toBe(true)
 })
 
@@ -517,4 +522,69 @@ test('an Edit that ticks unearned is refused before it runs; an earned one passe
   expect(edits).toBe(2)
   const other = await $.tool.call({ tool: 'Edit', file_path: '/proj/README.md', old_string: 'a', new_string: 'b' })
   expect('deny' in other).toBe(false)
+})
+
+// 0.12.0: a session's own check took 50 minutes in a container that no step named.
+test('startsMachine knows what starts one, and namesMachine the step that asks for it', async () => {
+  for (const c of [
+    'podman run --rm arch', 'podman pull docker.io/archlinux', 'cd x && docker build -t y .', 'docker compose up -d',
+    'podman --root /x run a', 'distrobox create -i arch', 'distrobox-enter a', 'qemu-system-x86_64 -m 2G',
+    'nice podman build .', 'sudo systemd-nspawn -D /x', 'virsh start win',
+  ]) expect([c, startsMachine(c)]).toEqual([c, true])
+  for (const c of ['podman ps', 'podman images', 'docker system df', 'grep -n podman README.md', 'cat docker-run.md',
+    'git commit -m "podman run"', 'make test', 'podman unshare du -s x']) expect([c, startsMachine(c)]).toEqual([c, false])
+  expect(namesMachine('4. the rpm, built in a container (~8 min)')).toBe(true)
+  expect(namesMachine('try it in two VMs')).toBe(true)
+  expect(namesMachine('4. the images of the shop (~8 min)')).toBe(false)
+})
+
+test('stepLines says each thing once for a step, and a step without an estimate every ten minutes', async () => {
+  const min = 60000
+  const at = { now: '1. a (~5 min)', estimate: 5 }
+  const first = stepLines(at, 9 * min, false, null)
+  expect(first.lines).toEqual([])
+  const twice = stepLines(at, 10 * min, false, first.said)
+  expect(twice.lines.length).toBe(1)
+  expect(twice.lines[0].includes('10 min of work on this step, estimated ~5.')).toBe(true)
+  expect(stepLines(at, 30 * min, false, twice.said).lines).toEqual([])
+  expect(stepLines({ now: '2. b (~5 min)', estimate: 5 }, 11 * min, false, twice.said).lines.length).toBe(1)
+  const bare = { now: '3. c', estimate: null }
+  let said = stepLines(bare, 9 * min, false, null).said
+  const heard: number[] = []
+  for (let m = 9; m < 32; m++) {
+    const r = stepLines(bare, m * min, false, said)
+    said = r.said
+    if (r.lines.length > 0) heard.push(m)
+  }
+  expect(heard).toEqual([10, 20, 30])
+  const box = stepLines(at, min, true, null)
+  expect(box.lines.length === 1 && box.lines[0].includes('no step of the plan names it')).toBe(true)
+  expect(stepLines(at, min, true, box.said).lines).toEqual([])
+})
+
+test('a command that starts a container is named once, unless a step speaks of one', async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  let plan = '# plan\n- [ ] 1. the guide, read once (~5 min)\n- [ ] 2. two (~5 min)\n'
+  on('store.get', async () => ({ value: { path: '/plans/p.md', session: 'S1' } }))
+  on('store.set', async () => ({ value: undefined }))
+  on('session.root', async () => ({ value: '/proj' }))
+  on('session.id', async () => ({ value: 'S1' }))
+  on('fs.read', async () => ({ value: plan }))
+  on('ui.status', async () => ({ value: undefined }))
+  on('tool.call', { tool: 'Bash' }, async () => {
+    await clock.advance(4 * 60000)
+    return BASH_OK
+  })
+  const lines = async (command: string): Promise<string[]> => {
+    const r = await $.tool.call({ tool: 'Bash', command })
+    return 'deny' in r ? ['denied'] : (r.context ?? []).map(String)
+  }
+  expect(await lines('ls')).toEqual([])
+  expect((await lines('podman pull archlinux')).length).toBe(1)
+  expect(await lines('podman run archlinux true')).toEqual([])
+  const late = await lines('ls')
+  expect(late.length === 1 && late[0].includes('estimated ~5')).toBe(true)
+  plan = plan.replace('read once', 'typed in a container')
+  await $.tool.call({ tool: 'Bash', command: 'true' })
+  expect((await lines('podman run archlinux true')).filter(l => l.includes('no step'))).toEqual([])
 })

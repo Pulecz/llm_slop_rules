@@ -115,6 +115,18 @@ fn names(text: &str, name: &str) -> bool {
     })
 }
 
+/// The text without its comments, which are not read by who reads the page. One walk through it: a long README of nothing
+/// but comments was copied once for each of them.
+fn without_comments(text: &str) -> String {
+    let (mut out, mut rest) = (String::with_capacity(text.len()), text);
+    while let Some((before, after)) = rest.split_once("<!--") {
+        out += before;
+        out.push(' ');
+        rest = after.split_once("-->").map_or("", |(_, after)| after);
+    }
+    out + rest
+}
+
 /// What the credit in `block` lacks.
 pub fn missing(block: &[u8], writers: &Writers, public: &str, readme: bool) -> Vec<String> {
     let mut joined = String::new();
@@ -122,12 +134,8 @@ pub fn missing(block: &[u8], writers: &Writers, public: &str, readme: bool) -> V
         joined.push(' ');
         joined += &text(&re!(r"^ *(?:>|#+) *").replace(line, b"".as_slice()));
     }
-    // A comment is not read by who reads the page.
-    while let Some((before, rest)) = joined.split_once("<!--") {
-        joined = format!("{before} {}", rest.split_once("-->").map_or("", |(_, after)| after));
-    }
     let shown: String =
-        joined.replace(['*', '`'], "").split([' ', '\t', '\r']).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+        without_comments(&joined).replace(['*', '`'], "").split([' ', '\t', '\r']).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
     let low = shown.to_ascii_lowercase();
     let mut missing: Vec<String> = Vec::new();
     for (word, what) in [
@@ -208,6 +216,23 @@ mod tests {
         {
             assert_eq!(names(text, "Opus 5"), there, "{text}");
         }
+    }
+
+    #[test]
+    fn comments_go_in_one_walk() {
+        for (text, left) in [
+            ("a <!-- b --> c", "a   c"),
+            ("a <!-- b", "a  "),
+            ("a --> b", "a --> b"),
+            ("<!-- a --><!-- b -->c", "  c"),
+            ("a <!-- <!-- b --> c -->", "a   c -->"),
+            ("a <!<!-- x -->-- b -->", "a <! -- b -->"),
+        ] {
+            assert_eq!(without_comments(text), left, "{text}");
+        }
+        // Copied once for each comment, this took minutes; the number below is the text's own size, a million comments.
+        let long = "<!---->".repeat(1_000_000);
+        assert_eq!(without_comments(&long).len(), 1_000_000);
     }
 
     #[test]

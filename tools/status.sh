@@ -86,7 +86,7 @@ roots() { # every repo folder once (see the header), its first path kept
             [ -d "$l" ] || continue
             for b in CLAUDE.md DESIGN.md; do [ -f "$l/$b" ] && printf '%s/%s\n' "$l" "$b"; done
         done
-    } | while IFS= read -r f; do printf '%s\t%s\n' "$(realpath "${f%/*}" | tr '\n' '?')" "${f%/*}"; done \
+    } | while IFS= read -r f; do printf '%s\t%s\n' "$(realpath "${f%/*}" | tr '\n\t' '??')" "${f%/*}"; done \
         | awk -F '\t' '!seen[$1]++ { print $2 }'
 }
 semver_lt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }

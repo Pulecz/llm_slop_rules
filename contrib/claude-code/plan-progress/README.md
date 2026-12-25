@@ -51,6 +51,14 @@ gets `(early: <why>)` on its ticked line, which passes. The handoff asked to ref
 plan runs in one turn, so the call count stands for it. A tick by `sed -i` through Bash is seen only after it ran and is never
 refused: tick with Edit (rule 26).
 
+0.12.0. Three lines for rule 26's two minutes, each after a Bash call, for the model alone: work past twice the step's estimate
+(once a step: name what the plan does not ask for, and drop it); a command that starts a container or a VM, or fetches an
+image for one, while no step of the plan speaks of any (once a step); and ten minutes on a step without an estimate, again
+every ten. None stops a command. A build file that starts a container inside is not seen. A session had made up a check in a
+fresh system, repaired it when it hung, and spent 50 minutes on a step with no estimate. The letter that reported it wanted the
+last line at every call: that is a few hundred tokens a call for as long as the step lasts. The mod's git calls also fetch
+nothing that a partial clone lacks and answer for this repo alone, whatever git's own variables name (auditer's review).
+
 0.11.0. "now" was the first open step of the file, whatever was ticked after it: a refused step that stayed open was shown for
 90 minutes while seven later ones were done, and each of them was charged all the time since it came up, 190.9 minutes
 recorded for 80 of work. The clock now starts again at each tick, so the records add up to the time that passed; they carry

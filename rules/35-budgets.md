@@ -21,18 +21,19 @@ large spills to a disk, never a tmpfs. `docs-check` notes every kill of the last
 machine ran out of memory.
 
 Time and disk: a test suite's time is measured as a whole each time a part is added, and recorded with its
-disk footprint. A run that leaves files (container images, VM disks, build output, caches, downloads, dumps)
-has its footprint measured with `du -x -s -B1` (`podman unshare du` for rootless containers, never a tool's
-own size report alone) before and after the change that adds it; what a run replaces it removes in the same
-change, and a check fails when the leftovers grow. A leak found is removed if this session made it. Else,
-under `[leftovers] report_over` (standard.toml, default 1G) it is not mentioned; over it (`docs-check`
-adds up all scratchpads idle for a day), the report names
-its path and size, and unless a project rule clears it (a build directory with a budget) the owner gets the
-command in chat that turn and an `H-n`. Free space below `[disk_free] note_below`, /tmp in memory past
-`[tmpfs] note_over` (both noted by `docs-check`), this session's scratchpad over `[tmpfs] scratchpad_over`,
-or "No space left on device" is said at once. A POSTMORTEM or journal line is never how the owner learns of
-space a project holds, and the fix for a leak is not done while the leaked bytes remain. A flag copied from
-elsewhere has its cost checked on this host and its reason in a comment beside it.
+disk footprint. A command that can wait for a mirror or a download has a time limit near what it should
+take. A run that leaves files (container images, VM disks, build output, caches, downloads, dumps) has its
+footprint measured with `du -x -s -B1` (`podman unshare du` for rootless containers, never a tool's own size
+report alone) before and after the change that adds it; what a run replaces it removes in the same change,
+and a check fails when the leftovers grow. A leak found is removed if this session made it. Else, under
+`[leftovers] report_over` (standard.toml, default 1G) it is not mentioned; over it (`docs-check` adds up all
+scratchpads idle for a day), the report names its path and size, and unless a project rule clears it (a
+build directory with a budget) the owner gets the command in chat that turn and an `H-n`. Free space below
+`[disk_free] note_below`, /tmp in memory past `[tmpfs] note_over` (both noted by `docs-check`), this
+session's scratchpad over `[tmpfs] scratchpad_over`, or "No space left on device" is said at once. A
+POSTMORTEM or journal line is never how the owner learns of space a project holds, and the fix for a leak is
+not done while the leaked bytes remain. A flag copied from elsewhere has its cost checked on this host and
+its reason in a comment beside it.
 
 ## Why
 A run that leaks is fixed only when its bytes are gone, and a probe without a cap can take the

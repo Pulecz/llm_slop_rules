@@ -182,6 +182,7 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 	@test -f "$(DEST)/CLAUDE.md" || { echo "upgrade: $(DEST)/CLAUDE.md missing" >&2; exit 1; }
 	@sh tools/dest-check.sh upgrade "$(DEST)" CLAUDE.md standard.toml standard.mk standard.just scripts/check-standard.sh \
 		scripts/commit-msg.sh docs/rules.md standard_handoff.md
+	@$(if $(SWITCH),FORCE="$(FORCE)" sh tools/light.sh ready "$(DEST)" "$(SWITCH)")
 	@v=$$(grep -o '^Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v[0-9.]*' "$(DEST)/CLAUDE.md" | grep -o '[0-9][0-9.]*$$'); \
 	test -n "$$v" || { echo "upgrade: no stamp in $(DEST)/CLAUDE.md; pre-1.0 repos use: make adopt ONLY=tooling DEST=..." >&2; exit 1; }; \
 	test "$$v" != "$(VERSION)" || { echo "upgrade: $(DEST) already at $(VERSION)"; exit 0; }; \
@@ -217,11 +218,11 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 	mkdir -p "$(DEST)/scripts" && cp templates/check-standard.sh "$(DEST)/scripts/check-standard.sh" \
 		&& cp templates/commit-msg.sh "$(DEST)/scripts/commit-msg.sh" || exit 1; \
 	mig=$$(sh tools/migrate-settings.sh "$(DEST)" templates/standard.toml) || exit 1; \
-	printf '%s\n' "$$mig" | sh tools/plain.sh; \
+	mig=$$(printf '%s\n' "$$mig" | sh tools/plain.sh); printf '%s\n' "$$mig"; \
 	new=; [ -f "$$rd" ] || new=1; p=code; grep -q '^Standard: .*(profile: research)' "$(DEST)/CLAUDE.md" && p=research; \
 	if [ -n "$$light" ]; then new=; sh tools/light.sh block "$(DEST)" || exit 1; \
 	else sh tools/rules-doc.sh "$$rd" "$$p" "$(DEST)/standard.toml" || exit 1; fi; \
-	test -z "$$new" || echo "upgrade: wrote $$rd, the adopted rules' full text; CLAUDE.md's rule blocks become one" \
+	test -z "$$new" || [ "$(SWITCH)" = light ] || echo "upgrade: wrote $$rd, the adopted rules' full text; CLAUDE.md's rule blocks become one" \
 		"line each, as in the template (rule 42); standard_handoff.md says how"; \
 	if [ -f "$(DEST)/standard.mk" ] || { [ ! -e "$(DEST)/justfile" ] && [ ! -e "$(DEST)/Justfile" ]; }; then \
 		cp templates/standard.mk "$(DEST)/standard.mk" || exit 1; fi; \
@@ -229,14 +230,14 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 		cp templates/standard.just "$(DEST)/standard.just" || exit 1; fi; \
 	hk=$$(cd "$(DEST)" && sh "$(CURDIR)/templates/check-standard.sh" --hook renew) \
 		|| { echo "upgrade: the hooks were not renewed (above)" >&2; exit 1; }; \
-	hk=$$(printf '%s\n' "$$hk" | sed 's/^/upgrade: /'); \
+	hk=$$(printf '%s\n' "$$hk" | sed 's/^/upgrade: /' | sh tools/plain.sh); \
 	n=$$(mktemp); c="$(DEST)/CLAUDE.md"; \
 	sed -E 's/^(Standard: (llm_vibecoding_standard|llm_slop_rules) v)[0-9.]*/\1$(VERSION)/' "$$c" \
 		> "$$n" && cat "$$n" > "$$c"; rm -f "$$n"; \
 	grep -qE '^Standard: (llm_vibecoding_standard|llm_slop_rules) v$(subst .,\.,$(VERSION))([^0-9.]|$$)' "$$c" \
 		|| { echo "upgrade: tooling refreshed, but the stamp in $$c does not read v$(VERSION); set it by hand" >&2; \
 			exit 1; }; \
-	printf '%s\n%s\n' "$$df" "$$hk" | sh tools/plain.sh; \
+	df=$$(printf '%s\n' "$$df" | sh tools/plain.sh); printf '%s\n%s\n' "$$df" "$$hk"; \
 	held=no; [ ! -f "$(DEST)/standard_handoff.md" ] || held=$$(sh tools/held.sh "$(DEST)" standard_handoff.md); \
 	if [ "$$held" = yes ]; then \
 		echo "upgrade: standard_handoff.md is tracked by git there, so it came with a commit (rule 24): nothing noted in it" >&2; \
@@ -255,8 +256,8 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 		"$(DEST)/Justfile" || echo "upgrade: note: no build file here includes standard.mk or imports standard.just;" \
 		"nothing runs the tooling until one does" >&2; \
 	echo "upgrade: $(DEST) $$v -> $(VERSION) (tooling refreshed, stamp bumped;" \
-		"$$([ -n "$$light" ] && echo 'light: nothing left to do but the commit)' || echo 'template text in docs is yours to merge)')"
-	@$(if $(SWITCH),FORCE="$(FORCE)" sh tools/light.sh switch "$(DEST)" "$(SWITCH)")
+		"$$({ [ -n "$$light" ] || [ "$(SWITCH)" = light ]; } && echo 'light: nothing left to do but the commit)' || echo 'template text in docs is yours to merge)')"
+	@$(if $(SWITCH),LIGHT_READY=1 FORCE="$(FORCE)" sh tools/light.sh switch "$(DEST)" "$(SWITCH)")
 
 selftest: ## run every check against planted fixtures in a temp dir (needs git, make)
 	@sh tools/selftest.sh

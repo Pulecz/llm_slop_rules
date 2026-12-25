@@ -50,8 +50,8 @@ before the work a rule names (`grep -n 'rule:N -->' docs/rules.md` says where; o
 - **24.** Work for another repo travels as `<source>_handoff.md`, nothing else.
 - **25.** Never kill a process by name or pattern.
 - **26.** Every plan step carries an estimate in minutes, and an overrun is said, never a stop. Calibration
-  (2026-12-25, claude-opus-5-6, 1506 steps): a step takes a median 0.40 of its estimate, a step dominated by host commands 0.80.
-- **27.** No first-person authorship for the owner.
+  (2026-12-25, claude-opus-5-6, 1677 steps): a step takes a median 0.39 of its estimate, a step dominated by host commands 0.73.
+- **27.** No first-person authorship for the owner, and no quote they never wrote.
 - **28.** A failure that reached a person or did damage is written down.
 - **29.** A choice offered to the owner argues against every option.
 - **30.** A TASKS row is one result, at most L, and a row that outgrows it is split.
