@@ -1,4 +1,4 @@
-# How the git site that is this repo's home shows it: who wrote it, and where its issues are.
+# How the git site that is this repo's home shows it: who wrote it, where its issues are, and where the same code is too.
 
 [provenance]
 design = "llm"
@@ -7,3 +7,6 @@ text = "Vibecoded: pulec had it written by Claude, following this standard itsel
 
 [issues]
 url = "https://github.com/Pulecz/llm_slop_rules/issues"
+
+[mirror]
+url = "https://github.com/Pulecz/llm_slop_rules"

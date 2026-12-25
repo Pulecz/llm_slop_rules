@@ -288,8 +288,8 @@ The closest tools, each by its own goals (the survey of 2026-09-10, DESIGN D-011
 - auditer, published as fuguhiki (https://git.pulec.foo/fuguhiki): the security audit the pre-commit
   hook runs as a fast pass when configured.
 - bench_kit (https://git.pulec.foo/bench_kit): benchmarks run for other repos, the `B-n` of rule 16.
-- llm_lessons_learned (https://git.pulec.foo/llm_lessons_learned), next to be released: what agents got wrong per
-  language (Python, Rust, Go, shell, web, terminal and desktop interfaces, Godot), each as a rule with its reason and code.
+- llm_lessons_learned (https://git.pulec.foo/llm_lessons_learned): what agents got wrong per language (Python, Rust,
+  Go, shell, web, terminal and desktop interfaces, Godot), each as a rule with its reason and code.
 - To be released: reeve (a dashboard of many repos).
 - caveman (https://github.com/JuliusBrussee/caveman), terse replies for the agent. We use it for
   the narration between tool calls and keep what the human reads in plain sentences (rule 33).
