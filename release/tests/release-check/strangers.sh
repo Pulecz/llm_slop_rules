@@ -104,13 +104,21 @@ printf 'accept\tmail\tb.md\t1\truled\n' > .release-check; commit ruling; run --o
 has "--rev: HEAD's row rules it" "private data: 0 FAIL, .* 1 accepted"
 run --rev theirs --next theirs .; is "--rev with --next: usage error" "$st" 2
 
-# --- A contributor signs with a name of their own, and only where a merge brought the commit in.
+# --- A contributor signs with a name of their own, once a row lets them in, and only where a merge brought the commit in.
 as() { who=$1; shift; GIT_AUTHOR_NAME="${who% <*}" GIT_COMMITTER_NAME="${who% <*}" GIT_AUTHOR_EMAIL="${who##*<}" \
     GIT_COMMITTER_EMAIL="${who##*<}" GIT_AUTHOR_DATE='2026-01-02T10:00:00+0530' GIT_COMMITTER_DATE='2026-01-02T10:00:00+0530' "$@"; }
 ada='Ada <7+ada@users.noreply.github.com'
 repo guest; git checkout -q -b ada; echo a > ada.md; git add -A; as "$ada" git commit -q -m theirs; git checkout -q main
 run --only identity .; is "a contributor's commit on a branch that is not merged fails" "$st $(grep -c '^FAIL' "$dir/out")" "1 4"
-run --only identity --rev ada .; is "--rev: before its merge it passes" "$st" 0
+run --only identity --rev ada .; is "--rev: somebody new fails once" "$st $(grep -c '^FAIL' "$dir/out")" "1 1"
+id=$(git rev-parse --short=12 ada); has "  with the row to add" "FAIL identity author $id: somebody new, .* contributor<TAB>$id<TAB><why>"
+printf 'contributor\t0123456789ab\tnobody\n' > .release-check; commit nobody; run --only identity --rev ada .
+has "a row for a commit that is not there fails" "FAIL identity \.release-check: the contributor row's 0123456789ab is no commit here"
+git checkout -q ada; printf 'contributor\t%s\tmyself\n' "$id" > .release-check; git add -A; as "$ada" git commit -q -m mine
+git checkout -q main; run --only identity --rev ada .; has "a row the contributor brings lets nobody in" "FAIL identity author $id: .*"
+git branch -q -f ada "$id"
+printf 'contributor\t%s\ta fix\n' "$id" > .release-check; commit row
+run --only identity --rev ada .; is "--rev: with the row it passes before its merge" "$st" 0
 has "  and is listed once" "LIST identity author [0-9a-f]+: a contributor's, by a merge"; has "  and counted" "identity: 0 FAIL, 1 LIST"
 run --only identity --next ada .; is "--next: as one's own it fails" "$st" 1
 git merge -q --no-ff -m merge ada; run --only private-data,identity .; is "after its merge it passes" "$st" 0
@@ -123,15 +131,24 @@ n=0; for own in 'pubname <9+other@users.noreply.github.com' 'PubName <9+other@us
     'Else <pubhandle@users.noreply.github.com' 'Else <7+PUBHANDLE@users.noreply.github.com' 'Zorblax <9+other@users.noreply.github.com' \
     'Fixture Owner <9+other@users.noreply.github.com' 'Else <owner@fixturebox.test' 'Else <root@fixturebox'; do
     n=$((n + 1)); repo "own$n"; git checkout -q -b old; echo a > old.md; git add -A; as "$own" git commit -q -m old; git checkout -q main
+    printf 'contributor\t%s\tan old name\n' "$(git rev-parse old)" > .release-check; commit row
     git merge -q --no-ff -m merge old; run --only identity .
     is "the owner under an old name fails, a merge or not ($n)" "$st $(grep -c '^FAIL' "$dir/out")" "1 4"
 done
 repo ownzone; git checkout -q -b zone; echo a > z.md; git add -A
 GIT_AUTHOR_DATE='2026-01-02T10:00:00+0530' git commit -q -m zone; git checkout -q main; git merge -q --no-ff -m merge zone
 run --only identity .; is "the owner's own offset in a merged commit fails" "$st $(grep '^FAIL' "$dir/out" | cut -d' ' -f1-3)" "1 FAIL offset author"
-repo real; git checkout -q -b ada; echo a > ada.md; git add -A; as 'Ada <ada@people.test' git commit -q -m theirs; git checkout -q main
+repo real; git checkout -q -b ada; echo a > ada.md; git add -A
+as 'Ada <ada@people.test' git commit -q -m theirs -m 'Signed-off-by: Ada <Ada@people.test>'; git checkout -q main
 run --only private-data,identity --rev ada .; has "a contributor's real address is private data" "FAIL mail author $H"
-has "  and no fault of the identity" "identity: 0 FAIL, 1 LIST"
+has "  in the sign-off too" "FAIL mail message $H:3"
+printf 'contributor\t%s\ta fix, their address is theirs to show\n' "$(git rev-parse ada)" > .release-check; commit row
+run --only private-data,identity --rev ada .; is "  until a row lets them in" "$st" 0
+git merge -q --no-ff -m merge ada; run --only private-data,identity .; is "  and after the merge" "$st" 0
+git checkout -q -b more; echo 'ada@people.test' > more.md; git add -A
+as 'Ada <ada@people.test' git commit -q -m 'ask ada@people.test' -m 'Reviewed-by: Bob <bob@people.test>'; git checkout -q main
+run --only private-data --rev more .; has "the row is for who signs, not for a file" "FAIL mail tree more\.md:1"
+has "  not for a message" "FAIL mail message $H:1"; has "  and for nobody else" "FAIL mail message $H:3"
 
 # --- What a merge itself brings is read.
 repo merge; mark=$(git rev-parse HEAD); printf 'read-through\t%s\t2026-01-03\n' "$mark" > .release-check; commit record

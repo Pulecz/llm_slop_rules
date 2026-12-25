@@ -17,14 +17,13 @@ before you open anything.
 - Feedback on a rule is the most useful issue: which rule, whether it helped, hurt or never
   applied in your project, and one line on what happened. The rules here were kept or dropped on
   exactly such lines.
-- Report on zabagit: https://git.pulec.foo/llm_slop_rules/issue-new.html. GitHub holds a mirror only: an issue
-  opened there is read, and one that is accepted is copied to zabagit by hand; a pull request there is merged on zabagit,
-  your commits kept, and shows as merged when the mirror follows.
+- Report on GitHub: https://github.com/Pulecz/llm_slop_rules/issues. Send a change as a pull request there: it is merged
+  with your commits kept, and shows as merged once the next push is out.
 - One problem per issue: what you did, what happened, what you expected, `cat VERSION` in your
   clone (or the `Standard:` line of your CLAUDE.md), your Arch version, and your agent and its
   version (Claude Code, Codex, ...).
 - Written with an LLM? Say so, and check that it is true before you send it.
-- A security problem: read `SECURITY.md` before you report it; it may ask for a private report.
+- A security problem never goes into a public issue: `SECURITY.md` names the private form.
 - Before a PR, claim the issue ("working on this"); one PR per issue.
 
 ## Pull requests: the baseline for everyone, human or agent

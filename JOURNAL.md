@@ -6,6 +6,7 @@ is in the private standard; this journal starts with the public cut.
 ## Index (newest first)
 | #    | date       | title | commits | decisions |
 |------|------------|-------|---------|-----------|
+| 0015 | 2026-12-25 | The sixteenth cut, 2.41.0: a third review's 15 findings closed, one place for issues, a row for each contributor | this | D-039, D-040 |
 | 0014 | 2026-12-25 | The fifteenth cut, 2.40.0: a light version, what both cost in numbers, a second review's 25 findings closed | this | D-037, D-038 |
 | 0013 | 2026-12-24 | The fourteenth cut, 2.39.0: a review's findings closed, scrub-history in Rust, an optional memory cap | this | D-036 |
 | 0012 | 2026-12-23 | The thirteenth cut, 2.38.0: release-check is a program in Rust | this | D-035 |

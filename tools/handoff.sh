@@ -137,6 +137,10 @@ while IFS="$TAB" read -r d kind why; do
         fi
         if grep -q '^Standard: .*(profile: light)$' "$d/CLAUDE.md" 2>/dev/null; then
             light=$((light + 1))
+            # `make` reads a `$` in it once more, and a double quote ends the recipe's (2.41.0, auditer's review).
+            case $d in *[\$\`\"\\]*)
+                echo "handoff: light, no letter and no command for $d: \$, a backtick, \" or \\ in a folder's name; rename it"
+                continue ;; esac
             echo "handoff: light, no letter; one command: make -C '$(realpath "$kit" | sed "s/'/'\\\\''/g")'" \
                 "upgrade DEST='$(printf '%s' "$d" | sed "s/'/'\\\\''/g")'"
             continue
@@ -150,11 +154,16 @@ while IFS="$TAB" read -r d kind why; do
     fi
     if [ -z "$outdir" ] && [ -e "$out" ]; then
         # A handoff is never committed (rule 24): one that git tracks came with somebody's commit, whatever it says.
-        if gitr -C "$d" ls-files --error-unmatch -- standard_handoff.md > /dev/null 2>&1; then
-            foreign=$((foreign + 1))
-            echo "handoff: $out is tracked by git there, so it came with a commit: left alone, and not to be followed" >&2
-            continue
-        fi
+        case $(sh "$HERE/tools/held.sh" "$d" standard_handoff.md) in
+            no) ;;
+            yes)
+                foreign=$((foreign + 1))
+                echo "handoff: $out is tracked by git there, so it came with a commit: left alone, and not to be followed" >&2
+                continue ;;
+            *)
+                foreign=$((foreign + 1)); echo "handoff: git cannot say whether $out came with a commit: left alone" >&2
+                continue ;;
+        esac
         h=$(head -n 1 "$out")
         case "$h" in
             "$HEAD1$v -> $CUR ("*) kept=$((kept + 1)); echo "handoff: $out is current, kept"; continue ;;

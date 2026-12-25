@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://git.pulec.foo/llm_slop_rules/issue-new.html
+    about: Report it privately here, never as a public issue.

@@ -17,15 +17,19 @@ fn brought(run: &Run) -> Result<HashSet<Vec<u8>>, Fail> {
 }
 
 /// Every author, committer and tagger is the clone's public address, at +0000. Once per value. In a commit that a merge
-/// brought in it may be somebody else, at an offset of their own: listed, not failed, unless it is the owner after all.
+/// brought in it may be somebody else, at an offset of their own, once a `contributor` row lets them in: an address
+/// nobody has looked at can be an old one of the owner's that is on no list. The owner's own names fail with a row too.
 pub fn identity(run: &mut Run) -> Result<(), Fail> {
-    let (before, mut listed) = (run.out.fails, HashSet::new());
+    let (before, mut listed, mut guests) = (run.out.fails, HashSet::new(), 0);
     let mail = if run.public.mail.is_empty() { "unset".to_string() } else { run.public.mail.clone() };
     if run.has_commits {
         // Between the fields the one byte no address can hold.
         let format = "--format=%H%x00%h%x00%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd";
         let log = run.git.read(&run.revisions(&["log", "--reverse", "--date=format:%z", format]))?;
-        let brought = brought(run)?;
+        let (brought, known) = (brought(run)?, run.contributors()?);
+        for commit in &known.unknown {
+            run.out.say("FAIL", "identity", &format!(".release-check: the contributor row's {commit} is no commit here"));
+        }
         let mut seen = HashSet::new();
         for line in lines(&log) {
             let fields: Vec<&[u8]> = line.split(|b| *b == 0).collect();
@@ -36,8 +40,18 @@ pub fn identity(run: &mut Run) -> Result<(), Fail> {
                 [("author", author, author_mail, authored), ("committer", committer, committer_mail, committed)]
             {
                 if address != mail.as_bytes() && brought.contains(id) && !run.is_owner(name, address) {
-                    if listed.insert(address.to_vec()) {
-                        run.out.say("LIST", "identity", &format!("{role} {}: a contributor's, by a merge", text(short)));
+                    let short = text(short);
+                    match (listed.insert(address.to_vec()), known.has(address)) {
+                        (false, _) => {}
+                        (true, true) => {
+                            guests += 1;
+                            run.out.say("LIST", "identity", &format!("{role} {short}: a contributor's, by a merge"));
+                        }
+                        (true, false) => {
+                            let what = "somebody new, by a merge: look who it is, and if it is no old name of yours, add the row";
+                            let row = format!("contributor<TAB>{short}<TAB><why>");
+                            run.out.say("FAIL", "identity", &format!("{role} {short}: {what} {row}"));
+                        }
                     }
                     continue;
                 }
@@ -60,7 +74,7 @@ pub fn identity(run: &mut Run) -> Result<(), Fail> {
             run.out.say("FAIL", "offset", &format!("tagger {name}"));
         }
     }
-    run.out.line(&format!("identity: {} FAIL, {} LIST", run.out.fails - before, listed.len()));
+    run.out.line(&format!("identity: {} FAIL, {guests} LIST", run.out.fails - before));
     Ok(())
 }
 

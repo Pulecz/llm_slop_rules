@@ -2101,6 +2101,12 @@ hits = pt.ticked_by_sed("sed '"'"'s/- \\[ \\] \\([1-99999999]\\)/x/'"'"' plan")
 assert 0 < len(hits) <= 1001, len(hits)' "$HERE/tools/research/plan_timing.py"
 
 # 2.40.0: the calibration counts the model used most lately, and all of them while that one has few steps
+mkdir "$T/store"; printf '{"steps":[%s,%s,%s]}\n' '{"at":"a","model":"m","n":1,"est":10,"work":90,"wait":0,"host":0}' \
+    '{"form":2,"at":"b","model":"m","n":1,"est":10,"work":4,"wait":0,"host":1}' \
+    '{"form":2,"at":"c","model":"m","n":2,"est":20,"work":8,"wait":0,"host":1}' > "$T/store/plan-progress_x.json"
+expect ok "plan_timing --from-mod" -- python -I -B "$HERE/tools/research/plan_timing.py" --from-mod --store "$T/store"
+grep -q '^mod records: 2 ticks, 3 steps; 1 ticks before 0.11.0 left out$' "$T/out" && grep -q '^m  .* 0.400 ' "$T/out" \
+    || { echo "FAIL plan_timing: a record of the old clock counts"; bad=1; }
 expect ok "plan_timing: the calibration is the lately used model's" -- python -I -B -c 'import importlib.util, sys
 spec = importlib.util.spec_from_file_location("pt", sys.argv[1]); pt = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pt)
@@ -2319,6 +2325,138 @@ expect ok "light: make handoff" -- hand_light
 grep -qF "one command: make -C '$(realpath "$HERE")' upgrade DEST='$L/play/it'\\''s; true'" "$T/out" \
     && [ ! -e "$Q/standard_handoff.md" ] \
     || { echo "FAIL light: the command, or a letter was written"; bad=1; }
+
+# 79. 2.41.0, auditer's third read. An error of git is no answer; a folder's name is no command; a file goes where a file
+# is; the hooks of other repos stay as they are; a refused commit says why.
+U="$T/g79"; mkdir -p "$U/play"; fresh "$U/r"; git -C "$U/r" add . && git -C "$U/r" commit -qnm x
+for h in -n :x '[a]' planted; do echo 'run this' > "$U/r/${h}_handoff.md"; done
+git -C "$U/r" --literal-pathspecs add -f -- ./-n_handoff.md ./:x_handoff.md './[a]_handoff.md' ./planted_handoff.md
+git -C "$U/r" commit -qnm 'four handoffs'; echo work > "$U/r/own_handoff.md"; echo odd > "$U/r/a\$(b)_handoff.md"
+expect ok "make start beside handoffs that came with a commit" -- make -s -C "$U/r" start
+[ "$(grep -c '^HANDOFF .*: git holds it, so it came with a commit' "$T/out")" = 4 ] \
+    && [ "$(grep 'apply it before' "$T/out")" = "HANDOFF own_handoff.md: apply it before other work" ] \
+    && grep -qF 'HANDOFF a$(b)_handoff.md: git cannot say' "$T/out" || { echo "FAIL make start: which one is work"; bad=1; }
+expect fail "docs-check: the same four fail" -- chk "$U/r" X=1
+[ "$(grep -c '_handoff.md is tracked by git' "$T/out")" = 4 ] || { echo "FAIL docs-check: four of them"; bad=1; }
+git -C "$U/r" rm -q --cached -- ./-n_handoff.md ./:x_handoff.md './[[]a]_handoff.md' ./planted_handoff.md
+mkdir "$U/aside"; mv "$U/r"/*_handoff.md "$U/aside/"; git -C "$U/r" commit -qnm 'and gone'
+echo work > "$U/r/own_handoff.md"; cp "$U/r/.git/index" "$U/index"; echo broken > "$U/r/.git/index"
+expect ok "make start where git fails" -- make -s -C "$U/r" start
+grep -q '^HANDOFF own_handoff.md: git cannot say where it came from' "$T/out" && ! grep -q 'apply it before' "$T/out" \
+    || { echo "FAIL make start took an error for a no"; bad=1; }
+for a in "yes $U/aside" "no $U/r" "unknown $U/r"; do
+    case $a in yes*) git init -q "$U/aside"; git -C "$U/aside" add -f planted_handoff.md; f=planted_handoff.md ;;
+        no*) cp "$U/index" "$U/r/.git/index"; f=own_handoff.md ;; *) echo broken > "$U/r/.git/index" ;; esac
+    expect ok "held: ${a%% *}" -- sh "$HERE/tools/held.sh" "${a#* }" "$f"
+    grep -qx "${a%% *}" "$T/out" || { echo "FAIL held.sh says $(cat "$T/out")"; bad=1; }
+done
+expect ok "held: no git at all" -- env GIT_DIR="$U/aside/.git" sh "$HERE/tools/held.sh" "$T/elsewhere" planted_handoff.md
+grep -qx no "$T/out" || { echo "FAIL held.sh asked the repo GIT_DIR names"; bad=1; }
+# The upgrade, and make handoff, over a letter of which git says nothing: not a line is added to it.
+stamp79() { inplace "$1/CLAUDE.md" sed "s/^\\(Standard: [a-z_]* v\\)[0-9.]*/\\1$2/"; }
+stamp79 "$U/r" 2.0.0; echo '# Handoff: of somebody' > "$U/r/standard_handoff.md"; mv "$U/r" "$U/play/r"
+expect ok "make handoff where git fails" -- env PLAYGROUND="$U/play" sh "$HERE/tools/handoff.sh"
+grep -q 'git cannot say whether .*/r/standard_handoff.md came with a commit: left alone' "$T/out" \
+    || { echo "FAIL make handoff took an error for a no"; bad=1; }
+expect ok "upgrade where git fails" -- lt upgrade DEST="$U/play/r" FORCE=1
+grep -q 'git cannot say whether standard_handoff.md there' "$T/out" \
+    && [ "$(cat "$U/play/r/standard_handoff.md")" = '# Handoff: of somebody' ] || { echo "FAIL upgrade noted in it"; bad=1; }
+mv "$U/play/r" "$U/r"; cp "$U/index" "$U/r/.git/index"; mv "$U/r/standard_handoff.md" "$U/aside/"
+
+# A folder's name with a command in it, for make and for the shell; none runs, none is printed.
+for c in "\$(shell touch $U/ran-make)" "\$(touch $U/ran-shell)" "\`touch $U/ran-tick\`" 'a"b' 'a\b'; do
+    for how in "adopt" "adopt PROFILE=light" "upgrade" "help"; do
+        # shellcheck disable=SC2086
+        expect fail "DEST=...$(printf %s "$c" | cut -c1-9): $how" -- lt $how DEST="$U/$c"
+        grep -q 'DEST holds a' "$T/out" || { echo "FAIL refused for another reason"; bad=1; }
+    done
+done
+odd="$U/play/\$(shell touch ran-hand)"; mkdir -p "$odd/sub"; git init -q "$odd"
+cp "$L/own/CLAUDE.md" "$odd/"; stamp79 "$odd" 2.0.0
+expect ok "make handoff: a light repo in a folder with a command for a name" -- \
+    sh -c 'cd "$1" && PLAYGROUND=play sh "$2"' - "$U" "$HERE/tools/handoff.sh"
+grep -q 'no command for ' "$T/out" && ! grep -q 'one command: ' "$T/out" || { echo "FAIL handoff printed a command"; bad=1; }
+expect fail "light: adopt in a folder below it" -- sh -c 'cd "$1" && sh "$2" adopt sub' - "$odd" "$HERE/tools/light.sh"
+(cd "$U" && ls ran-* "$HERE"/ran-* 2> /dev/null) && { echo "FAIL a folder's name was run"; bad=1; }
+
+# A folder where a file belongs, and a file where a folder does: nothing is written, the stamp stays.
+stamp79 "$U/r" 2.0.0
+for p in scripts/check-standard.sh scripts/commit-msg.sh standard.mk standard.just scripts; do
+    [ ! -e "$U/r/$p" ] || mv "$U/r/$p" "$U/was"
+    if [ "$p" = scripts ]; then echo x > "$U/r/$p"; why='is no folder'; else mkdir -p "$U/r/$p"; why='is no file'; fi
+    expect fail "upgrade: $p $why" -- lt upgrade DEST="$U/r" FORCE=1
+    grep -q "refusing: $p $why, and one belongs there" "$T/out" && grep -q ' v2\.0\.0' "$U/r/CLAUDE.md" \
+        && { [ -f "$U/r/$p" ] || [ -z "$(ls -A "$U/r/$p")" ]; } || { echo "FAIL upgrade wrote into it"; bad=1; }
+    mv "$U/r/$p" "$U/aside/$(basename "$p").odd"; [ ! -e "$U/was" ] || mv "$U/was" "$U/r/$p"
+done
+
+# A tab parts the columns of the tools' lists: a name with two of them led to the folder written between them.
+mkdir -p "$U/tab/$(printf 'x\telsewhere\ty')" "$U/tab/fine" "$U/elsewhere"
+printf 'Standard: llm_slop_rules v1.0.0\n' | tee "$U/tab/fine/CLAUDE.md" "$U/elsewhere/CLAUDE.md" \
+    > "$U/tab/$(printf 'x\telsewhere\ty')/CLAUDE.md"
+for m in --paths --behind; do
+    expect ok "status $m: a folder with a tab in its name" -- \
+        sh -c 'cd "$1" && PLAYGROUND=$1/tab sh "$2" "$3"' - "$U" "$HERE/tools/status.sh" $m
+    grep -q '/fine' "$T/out" && ! grep -q 'elsewhere\|/x' "$T/out" || { echo "FAIL a part of a name in the list"; bad=1; }
+done
+
+# The hooks' folder is another one: by core.hooksPath, by a link; a folder in the repo and a linked worktree are fine.
+expect ok "hook: its own folder" -- make -s -C "$U/r" hook
+mkdir "$U/shared"; for h in pre-commit commit-msg; do sed 's/^want=.*/want=other/' "$U/r/.git/hooks/$h" > "$U/shared/$h"; done
+cp -R "$U/shared" "$U/shared.was"; same79() { diff -r "$U/shared" "$U/shared.was" > /dev/null; }
+git -C "$U/r" config core.hooksPath "$U/shared"
+expect fail "hook: core.hooksPath leads out of the repo" -- make -s -C "$U/r" hook
+grep -q 'outside it, so nothing was written there' "$T/out" && same79 || { echo "FAIL hook wrote there"; bad=1; }
+expect ok "upgrade: and goes on beside it" -- lt upgrade DEST="$U/r" FORCE=1
+grep -q 'outside it, so nothing was written there' "$T/out" && same79 || { echo "FAIL upgrade renewed them"; bad=1; }
+git -C "$U/r" config --unset core.hooksPath; mv "$U/r/.git/hooks" "$U/aside/hooks"; ln -s "$U/shared" "$U/r/.git/hooks"
+expect fail "hook: a link leads out of it" -- make -s -C "$U/r" hook
+same79 || { echo "FAIL hook wrote through the link"; bad=1; }
+mv "$U/r/.git/hooks" "$U/aside/hooks.link"; git -C "$U/r" config core.hooksPath .githooks
+expect ok "hook: a folder in the repo" -- make -s -C "$U/r" hook
+[ -x "$U/r/.githooks/pre-commit" ] || { echo "FAIL no hook in .githooks"; bad=1; }
+git -C "$U/r" config --unset core.hooksPath; git -C "$U/r" worktree add -q "$U/tree" HEAD
+expect ok "hook: from a linked worktree" -- make -s -C "$U/tree" hook
+[ -x "$U/r/.git/hooks/pre-commit" ] || { echo "FAIL no hook from a worktree"; bad=1; }
+
+# Light: the hook says why it refuses.
+git init -q "$U/light"; git -C "$U/light" config user.email t@t; git -C "$U/light" config user.name t
+expect ok "light: adopt for the hook" -- lt adopt PROFILE=light DEST="$U/light"
+awk 'BEGIN { printf "\n"; for (i = 0; i < 40; i++) printf "word "; print "" }' >> "$U/light/DESIGN.md"
+git -C "$U/light" add .
+expect fail "light: a broken document stops the commit" -- git -C "$U/light" commit -qm x
+grep -q 'DESIGN.md:[0-9]*: 200 cols' "$T/out" && grep -q '^check: lines over' "$T/out" && ! grep -q '^check: note' "$T/out" \
+    || { echo "FAIL light: refused without a word"; bad=1; }
+
+# A settings file on one line: what is between the brackets of `deny` is refused, the hook behind it is used.
+mkdir -p "$U/light/.claude"
+s79() { printf '%s\n' "$1" > "$U/light/.claude/settings.local.json"; git -C "$U/light" add -f .claude; }
+s79 '{"permissions":{"deny":["Bash(pkill *)","Bash(x])","Bash(killall:*)"]},"hooks":{"a":"echo"}}'
+sed '$d' "$U/light/DESIGN.md" > "$U/d" && cat "$U/d" > "$U/light/DESIGN.md"; allrules "$U/light"
+expect ok "a settings file on one line that refuses pkill" -- chk "$U/light" X=1
+s79 '{"permissions":{"deny":["Bash(pkill *)","Bash(x])"]},"hooks":{"a":"pkill foot"}}'
+expect fail "and one that runs it behind the list" -- chk "$U/light" X=1
+grep -q 'settings.local.json:1: kill by process name' "$T/out" || { echo "FAIL not the kill"; bad=1; }
+s79 '{"hooks":{"a":"killall foot"},"permissions":{"ask":["Bash(pkill *)"]}}'
+expect fail "or before it" -- chk "$U/light" X=1
+
+# Text of the other repo that goes to the screen: a heading, the first target of its Makefile.
+printf '\n## a %s[2J heading\n\n| T-901 | open | S | x | y | z |\n' "$esc" >> "$U/light/TASKS.md"
+expect ok "progress: a heading with an escape in it" -- make -s -C "$U/light" progress
+grep -qF 'a ?[2J heading' "$T/out" && ! grep -qF "$esc" "$T/out" || { echo "FAIL progress printed it"; bad=1; }
+mkdir "$U/goal"; printf '.DEFAULT_GOAL := a%s[2Jb\nall:\n\ttrue\n' "$esc" > "$U/goal/Makefile"
+expect ok "adopt: a default goal with an escape in it" -- lt adopt DEST="$U/goal"
+grep -qF "runs 'a?[2Jb'" "$T/out" && ! grep -qF "$esc" "$T/out" || { echo "FAIL adopt printed it"; bad=1; }
+
+# Light's block ends at one line for all who look: another one that only begins like it is text.
+cp "$U/light/CLAUDE.md" "$U/block"
+awk '/^<!-- \/standard: / { print "<!-- /standard: abc --> and more" } { print }' "$U/block" > "$U/light/CLAUDE.md"
+s=$(sed -n '/^<!-- standard: light; /,$p' "$U/light/CLAUDE.md" | awk '/^<!-- \/standard: [0-9a-f]* -->$/ { exit } { print }' \
+    | sha256sum | cut -c 1-12)
+inplace "$U/light/CLAUDE.md" sed "s/^<!-- \\/standard: [0-9a-f]* -->\$/<!-- \\/standard: $s -->/"
+expect ok "light: verify reads on to the block's last line" -- sh "$HERE/tools/light.sh" verify "$U/light"
+expect ok "light: and the block is replaced up to it" -- sh "$HERE/tools/light.sh" block "$U/light"
+cmp -s "$U/light/CLAUDE.md" "$U/block" || { echo "FAIL light: a part of the old block stayed"; bad=1; }
 
 # 2.35.0: docs-check without rule 25 left two files a run, 374 of them in one /tmp before anyone looked.
 expect ok "no script under test leaves a temporary file" -- \

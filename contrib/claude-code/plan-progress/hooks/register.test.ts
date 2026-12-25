@@ -3,8 +3,8 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import {
   afterEdit, applyCheckpoint, asEntry, bar, behindText, checkpointBlock, composeText, doneWhenOf, estimateOf, isGitCommit,
-  itemsOf, medianOf, nudgeText, openStepsOf, parse, planKey, semverLt, stampOf, standardDirOf, tickedBy, tickNote,
-  tickRefusal, timing,
+  gitRead, itemsOf, medianOf, nudgeText, openStepsOf, parse, planKey, semverLt, shortHead, stampOf, standardDirOf,
+  tickedBy, tickNote, tickRefusal, timing,
 } from './register'
 
 test('parse counts ticked and open steps and names the next one', async () => {
@@ -24,6 +24,62 @@ test('parse counts ticked and open steps and names the next one', async () => {
   expect(p.estimate).toBe(null)
 })
 
+// 0.11.0, an adopter's report: a refused step stays open in its place, and later ones go on.
+test('now is the step that is worked on, and a step left open behind it is named as waiting', async () => {
+  const plan = (marks: string): string => [...marks].map((m, i) => `- [${m}] ${i + 1}. step (~${i + 1} min)`).join('\n')
+  const at = (marks: string): [string | null, number, string | null] => {
+    const p = parse(plan(marks))
+    return [p.now, p.waiting, p.waitingHead]
+  }
+  expect(at('xxx xx  ')).toEqual(['7. step (~7 min)', 1, '4. step'])
+  expect(parse(plan('xxx xx  ')).estimate).toBe(7)
+  expect(at('xxx     ')).toEqual(['4. step (~4 min)', 0, null])
+  expect(at('x  xx')).toEqual(['2. step (~2 min)', 1, '3. step'])
+  expect(at('xxx xx >')).toEqual(['8. step (~8 min)', 2, '4. step'])
+  expect(at('xxx>xx  ')).toEqual(['4. step (~4 min)', 0, null])
+  expect(at('xxxx')).toEqual([null, 0, null])
+  expect(parse(plan('x>  ')).total).toBe(4)
+  expect(shortHead('TASK 1572: the shader for the rain on the windscreen (~25 min)')).toBe('TASK 1572: the shader for the ...')
+  const said = composeText({ path: '/p.md', ...parse(plan('xxx xx  ')) })
+  expect(said.includes('done 5 of 8, 1 waiting: 4. step, now: 7. step (~7 min).')).toBe(true)
+  const block = checkpointBlock(plan('xxx xx  '), { date: 'A', commit: null })
+  expect(block.includes('done 5 of 8; 1 waiting: 4. step; now: 7. step')).toBe(true)
+})
+
+// The times are those of the report: 2.7, 5.6 and 2.3 minutes, which 0.10.0 recorded as 11.0, 16.6 and 18.9.
+test('the records of three ticks behind an open step add up to the time that passed', async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  const steps = ['1572', '1573', '1574', '1575', '1576']
+  let done = ['1573']
+  const kept: Record<string, unknown> = { 'plan:/proj': { path: '/plans/p.md', session: 'S1' } }
+  on('store.get', async ($, e) => ({ value: kept[(e as { key: string }).key] }))
+  on('store.set', async ($, e) => {
+    const { key, value } = e as { key: string; value: unknown }
+    kept[key] = value
+    return { value: undefined }
+  })
+  on('session.root', async () => ({ value: '/proj' }))
+  on('session.id', async () => ({ value: 'S1' }))
+  on('session.model', async () => ({ value: 'claude-test' }))
+  on('fs.read', async () => ({ value: steps.map(s => `- [${done.includes(s) ? 'x' : ' '}] ${s} (~10 min)`).join('\n') }))
+  on('ui.status', async () => ({ value: undefined }))
+  let next: string | null = null
+  on('tool.call', { tool: 'Bash' }, async () => {
+    if (next !== null) done = [...done, next]
+    return BASH_OK
+  })
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  for (const [step, minutes] of [['1574', 2.7], ['1575', 5.6], ['1576', 2.3]] as const) {
+    await clock.advance(minutes * 60000)
+    next = step
+    const r = await $.tool.call({ tool: 'Bash', command: `sed -i 's/x/x/' /plans/p.md # ${step}` })
+    expect((('context' in r ? r.context : undefined) ?? []).join(' ').includes(`took ${minutes} min of work`)).toBe(true)
+  }
+  const records = kept.steps as Array<{ form: number; work: number }>
+  expect(records.map(r => r.form)).toEqual([2, 2, 2])
+  expect(Math.round(records.reduce((a, r) => a + r.work, 0) * 10) / 10).toBe(10.6)
+})
+
 test('parse without a checklist is empty', async () => {
   const p = parse('# plan\n\nprose only\n')
   expect(p.total).toBe(0)
@@ -41,19 +97,19 @@ test('bar fills proportionally', async () => {
 
 test('checkpoint block names progress, the next step and the done steps', async () => {
   const plan = ['# Plan: x', '', '## Context', 'prose', '- [x] one', '- [x] two', '- [ ] three'].join('\n')
-  const block = checkpointBlock(plan, { date: '2026-10-06 14:32', commit: 'abc1234', dirty: 2 })
+  const block = checkpointBlock(plan, { date: '2026-10-06 14:32', commit: 'abc1234' })
   expect(block.includes('## Checkpoint (2026-10-06 14:32)')).toBe(true)
   expect(block.includes('done 2 of 3; now: three')).toBe(true)
-  expect(block.includes('last commit abc1234; uncommitted files: 2')).toBe(true)
+  expect(block.includes('- last commit abc1234\n')).toBe(true)
   expect(block.includes('done steps: one; two')).toBe(true)
 })
 
 test('applyCheckpoint inserts under the title, then replaces in place', async () => {
   const plan = ['# Plan: x', '', '## Context', 'prose', '- [ ] one'].join('\n')
-  const first = applyCheckpoint(plan, checkpointBlock(plan, { date: 'A', commit: null, dirty: null }))
+  const first = applyCheckpoint(plan, checkpointBlock(plan, { date: 'A', commit: null }))
   expect(first.split('\n')[2]).toBe('## Checkpoint (A)')
   expect(first.includes('## Context')).toBe(true)
-  const second = applyCheckpoint(first, checkpointBlock(first, { date: 'B', commit: null, dirty: null }))
+  const second = applyCheckpoint(first, checkpointBlock(first, { date: 'B', commit: null }))
   expect(second.includes('## Checkpoint (A)')).toBe(false)
   expect(second.includes('## Checkpoint (B)')).toBe(true)
   expect(second.split('## Checkpoint').length).toBe(2)
@@ -66,13 +122,13 @@ test('planKey is one entry per project root', async () => {
 })
 
 test('composeText names the file, the count and the next step', async () => {
-  const t = composeText({ path: '/work/u/.claude/plans/p.md', done: 2, total: 5, now: 'write tests', estimate: 10,
-    openEstimate: 30, openEstimated: 3 })
+  const t = composeText({ path: '/work/u/.claude/plans/p.md', done: 2, total: 5, now: 'write tests', waiting: 0,
+    waitingHead: null, estimate: 10, openEstimate: 30, openEstimated: 3 })
   expect(t.includes('reads /work/u/.claude/plans/p.md')).toBe(true)
   expect(t.includes('done 2 of 5, now: write tests')).toBe(true)
   expect(t.includes('/plan-checkpoint')).toBe(true)
-  const done = composeText({ path: '/p.md', done: 3, total: 3, now: null, estimate: null, openEstimate: 0,
-    openEstimated: 0 })
+  const done = composeText({ path: '/p.md', done: 3, total: 3, now: null, waiting: 0, waitingHead: null,
+    estimate: null, openEstimate: 0, openEstimated: 0 })
   expect(t.includes('Estimates total')).toBe(false)
   expect(done.includes('done 3 of 3.')).toBe(true)
 })
@@ -182,7 +238,8 @@ test('an estimate on a wrapped line or a sub-bullet of the step counts; after a 
 })
 
 test('before the first tick the line sets the estimates against the fleet median', async () => {
-  const p = { path: '/p.md', done: 0, total: 4, now: '1. a', estimate: 20, openEstimate: 80, openEstimated: 4 }
+  const p = { path: '/p.md', done: 0, total: 4, now: '1. a', waiting: 0, waitingHead: null, estimate: 20,
+    openEstimate: 80, openEstimated: 4 }
   const t = composeText(p, 0.08)
   expect(t.includes('Estimates total 80 min over 4 of 4 steps')).toBe(true)
   expect(t.includes('the measured fleet median (0.08 of an estimate) puts the work at about 6 min')).toBe(true)
@@ -202,20 +259,18 @@ test('stamp, version order, median and the standard dir', async () => {
   expect(standardDirOf('/work/u/playground/claude/x', '')).toBe('/work/u/playground/claude/llm_slop_rules')
   expect(standardDirOf('/work/u/playground/claude/x/', undefined)).toBe('/work/u/playground/claude/llm_slop_rules')
   expect(standardDirOf('/r', '/opt/std/')).toBe('/opt/std')
-  expect(behindText('1.0.0', '2.14.0', '/s', false).includes('stamped v1.0.0 and the standard is at v2.14.0')).toBe(true)
-  expect(behindText('1.0.0', '2.14.0', '/s', false).includes('standard_handoff')).toBe(false)
-  expect(behindText('1.0.0', '2.14.0', '/s', true).includes('name it to the owner')).toBe(true)
+  expect(behindText('1.0.0', '2.14.0', '/s').includes('stamped v1.0.0 and the standard is at v2.14.0')).toBe(true)
+  expect(behindText('1.0.0', '2.14.0', '/s').includes('handoff')).toBe(false)
 })
 
 test('a repo stamped behind the standard gets a system-prompt line at session start', async ($, on) => {
-  let untracked = ''
-  let asked: readonly string[] = []
+  const asked: string[] = []
   let cap = 'max\n'
   on('process.run', async ($, e) => {
     const argv = (e as { argv: readonly string[] }).argv
     if (argv[0] === 'sh') return { value: { exitCode: 0, stdout: cap, stderr: '' } }
-    asked = argv
-    return { value: { exitCode: 0, stdout: untracked, stderr: '' } }
+    asked.push(argv.join(' '))
+    return { value: { exitCode: 0, stdout: 'standard_handoff.md\n', stderr: '' } }
   })
   on('session.root', async () => ({ value: '/pg/repo' }))
   on('session.id', async () => ({ value: 'S1' }))
@@ -239,20 +294,40 @@ test('a repo stamped behind the standard gets a system-prompt line at session st
   expect(ids.includes('plan-progress:behind')).toBe(true)
   const line = r.sections.find(x => x.id === 'plan-progress:behind')
   expect(line !== undefined && line.text.includes('/pg/llm_slop_rules/README.md')).toBe(true)
-  // git names no such untracked file, so one that is there came with a commit: the line says nothing of it (0.9.0).
-  expect(asked.join(' ').endsWith('ls-files --others -- standard_handoff.md')).toBe(true)
-  expect(line !== undefined && line.text.includes('standard_handoff')).toBe(false)
+  // A handoff in the root is the repo's own CLAUDE.md's to speak of: git is not asked, and the line names none (0.11.0).
+  expect(asked).toEqual([])
+  expect(line !== undefined && line.text.includes('handoff')).toBe(false)
   // The same session has no memory cap; the next one has (0.9.0, rule 35).
   const none = r.sections.find(x => x.id === 'plan-progress:uncapped')
   expect(none !== undefined && none.text.includes('without a memory cap')).toBe(true)
   cap = '12884901888\n'
-  untracked = 'standard_handoff.md\n'
   await $.session.start({ cwd: '/pg/repo', surface: 'terminal', isInteractive: true })
   const again = await $.prompt.compose({ model: 'claude-test', promptModel: 'claude-test', surfaces: ['terminal'],
     tools: [], outputStyle: null, traits: [] })
-  const ours = again.sections.find(x => x.id === 'plan-progress:behind')
-  expect(ours !== undefined && ours.text.includes('A standard_handoff.md that git does not track lies in the root')).toBe(true)
   expect(again.sections.some(x => x.id === 'plan-progress:uncapped')).toBe(false)
+})
+
+// `git status` starts the clean filters a repo's settings name (0.11.0, auditer's review).
+test('a checkpoint asks git for the last commit and for nothing else', async ($, on) => {
+  mock.clock(on, { now: 0 })
+  mock.store(on, { 'plan:/proj': { path: '/plans/p.md', session: 'S1' } })
+  const asked: string[][] = []
+  let wrote = ''
+  on('process.run', async ($, e) => {
+    asked.push([...(e as { argv: readonly string[] }).argv])
+    return { value: { exitCode: 0, stdout: 'abc1234\n', stderr: '' } }
+  })
+  on('session.root', async () => ({ value: '/proj' }))
+  on('session.id', async () => ({ value: 'S1' }))
+  on('fs.read', async () => ({ value: '# plan\n- [x] 1. one\n- [ ] 2. two\n' }))
+  on('fs.write', async ($, e) => {
+    wrote = String((e as { content?: unknown; text?: unknown }).content ?? (e as { text?: unknown }).text)
+    return { value: undefined }
+  })
+  on('ui.status', async () => ({ value: undefined }))
+  await $.command.run({ command: 'plan-checkpoint', args: '' })
+  expect(asked).toEqual([gitRead('log', '-1', '--format=%h')])
+  expect(wrote.includes('- last commit abc1234\n')).toBe(true)
 })
 
 test('the plan-approval dialog and the drafting before it are not step 1 work', async ($, on) => {
@@ -285,6 +360,37 @@ test('the plan-approval dialog and the drafting before it are not step 1 work', 
   const ctx = 'context' in r ? r.context : undefined
   const note = ctx === undefined ? '' : ctx.join(' ')
   expect(note.includes('3.0 min of work against ~10 (0.30x)')).toBe(true)
+})
+
+// 0.11.0: this repo's own plan 20; its first tick was refused at "-47532 s into the step".
+test('a night before the approval is not taken off the first step', async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  let text = '# plan\n- [ ] 1. one (~10 min)\n- [ ] 2. two (~10 min)\n'
+  mock.store(on, { 'plan:/proj': { path: '/plans/p.md', session: 'S1' } })
+  on('session.root', async () => ({ value: '/proj' }))
+  on('session.id', async () => ({ value: 'S1' }))
+  on('session.model', async () => ({ value: 'claude-test' }))
+  on('fs.read', async () => ({ value: text }))
+  on('ui.status', async () => ({ value: undefined }))
+  on('prompt.attachment', async ($, e) => ({ text: e.text }))
+  on('turn.complete', async () => ({ text: '' }) as never)
+  on('prompt.submit', async ($, e) => ({ text: e.text }) as never)
+  let tick = false
+  on('tool.call', { tool: 'Bash' }, async () => {
+    if (tick) text = '# plan\n- [x] 1. one (~10 min)\n- [ ] 2. two (~10 min)\n'
+    return BASH_OK
+  })
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await $.turn.complete({ reason: 'answer', answer: 'done' } as never)
+  await clock.advance(13 * 3600000)
+  await $.prompt.attachment({ type: 'plan_mode_exit', text: 'exit', origin: { kind: 'engine' },
+    detail: { planFilePath: '/plans/p.md', hasPlan: true } })
+  await clock.advance(180000)
+  await $.prompt.submit({ text: 'go on' } as never)
+  tick = true
+  const r = await $.tool.call({ tool: 'Bash', command: "sed -i 's/- \\[ \\] 1/- [x] 1/' /plans/p.md" })
+  const note = (('context' in r ? r.context : undefined) ?? []).join(' ')
+  expect(note.includes('3.0 min of work against ~10 (0.30x) and 0.0 min waiting on the owner')).toBe(true)
 })
 
 test('timing prints the estimate and the minutes since the step became current', async () => {

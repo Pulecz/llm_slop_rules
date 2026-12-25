@@ -80,12 +80,17 @@ export const planTimeText = (p: Progress, med: number | null): string => {
     `${Math.max(1, Math.round(p.openEstimate * med))} min: re-estimate before the plan is approved.`
 }
 
+// `1 waiting: TASK 1572`: the open steps the work went past, the first of them by name.
+export const waitingText = (p: Omit<Progress, 'path'>): string => `${p.waiting} waiting: ${p.waitingHead}`
+
 // The system-prompt line that tells the model the mod is loaded and which file it reads.
 export const composeText = (p: Progress, med: number | null = null): string =>
   `plan-progress mod is loaded and reads ${p.path}: done ${p.done} of ${p.total}` +
+  (p.waiting > 0 ? `, ${waitingText(p)}` : '') +
   (p.now ? `, now: ${p.now}` : '') +
   (p.now && p.estimate === null ? ' (no estimate on this step; rule 26 wants `(~N min)` on each)' : '') +
   '. Tick `- [x]` there with the Edit tool as steps are done (a shell edit shows after the next tool call);' +
+  ' a step taken out of order is marked `- [>]` while you work on it;' +
   ' /plan-checkpoint [compact] writes a Checkpoint block there.' + planTimeText(p, med)
 
 // The version a CLAUDE.md is stamped with (`Standard: llm_slop_rules vX.Y.Z`), or null.
@@ -109,17 +114,12 @@ export const medianOf = (template: string): number | null => {
 }
 
 // The line for a repo behind the standard: its session follows the current rules (0.7.0; a
-// session in a repo stamped 1.0.0 planned without estimates while `make status` said behind).
-// `handoff`: an upgrade handoff lies in the root and git does not track it. A tracked one came with somebody's commit:
-// it is outside text, and no line of ours says to follow it (0.9.0, auditer's review). Nor does an untracked one prove who
-// wrote it, an unpacked archive holds such a file too: the owner is told of it first (0.10.0).
-export const behindText = (stamp: string, current: string, dir: string, handoff: boolean): string =>
+// session in a repo stamped 1.0.0 planned without estimates while `make status` said behind). It says nothing of a handoff
+// that waits (0.11.0, auditer's review): a file in the root does not prove who wrote it, and the repo's own CLAUDE.md says
+// what a session does with one.
+export const behindText = (stamp: string, current: string, dir: string): string =>
   `llm_slop_rules: this repo's CLAUDE.md is stamped v${stamp} and the standard is at v${current}. ` +
-  `This session follows the current rules in ${dir}/README.md where they differ from the older ones in ` +
-  (handoff
-    ? 'CLAUDE.md. A standard_handoff.md that git does not track lies in the root: name it to the owner with its first ' +
-      'line, then apply it before other work.'
-    : 'CLAUDE.md.')
+  `This session follows the current rules in ${dir}/README.md where they differ from the older ones in CLAUDE.md.`
 
 // The estimate a step carries, the first `(~N min` in it (rule 26), or null. A note may follow
 // the minutes inside the parentheses: `(~5 min, grown scope)` and `(~10 min, took 12; build
@@ -130,9 +130,10 @@ export const estimateOf = (step: string): number | null => {
   return m ? Number(m[1]) : null
 }
 
-export type Item = { done: boolean; head: string; text: string }
+export type Item = { done: boolean; marked: boolean; head: string; text: string }
 
-// The checklist items of a plan: each `- [ ]` / `- [x]` line with the lines indented under it
+// The checklist items of a plan: each `- [ ]` / `- [x]` line, or `- [>]` for the step that is worked on, an open one
+// (0.11.0), with the lines indented under it
 // (wrapped text, sub-bullets), up to a blank line, another checkbox or a line indented no
 // deeper. `head` is the checkbox line, `text` the whole item (0.7.0: plans wrapped at 100
 // columns put `(~N min)` on a step's second line, which 0.6.0 never read).
@@ -140,9 +141,9 @@ export const itemsOf = (text: string): Item[] => {
   const out: Array<Item & { indent: number }> = []
   let cur: (Item & { indent: number }) | null = null
   for (const line of text.split('\n')) {
-    const m = /^(\s*)- \[([ xX])\]\s+(.+?)\s*$/.exec(line)
+    const m = /^(\s*)- \[([ xX>])\]\s+(.+?)\s*$/.exec(line)
     if (m) {
-      cur = { done: m[2] !== ' ', head: m[3], text: m[3], indent: m[1].length }
+      cur = { done: /[xX]/.test(m[2]), marked: m[2] === '>', head: m[3], text: m[3], indent: m[1].length }
       out.push(cur)
     } else if (cur !== null && line.trim() !== '' && line.length - line.trimStart().length > cur.indent) {
       cur.text += ' ' + line.trim()
@@ -150,18 +151,37 @@ export const itemsOf = (text: string): Item[] => {
       cur = null
     }
   }
-  return out.map(({ done, head, text: t }) => ({ done, head, text: t }))
+  return out.map(({ done, marked, head, text: t }) => ({ done, marked, head, text: t }))
+}
+
+// Where the work is: the marked step, else the first open one after the last ticked, else the first open one. Other open
+// steps before it, or before the last ticked one, were left behind (0.11.0, an adopter: a refused step stayed open, and
+// the band named it for 90 minutes while seven later ones were done; its owner took the session for stuck).
+export const placeOf = (items: Item[]): { now: Item | null; waiting: Item[] } => {
+  const last = items.reduce((at, item, i) => (item.done ? i : at), -1)
+  const now = items.find(i => i.marked) ?? items.slice(last + 1).find(i => !i.done) ?? items.find(i => !i.done) ?? null
+  const end = Math.max(last, now === null ? -1 : items.indexOf(now))
+  return { now, waiting: items.slice(0, end).filter(i => !i.done && i !== now) }
+}
+
+// A step's name in a few words: what stands before its estimate, cut at a word.
+export const shortHead = (head: string): string => {
+  const name = head.split(/ \(~/)[0]
+  return name.length <= 32 ? name : `${name.slice(0, 32).replace(/\s+\S*$/, '')} ...`
 }
 
 export const parse = (text: string): Omit<Progress, 'path'> => {
   const items = itemsOf(text)
   const open = items.filter(i => !i.done)
+  const { now, waiting } = placeOf(items)
   const ests = open.map(i => estimateOf(i.text)).filter((e): e is number => e !== null)
   return {
     done: items.length - open.length,
     total: items.length,
-    now: open.length > 0 ? open[0].head.slice(0, 60) : null,
-    estimate: open.length > 0 ? estimateOf(open[0].text) : null,
+    now: now === null ? null : now.head.slice(0, 60),
+    waiting: waiting.length,
+    waitingHead: waiting.length > 0 ? shortHead(waiting[0].head) : null,
+    estimate: now === null ? null : estimateOf(now.text),
     openEstimate: ests.reduce((a, e) => a + e, 0),
     openEstimated: ests.length,
   }
@@ -186,7 +206,10 @@ export const tickNote = (workMin: number, waitMin: number, est: number | null, p
     'line; re-estimate the rest.'
 }
 
-export type StepRecord = { at: string; model: string; n: number; est: number | null; work: number; wait: number; host: number }
+// `form` 2 (0.11.0): `work` counts from the tick before. Records without one counted from when the first open step of the
+// file came up, so one step left open charged all its time to each later one; `plan_timing.py --from-mod` leaves them out.
+export type StepRecord = { form: 2; at: string; model: string; n: number; est: number | null; work: number; wait: number;
+  host: number }
 
 // An unearned tick is refused (0.8.0; mediadb's handoff of 2026-12-09 ask 1: steps were ticked
 // in a row, each ahead of its work). A tick is a plan-file Edit or Write that turns open steps
@@ -229,7 +252,7 @@ export const afterEdit = (text: string, old: string, neu: string, all: boolean):
   return all ? text.split(old).join(neu) : text.replace(old, () => neu)
 }
 
-// `(~20 min, 7 in)`: the current step's estimate and how long it has been current.
+// `(~20 min, 7 in)`: the current step's estimate and the minutes since the tick before it.
 export const timing = (estimate: number | null, sinceMs: number | null, nowMs: number): string => {
   const parts: string[] = []
   if (estimate !== null) parts.push(`~${estimate} min`)
@@ -237,7 +260,7 @@ export const timing = (estimate: number | null, sinceMs: number | null, nowMs: n
   return parts.length > 0 ? ` (${parts.join(', ')})` : ''
 }
 
-export type CheckpointMeta = { date: string; commit: string | null; dirty: number | null }
+export type CheckpointMeta = { date: string; commit: string | null }
 
 // The block /plan-checkpoint writes under the plan's title: what a session needs after a
 // compaction, so it re-reads the plan file instead of DESIGN and the journal.
@@ -248,14 +271,11 @@ export const checkpointBlock = (text: string, meta: CheckpointMeta): string => {
     const m = /^\s*- \[[xX]\]\s+(.+?)\s*$/.exec(line)
     if (m) done.push(m[1].slice(0, 60))
   }
-  const git =
-    meta.commit === null
-      ? 'not a git work tree'
-      : `last commit ${meta.commit}; uncommitted files: ${meta.dirty ?? 0}`
+  const left = p.waiting > 0 ? `${waitingText(p)}; ` : ''
   return [
     `## Checkpoint (${meta.date})`,
-    `- done ${p.done} of ${p.total}; now: ${p.now ?? 'all steps done'}`,
-    `- ${git}`,
+    `- done ${p.done} of ${p.total}; ${left}now: ${p.now ?? 'all steps done'}`,
+    `- ${meta.commit === null ? 'not a git work tree' : `last commit ${meta.commit}`}`,
     `- done steps: ${done.length > 0 ? done.join('; ') : 'none'}`,
     '',
   ].join('\n')
@@ -327,8 +347,8 @@ const planFile = async ($: Engine): Promise<string | null> => {
   return null
 }
 
-// A tick closes the steps that left the open list: work = the time since the step became
-// current minus the owner's wait; one record to the store, one note for the model.
+// A tick closes the steps that left the open list: work = the time since the tick before (or
+// the plan's start) minus the owner's wait; one record to the store, one note for the model.
 const closeUnit = async ($: Engine, closed: OpenStep[]): Promise<string | null> => {
   const t = await nowMs($)
   const start = await read($, nowSince)
@@ -351,7 +371,7 @@ const closeUnit = async ($: Engine, closed: OpenStep[]): Promise<string | null> 
   } catch {
     model = '?'
   }
-  const rec: StepRecord = { at: new Date(t).toISOString().slice(0, 16), model, n: closed.length, est,
+  const rec: StepRecord = { form: 2, at: new Date(t).toISOString().slice(0, 16), model, n: closed.length, est,
     work: min1(work), wait: min1(wait), host: min1(host) }
   try {
     const old = await $.store.get(RECORDS_KEY)
@@ -378,15 +398,19 @@ const refresh = async ($: Engine): Promise<string | null> => {
     const wasOpen = await read($, openSteps)
     const nowOpen = openStepsOf(text)
     let note: string | null = null
-    if (wasOpen && before && value && before.path === value.path && value.done > before.done) {
+    const ticked = before !== null && value !== null && before.path === value.path && value.done > before.done
+    if (wasOpen && ticked) {
       const closed = wasOpen.filter(s => !nowOpen.some(n => n.key === s.key))
       if (closed.length > 0) note = await closeUnit($, closed)
     }
     await update($, openSteps, () => nowOpen)
     if (value === null) await update($, nowSince, () => null)
-    else if (before === null || before.path !== value.path || before.now !== value.now) {
+    else if (before === null || before.path !== value.path || ticked) {
+      // One clock, from tick to tick, whichever step is current: the records add up to the time that passed (0.11.0).
       const t = await nowMs($)
       await update($, nowSince, () => t)
+      await update($, waitMs, () => 0)
+      await update($, hostMs, () => 0)
     }
     await update($, progress, () => value)
     $.ui.status(value ? `plan ${value.done}/${value.total}` : undefined)
@@ -431,7 +455,7 @@ const checkTick = async ($: Engine, filePath: string | undefined, next: (text: s
 }
 
 // git asked by the mod itself, unseen: the repo's settings start no file watcher and no signature check (0.10.0, auditer's
-// review: one of the three calls had it).
+// review). Never `status` or `diff`: they start the filters those settings name, and nothing switches these off (0.11.0).
 export const gitRead = (...args: string[]): string[] =>
   ['git', '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', ...args]
 
@@ -446,18 +470,13 @@ const writeCheckpoint = async ($: Engine, compact: boolean): Promise<string> => 
   }
   const date = new Date(await $.clock.now()).toISOString().slice(0, 16).replace('T', ' ')
   let commit: string | null = null
-  let dirty: number | null = null
   try {
     const log = await $.process.run(gitRead('log', '-1', '--format=%h'))
-    if (log.exitCode === 0) {
-      commit = log.stdout.trim()
-      const st = await $.process.run(gitRead('status', '--porcelain'))
-      dirty = st.exitCode === 0 ? st.stdout.split('\n').filter(l => l.length > 0).length : null
-    }
+    if (log.exitCode === 0) commit = log.stdout.trim()
   } catch {
     commit = null
   }
-  const block = checkpointBlock(text, { date, commit, dirty })
+  const block = checkpointBlock(text, { date, commit })
   await $.fs.write(path, applyCheckpoint(text, block))
   await update($, checkpointAt, () => date)
   await refresh($)
@@ -478,16 +497,6 @@ export const standardDirOf = (root: string, option: unknown): string =>
   typeof option === 'string' && option.length > 0
     ? option.replace(/\/+$/, '')
     : `${root.replace(/\/+$/, '').replace(/\/[^/]*$/, '')}/llm_slop_rules`
-
-// git lists the file as one it does not track. No git, no repo, no file: no.
-const untrackedHandoff = async ($: Engine, root: string): Promise<boolean> => {
-  try {
-    const said = await $.process.run(gitRead('-C', root, 'ls-files', '--others', '--', 'standard_handoff.md'))
-    return said.stdout.trim() === 'standard_handoff.md'
-  } catch {
-    return false
-  }
-}
 
 // Walks the session's own cgroup up to the root and prints the first memory.max that is a number, else `max`; nothing
 // where there is no such tree (no Linux, no cgroup v2).
@@ -540,7 +549,7 @@ const loadStandard = async ($: Engine, option: unknown): Promise<void> => {
     if (root.replace(/\/+$/, '') === dir) return
     const cur = (await $.fs.read(`${dir}/VERSION`)).trim()
     if (/^\d+\.\d+\.\d+$/.test(cur) && semverLt(stamp, cur)) {
-      const text = behindText(stamp, cur, dir, await untrackedHandoff($, root))
+      const text = behindText(stamp, cur, dir)
       await update($, behind, () => text)
     }
   } catch {
@@ -569,7 +578,9 @@ export const register: Register = (on, options) => {
     await update($, isHidden, () => !hidden)
     await refresh($)
     const p = await read($, progress)
-    const line = p ? `plan ${p.done}/${p.total}${p.now ? `, now: ${p.now}` : ''} (${p.path})` : 'no checklist in a plan file'
+    const left = p !== null && p.waiting > 0 ? `, ${waitingText(p)}` : ''
+    const now = p !== null && p.now ? `, now: ${p.now}` : ''
+    const line = p ? `plan ${p.done}/${p.total}${left}${now} (${p.path})` : 'no checklist in a plan file'
     return { text: `${hidden ? 'shown' : 'hidden'}; ${line}` }
   })
 
@@ -601,6 +612,7 @@ export const register: Register = (on, options) => {
       // an adopter's step 1 read 3.5 min against 0.8 by its own stamps).
       const t = await nowMs($)
       await update($, nowSince, () => t)
+      await update($, idleFrom, () => null)
       try {
         if (id !== null) await $.store.set(planKey(await $.session.root()), { path, session: id })
       } catch {
@@ -671,7 +683,10 @@ export const register: Register = (on, options) => {
   on('prompt.submit', async ($, e, next) => {
     const from = await read($, idleFrom)
     const t = await nowMs($)
-    if (from !== null && t !== null) await update($, waitMs, v => v + (t - from))
+    // Never more than the step's own time: a turn that began without this event left the mark of the evening before, and
+    // the night was taken off a step that began in the afternoon, "-47532 s into the step" (0.11.0).
+    const since = await read($, nowSince)
+    if (from !== null && t !== null) await update($, waitMs, v => v + Math.max(0, t - Math.max(from, since ?? from)))
     await update($, idleFrom, () => null)
     return next(e)
   })
@@ -705,7 +720,9 @@ export const register: Register = (on, options) => {
     const since = await read($, nowSince)
     const at = await nowMs($)
     const timed = p.now ? timing(p.estimate, at === null ? null : since, at ?? 0) : ''
-    const tail = (p.now ? `now: ${p.now}` : 'all steps done') + timed + (ckpt ? ` (ckpt ${ckpt.slice(11)})` : '') + ` [${file}]`
+    const left = p.waiting > 0 ? `${waitingText(p)} | ` : ''
+    const saved = ckpt ? ` (ckpt ${ckpt.slice(11)})` : ''
+    const tail = `${left}${p.now ? `now: ${p.now}` : 'all steps done'}${timed}${saved} [${file}]`
     const room = Math.max(8, width - head.length - 10)
     return (
       <Box>

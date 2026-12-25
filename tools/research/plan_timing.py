@@ -14,7 +14,7 @@ Output is aggregate only: model names, task kinds and numbers; no step text, pat
 name or session id (the data is the owner's). Usage:
     python -I tools/research/plan_timing.py [--since 2026-10-12] [--root ~/.claude/projects]
     python -I tools/research/plan_timing.py --from-mod   (the plan-progress mod's own records,
-        measured as the steps ran: work, owner wait and host time per tick, 0.6.0 on)
+        measured as the steps ran: work, owner wait and host time per tick, 0.11.0 on)
 Each file's result is cached in ~/.cache/llm_slop_rules/plan_timing.json (--cache) while the
 file is unchanged; --no-cache is a cold run. The output is the same either way.
 """
@@ -29,7 +29,7 @@ import statistics
 import sys
 import tempfile
 
-BOX = re.compile(r'^\s*- \[([ xX])\]\s+(.+?)\s*$')
+BOX = re.compile(r'^\s*- \[([ xX>])\]\s+(.+?)\s*$')  # `>`: open, the step that is worked on (the mod's 0.11.0)
 EST = re.compile(r'\(~\s*(\d+)\s*min\)')
 STEP_ID = re.compile(r'^[*`\s]*([0-9]+[a-z]?)[.)]')
 SAVED = re.compile(r'saved to: (\S+\.md)')
@@ -59,7 +59,7 @@ def steps_of(plan_text):
     out = []
     for line in plan_text.split('\n'):
         m = BOX.match(line)
-        if not m or m.group(1) != ' ':
+        if not m or m.group(1) not in ' >':
             continue
         label = m.group(2)
         sid = STEP_ID.match(label)
@@ -74,12 +74,12 @@ def ticked_by_edit(old, new):
     before = {}
     for line in old.split('\n'):
         m = BOX.match(line)
-        if m and m.group(1) == ' ':
+        if m and m.group(1) in ' >':
             before[re.sub(r'\W+', '', m.group(2))[:40]] = m.group(2)
     hits = []
     for line in new.split('\n'):
         m = BOX.match(line)
-        if m and m.group(1) != ' ':
+        if m and m.group(1) in 'xX':
             key = re.sub(r'\W+', '', m.group(2))[:40]
             sid = STEP_ID.match(m.group(2))
             if key in before or sid:
@@ -279,15 +279,18 @@ def cached_analyse(path, units, cache, stats):
 
 
 def from_mod(store_dir):
-    """The records the plan-progress mod (0.6.0) keeps under the store key `steps`."""
-    recs = []
+    """The records the plan-progress mod keeps under the store key `steps`. Those before its 0.11.0 carry no `form`: a step
+    left open charged its time to every later one, so they are counted and left out."""
+    recs, old = [], 0
     for path in glob.glob(os.path.join(store_dir, 'plan-progress_*.json')):
         try:
             data = json.load(open(path))
         except (OSError, ValueError):
             continue
-        recs += [r for r in data.get('steps', []) if isinstance(r, dict)]
-    print(f'mod records: {len(recs)} ticks, {sum(r.get("n", 1) for r in recs)} steps')
+        kept = [r for r in data.get('steps', []) if isinstance(r, dict)]
+        recs += [r for r in kept if r.get('form') == 2]
+        old += sum(1 for r in kept if r.get('form') != 2)
+    print(f'mod records: {len(recs)} ticks, {sum(r.get("n", 1) for r in recs)} steps; {old} ticks before 0.11.0 left out')
     groups = {}
     for r in recs:
         groups.setdefault(r.get('model', '?'), []).append(r)

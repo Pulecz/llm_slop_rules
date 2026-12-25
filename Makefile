@@ -3,6 +3,23 @@
 .DEFAULT_GOAL := help
 SHELL := /bin/sh
 
+# DEST, FILE and SHA name things of another repo. make reads `$(` in a value as a command, and runs it at every
+# $(shell ...) too, since it hands the values of its command line on: so this block stands above the first one. DEST is
+# taken as it is written, and one that make or the recipes' shell would read once more is refused (2.41.0, auditer's
+# review). A leading ~/ is the home folder (2.29.0, the owner's walk: zsh hands make `DEST=~/x` with the ~ unexpanded).
+unexport FILE SHA
+define NEWLINE
+
+
+endef
+override DEST := $(value DEST)
+DEST_ODD := $(findstring $$,$(DEST))$(findstring `,$(DEST))$(findstring ",$(DEST))$(findstring \,$(DEST))$(findstring $(NEWLINE),$(DEST))
+ifneq ($(DEST_ODD),)
+$(error DEST holds a $$, a backtick, a double quote, a backslash or a line break, which make or the shell reads as more \
+	than a name: rename the folder, or give a path without it)
+endif
+override DEST := $(subst $(NEWLINE),,$(subst $(NEWLINE)~/,$(HOME)/,$(NEWLINE)$(DEST)))
+
 # The same Makefile runs in the public standard's repo (README "Publishing", 2.26.0), which carries a
 # subset of the tools and templates: every list here is a wildcard, and adopt copies
 # the templates that exist. Inbound handoffs and requests are other repos' text, never checked here.
@@ -32,9 +49,6 @@ RULES ?=
 # FORCE=1: upgrade overwrites a tooling file it cannot verify (no tag and no sum for the stamped version in
 # this checkout, as in a clone without tags); without it upgrade refuses (2.27.0, a stranger's dry run).
 FORCE ?=
-# A leading ~/ in DEST is the home folder (2.29.0, the owner's walk: zsh hands make `DEST=~/x` with the ~
-# unexpanded, and adopt said "~/x is not a directory").
-override DEST := $(patsubst ~/%,$(HOME)/%,$(DEST))
 ADOPT_SEL = $(if $(filter tooling,$(ONLY)),$(filter templates/standard.mk:% templates/check-standard.sh:% \
 	templates/commit-msg.sh:% templates/standard.toml:%,$(ADOPT)),$(if $(filter spikes,$(ONLY)),templates/spikes-README.md:spikes/README.md,$(ADOPT)))
 
@@ -142,7 +156,8 @@ else
 		[ -n "$$g" ] || g=$$(awk '/^[A-Za-z0-9_][A-Za-z0-9_.\/-]*[ \t]*:/ && !/:=/ { sub(/[ \t]*:.*/, ""); print; exit }' \
 			"$(DEST)/Makefile"); \
 		[ -z "$$g" ] || [ "$$g" = help ] || echo "adopt: note: bare make here runs '$$g', not help; the standard's" \
-			"CLAUDE.md asks that bare make builds nothing: make help the first target, or set .DEFAULT_GOAL := help"; \
+			"CLAUDE.md asks that bare make builds nothing: make help the first target, or set .DEFAULT_GOAL := help" \
+			| sh tools/plain.sh; \
 	elif [ -e "$(DEST)/justfile" ] || [ -e "$(DEST)/Justfile" ]; then :; \
 	else \
 		cp templates/Makefile "$(DEST)/Makefile" && echo "templates/Makefile -> $(DEST)/Makefile"; \
@@ -222,8 +237,11 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 		|| { echo "upgrade: tooling refreshed, but the stamp in $$c does not read v$(VERSION); set it by hand" >&2; \
 			exit 1; }; \
 	printf '%s\n%s\n' "$$df" "$$hk" | sh tools/plain.sh; \
-	if sh tools/git-read.sh -C "$(DEST)" ls-files --error-unmatch -- standard_handoff.md >/dev/null 2>&1; then \
+	held=no; [ ! -f "$(DEST)/standard_handoff.md" ] || held=$$(sh tools/held.sh "$(DEST)" standard_handoff.md); \
+	if [ "$$held" = yes ]; then \
 		echo "upgrade: standard_handoff.md is tracked by git there, so it came with a commit (rule 24): nothing noted in it" >&2; \
+	elif [ "$$held" != no ]; then \
+		echo "upgrade: git cannot say whether standard_handoff.md there came with a commit: nothing noted in it" >&2; \
 	elif [ -f "$(DEST)/standard_handoff.md" ]; then \
 		printf '\nStep 1 ran on %s (UTC) (`make upgrade`): tooling refreshed, stamp v%s -> v%s.\n%s\n%s\n%s\n%s\n' \
 			"$$(date -u +%F)" "$$v" '$(VERSION)' "$$mig" "$$df" "$$hk" \

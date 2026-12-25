@@ -31,6 +31,7 @@ Each of these is a decision row in the project's own `DESIGN.md`, ruled by the o
 | the licence | GPL-3.0-or-later; AGPL-3.0-or-later for a web app or a service; another project's licence where the work is based on it | GPL-3.0-or-later |
 | the platforms | the one it is tested on; any other named, with who tests it | the one it is tested on |
 | the packages | the AUR; a Nix flake; deb and rpm from a build service; Flathub for a GUI app; a Containerfile the user builds; none | the AUR on Arch Linux |
+| where issues go | one place: GitHub's issue list; or the form of the project's own git host, with Issues and Pull requests switched off on GitHub | GitHub, where the project has a copy there |
 | security reports | private, for a project that reads strangers' files or input, listens on a network or is a web app; public issues for a tool that reads only its user's own files | private when in doubt |
 | other people's material | what in the files or the history came from a leaked, decompiled or datamined source, or may not be passed on | it goes, from the history too |
 
@@ -91,6 +92,14 @@ comment at its top (`templates/PKGBUILD`). It lives in the AUR's repository, not
 `CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md` and the two GitHub templates, from `templates/`, whose README explains each
 placeholder. The README says where to report. Anything with a user interface shows at least one screenshot.
 
+**One place for issues.** A project that lives on a git host of its own and has a copy on GitHub takes issues in one of the
+two, and every file names that one. Two places are never kept equal by anybody, and a reader does not know which one is read.
+Against GitHub: whoever has no account there cannot report, and its issues are gone when it closes yours. Against a form of
+your own: who does not know it may leave without a word. Security problems have one place too, a private one: the own host's
+form if it can keep a report private, else GitHub's "Report a vulnerability". `templates/CONTRIBUTING.md` and
+`templates/SECURITY-private.md` carry both texts; `templates/github/ISSUE_TEMPLATE/config.yml` leads a security problem away
+from GitHub's public list.
+
 A film shows the program in use. It is a video the reader can pause and wind, never only a GIF, an animated WebP or an
 animated SVG, which nobody can. The README shows a still picture that links to it:
 `[![what is seen](demo/film.png)](demo/film.webm)`. A host that plays films shows it in the page, any other shows the
@@ -108,8 +117,8 @@ that runs nothing, before a session reads it or anyone builds it.
 ## 3. A clean release-check
 `release-check` is a program in Rust: the first run builds it, which needs `cargo` 1.88 or newer, the network once, and about
 ten seconds. It needs git, `cargo-deny` for a Rust project, `exiftool` where a binary file is committed, `makepkg` for a
-PKGBUILD, and Python 3.11 or newer as `python` for auditer's stamp. `scrub-history` is the same program, `release-files` needs `syft`. All
-of it was made and tested on Arch Linux only.
+PKGBUILD, and Python 3.11 or newer as `python` for auditer's stamp. `scrub-history` is the same program, `release-files` needs
+`syft`. All of it was made and tested on Arch Linux only.
 
 **Two private files, outside every repo**, in `~/.config/public_release_standard/`, mode 600. Both must exist, even empty:
 - `tokens`: one private word per line: your real name, old addresses, host names, anything that must never go out.
@@ -137,11 +146,14 @@ checks alone. `--next <commit>` checks a commit of your own that a hook is about
 `scripts/release-check` describe every option and every check.
 
 **A contributor's commit** is checked from your own branch, before the merge: `release-check --rev <commit>`. Nothing in it is
-run, and your `.release-check` counts, not the one it brings: a WARN says when the two differ. The contributor's own name
-and time zone are right in it, and stay right after `git merge --no-ff`: `LIST identity` names each contributor once. A name
-or an address of yours fails there as everywhere. So does a contributor's commit without a merge (a fast-forward, a rebase),
-since nothing then tells it from one of yours. A contributor's real mail address is private data: ask for their host's
-noreply address, in the sign-off too.
+run, and your `.release-check` counts, not the one it brings: a WARN says when the two differ. Somebody new fails once: an
+address nobody has looked at can be an old one of yours that is on none of your lists. Look who it is; the owner's yes
+becomes a `contributor` row that names their commit. From then on their name, their address, a real one too, and their time
+zone are right in every commit that `git merge --no-ff` brings in, and in its `Signed-off-by:`, and `LIST identity` names
+them once. Tell them before the merge that a real address stays in the history for good, and that their host has a noreply
+address. The row is for who signs: the same address in a file or in the text of a message still fails. A name or an address
+of yours fails with a row too. So does a contributor's commit without a merge (a fast-forward, a rebase), since nothing then
+tells it from one of yours.
 
 **What two options leave out.** `--names` knows the label map alone, neither the tokens nor the host name; `--staged` knows all
 three. `scrub-history --drop` has no row for the message of a tag: delete the tag first, and make it again with other words.
@@ -153,6 +165,7 @@ What is right and still fails is ruled in `.release-check`, a tracked file, its 
 | `accept <class> <path> <count> <reason>` | a test's planted strings; an author's address in a licence notice; a font or data licence (`licence`, with `<lock>:<crate>` as the path). The count is exact, history included, and is taken again after every edit of that file |
 | `errata <model> <reason>` | the trailers name a model that wrote nothing here |
 | `aur none <reason>` | the project has no AUR package |
+| `contributor <commit> <reason>` | the author and the committer of that commit are from outside, and the owner has looked who they are; `<commit>` is a hash, never a branch |
 | `read-through <commit> <date>` | the owner's ruling of part 4, step 7; written by the session, quoting it |
 
 A finding is never silenced another way. A check that could not run is a FAIL.
@@ -179,7 +192,7 @@ The order:
 | 8 | session | `release-check` passes |
 | 9 | owner | the signed tag: `git tag -s v<version>` with an SSH key |
 | 10 | session | `make release-files TAG=v<version>`: the source archive, its list of components and the checksums, from the tag |
-| 11 | owner | pushes the branch and the tag, and attaches the three files to the release |
+| 11 | owner | pushes the branch and the tag, and attaches the three files to the release. With a git host of your own: there first, then the same push from the same computer to GitHub, so that the server holds no key for GitHub |
 | 12 | session, owner | the PKGBUILD: `updpkgsums`, `makepkg --printsrcinfo > .SRCINFO`, `release-check` again with the tag there; the owner uploads it |
 
 The stamp and the read-through may be committed in either order. Any other commit after them asks for both again, over the

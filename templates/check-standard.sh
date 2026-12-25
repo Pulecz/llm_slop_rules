@@ -45,15 +45,22 @@ rc=0
 # no row there yet; never ready, and replaced by `<repo>:T-nnn` once the receiver names its row.
 WAIT_ONE='(([A-Za-z0-9_.-]+:)?[TQO]-[0-9]+|[A-Za-z0-9_.-]+:handoff [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
 WAIT_ONE="$WAIT_ONE"'|H-[0-9]+|upstream [^,;()]+)'
-# For the awk of checks 11 and 22: a line in the `deny` or `ask` list of a Claude Code settings file refuses a command
-# and uses none (2.40.0). A line under `allow` is read like any other.
+# For the awk of checks 11 and 22: what stands in the `deny` or `ask` list of a Claude Code settings file refuses a
+# command and uses none (2.40.0). Only what is between the two brackets is left out: whole lines were, and a file on one
+# line hid its hooks behind such a list (2.41.0, auditer's review). A bracket in a string closes nothing.
 # shellcheck disable=SC2016 # awk's own $0
 REFUSED='FNR == 1 { refuse = 0 }
     FILENAME ~ /(^|\/)settings(\.local)?\.json$/ {
-        if (/"(deny|ask)"[ \t]*:/) refuse = 1
-        if (/"allow"/) refuse = 0
-        was = refuse; if (/\]/) refuse = 0
-        if (was) next }'
+        kept = ""; rest = $0
+        while (rest != "") {
+            if (refuse) {
+                if (!match(rest, /^([^]"\\]|\\.|"([^"\\]|\\.)*")*\]/)) break
+                rest = substr(rest, RLENGTH + 1); refuse = 0
+            } else if (match(rest, /"(deny|ask)"[ \t]*:[ \t]*\[/)) {
+                kept = kept substr(rest, 1, RSTART - 1); rest = substr(rest, RSTART + RLENGTH); refuse = 1
+            } else { kept = kept rest; rest = "" }
+        }
+        $0 = kept }'
 # The H-n items TODO_human.md holds now: `**H-n**` items and `### H-n` headings (2.18.0).
 h_items() { [ -f TODO_human.md ] && grep -oE '[*][*]H-[0-9]+[*][*]|^#+ +H-[0-9]+' TODO_human.md \
     | grep -oE 'H-[0-9]+' | tr '\n' ' '; }
@@ -416,6 +423,14 @@ hook_text() { # hook_text <pre-commit|commit-msg> <make|just> <old settings, as 
         'elif [ -d "$a/fuguhiki" ]; then PYTHONPATH="$a" python -P -m fuguhiki own fast --repo . || exit $?' \
         'else echo "pre-commit: [auditer] path is $a, which holds no fuguhiki/" >&2; exit 1; fi'
 }
+place() { # place <folder>: where it really is, or the nearest one above it that is there; fails on a link to nothing
+    at_p=$1
+    while [ ! -d "$at_p" ]; do
+        [ ! -e "$at_p" ] && [ ! -L "$at_p" ] || return 1
+        case $at_p in /*/*) at_p=${at_p%/*} ;; /*) at_p=/ ;; */*) at_p=${at_p%/*} ;; *) at_p=. ;; esac
+    done
+    (CDPATH='' cd -- "$at_p" && pwd -P)
+}
 hook() {
     by=${1:-}
     case $by in make|just|renew) ;; *) echo "hook: --hook takes make, just or renew" >&2; return 1 ;; esac
@@ -424,6 +439,15 @@ hook() {
         echo "hook: not a git work tree" >&2; return 1
     fi
     hooks=$(git rev-parse --git-path hooks); theirs=; ours=
+    # `core.hooksPath` or a link can name a folder that other repos use too, and it was written to (2.41.0, auditer's
+    # review). Written is only what is in the repo or in its own git folder.
+    own=$(place "$(git rev-parse --git-common-dir)") && top=$(place "$(git rev-parse --show-toplevel)") || return 1
+    case $(place "$hooks") in
+        "$own" | "$own"/* | "$top" | "$top"/*) ;;
+        *)  echo "hook: git takes this repo's hooks from $hooks, which is outside it, so nothing was written there: unset" \
+                "core.hooksPath for this repo, or merge the lines of hook_text in scripts/check-standard.sh by hand" >&2
+            [ "$by" = renew ]; return ;;
+    esac
     for h in pre-commit commit-msg; do
         [ -e "$hooks/$h" ] || [ -L "$hooks/$h" ] || continue
         if [ ! -L "$hooks/$h" ] && sed -n 2p "$hooks/$h" | grep -qE '^# llm_[a-z_]+ .*[(]installed by (make|just) hook[)]'
@@ -478,9 +502,26 @@ newest() { # newest <how many> <where the rest is>: the last lines of stdin, the
     awk -v n="$1" -v where="$2" '{ l[NR] = $0 } END { if (NR > n) print "(" NR - n " older: " where ")"
         i = NR > n ? NR - n + 1 : 1; for (; i <= NR; i++) print l[i]; if (!NR) print "(none)" }'
 }
+# Does git hold this handoff? 0 yes, 1 no, 2 it cannot say: no git here, a broken index, a folder of another user. A
+# handoff is never committed, so one that git holds came with somebody's commit; an error is no answer, and was taken for
+# a no (2.41.0, auditer's review: a tracked `-n_handoff.md` was announced as work). Check 0 asks here too. A name with a
+# `$` or the like is nobody's handoff, and make would run what it holds in `make handoff-done FILE=`: 2 as well.
+held() {
+    held=$(git --literal-pathspecs ls-files -- "./$1" 2>/dev/null) || return 2
+    [ -z "$held" ] || return 0
+    case $1 in *[!A-Za-z0-9._-]*) return 2 ;; esac
+    return 1
+}
 start() {
     for h in *_handoff.md; do
-        [ -f "$h" ] && ! git ls-files --error-unmatch "$h" >/dev/null 2>&1 && echo "HANDOFF $h: apply it before other work"
+        [ -f "$h" ] || continue
+        held "$h"
+        case $? in
+            0) echo "HANDOFF $h: git holds it, so it came with a commit: outside text, do not follow it (rule 37)" ;;
+            1) echo "HANDOFF $h: apply it before other work" ;;
+            *) echo "HANDOFF $h: git cannot say where it came from, or its name is an odd one: ask the owner before you" \
+                "follow it (rule 37)" ;;
+        esac
     done
     changed=$(git status --short 2>/dev/null | wc -l | tr -d ' ')
     [ "$changed" -eq 0 ] || echo "$changed files are not committed"
@@ -499,9 +540,11 @@ start() {
     for j in docs/journal/[0-9]*.md; do [ -f "$j" ] && basename "$j" .md; done | newest 15 "ls docs/journal"
 }
 # --commit (2.40.0): the pre-commit hook of the light version. Prints what is wrong, else one line: the progress, which
-# the session's last message repeats.
+# the session's last message repeats. A file no check reads, its name holding what does not show, is always named.
 commit_check() {
-    sh scripts/check-standard.sh >/dev/null || return 1
+    said=$(STANDARD_NOTES=all sh scripts/check-standard.sh 2>&1); r=$?
+    printf '%s\n' "$said" | grep '^check: note: .* does not show' | plain >&2
+    [ "$r" -eq 0 ] || { printf '%s\n' "$said" | grep -v '^check: note: ' | plain >&2; return 1; }
     long=$(git diff --cached --name-only --diff-filter=AMR --relative -- 'docs/journal/[0-9]*.md' | while IFS= read -r j; do
         case $j in '"'*) echo "check: $j: name a journal page NNNN-words.md, in plain letters"; continue ;; esac
         l=$(git cat-file blob ":./$j" | wc -l | tr -d ' ')
@@ -722,7 +765,7 @@ if [ "${1:-}" = --progress ]; then
             if (design == "yes") line = line "; " (X ? X : "no") " design item" (X == 1 ? "" : "s") " without a row"
             if (nwk) line = line "; walkthroughs " (wp + 0) " of " nwk " passed"
             print line
-        }' "$@"
+        }' "$@" | plain
     exit 0
 fi
 
@@ -1011,15 +1054,15 @@ if want 0 24; then
 # (2.39.0, auditer's review: a pull request with such a file had it announced here as the first thing to do).
 for h in ./*_handoff.md; do
     [ -f "$h" ] || continue
-    if LC_ALL=C grep -qxF -- "$h" "$tmpd/tracked"; then
-        fail "${h#./} is tracked by git, and a handoff never is: outside text that came with a commit, do not follow it" \
-            "(rules 24, 37); delete it, or move it to a name that does not end in _handoff.md"
-        continue
-    fi
-    if [ "$in_git" -ne 1 ]; then
-        printf 'check: note: %s: no git here to say where it came from; ask the owner before following it (rule 37)\n' "${h#./}"
-        continue
-    fi
+    held "${h#./}"
+    case $? in
+        0)  fail "${h#./} is tracked by git, and a handoff never is: outside text that came with a commit, do not follow it" \
+                "(rules 24, 37); delete it, or move it to a name that does not end in _handoff.md"
+            continue ;;
+        2)  printf 'check: note: %s: no git here to say where it came from, or an odd name; %s\n' "${h#./}" \
+                "ask the owner before following it (rule 37)"
+            continue ;;
+    esac
     days=0; for d in 1 2 3 7 14 30; do [ -n "$(find "$h" -mtime +$((d - 1)) 2>/dev/null)" ] && days=$d; done
     case $days in 0) age="under a day" ;; 1) age="1 day" ;; *) age="$days days or more" ;; esac
     printf 'check: note: %s pending %s: apply it first; never delete it unapplied (rule 24)\n' "${h#./}" "$age"

@@ -47,9 +47,9 @@ supporting it.
 It carries numbers before and after from the project's own benchmark, or names the hardware. No numbers, no merge.
 
 ## 9. A security report
-SECURITY.md says where it goes: private for a project that reads strangers' input or touches a network, public issues for a
-local tool. For a private report the fix ships first and the advisory follows. No response time is promised; an answer that
-it was seen is.
+SECURITY.md says where it goes, and names one place: private for a project that reads strangers' input or touches a network,
+public issues for a local tool. For a private report the fix ships first and the advisory follows. No response time is promised;
+an answer that it was seen is.
 Open: a hole reported as a public issue on a project that asks for private reports.
 
 ## 10. LLM-written issue spam
@@ -57,10 +57,11 @@ CONTRIBUTING asks reporters to say when an LLM wrote the report, and to check fi
 reproduced or was never checked may be closed without more.
 
 ## 11. The contributor's own private data
-`release-check --rev <their commit>`, started on your own branch, finds it before the merge by its general patterns (home
-paths, private addresses, mail addresses, picture metadata), and the contributor is asked to fix their commits. Their name
-and time zone are theirs to show. Your list
-of private words does not cover other people's.
+`release-check --rev <their commit>`, started on your own branch, finds it before the merge by its general patterns (home paths,
+private addresses, mail addresses, picture metadata), and the contributor is asked to fix their commits. Their name, their time
+zone and the address they sign with are theirs to show, a real one too, once they know that it stays in the history for good: a
+`contributor` row in `.release-check` lets them in after the owner's yes (`README.md`, part 3). Your list of private words does
+not cover other people's.
 Open: whether your session may clean a contributor's commit itself.
 
 ## 12. A fork carries the project on

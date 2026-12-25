@@ -14,7 +14,11 @@ before you open anything.
 - Supported: Arch Linux. Other platforms only where `DESIGN.md` has a decision for them.
 
 ## Issues
-- Report on <the project's own git host> (<issue form URL>) or on GitHub (<GitHub URL>).
+<!-- One place: keep one of the next two items, by the project's decision "where issues go". -->
+- Report on GitHub (<GitHub URL>/issues). Send a change as a pull request there.
+- Report with the form on <the project's own git host> (<issue form URL>), no account needed; a
+  reply shows on the issue's page. Send a small change as a patch in the same form, a bigger one
+  as `git request-pull` text. The copy on GitHub takes neither.
 - One problem per issue: what you did, what happened, what you expected, `<version command>`,
   your Arch version, and <platform details>.
 - Written with an LLM? Say so, and check that it is true before you send it.

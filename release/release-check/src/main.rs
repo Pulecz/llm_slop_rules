@@ -237,6 +237,18 @@ impl Run {
         args
     }
 
+    /// Whom the rulings' `contributor` rows let in: the author and the committer of each commit they name.
+    fn contributors(&self) -> Result<rulings::Contributors, Fail> {
+        let mut known = rulings::Contributors::default();
+        for commit in &self.rulings.contributors {
+            match self.git.ask(&["log", "-1", "--format=%ae%n%ce", &format!("{commit}^{{commit}}"), "--"])? {
+                Some(both) => known.addresses.extend(git::lines(&both).map(<[u8]>::to_ascii_lowercase)),
+                None => known.unknown.push(commit.clone()),
+            }
+        }
+        Ok(known)
+    }
+
     /// Whether what this ref holds is read. A branch beside the commit of `--rev` goes nowhere with it.
     fn reads_ref(&self, name: &[u8]) -> bool {
         !self.named || name.starts_with(b"refs/tags/")

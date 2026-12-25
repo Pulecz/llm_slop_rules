@@ -3,6 +3,32 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.41.0] - 2026-12-25
+### Security
+Found by auditer (published as fuguhiki) in its third look at this repo, 15 points, two of them heavy; each has a test.
+Upgrade soon if you run 2.40.0.
+- `make start` could announce a handoff that a branch had brought along as work to do. Only a file that git clearly does not
+  track is announced.
+- A command that `make handoff` printed could run what somebody had written into a folder's name. `make adopt` and
+  `make upgrade` refuse such a folder.
+- The commit hooks are written only inside your repository or its git folder, never into a folder that others use too.
+- `scrub-history` stops at folders that hold each other without end, and `release-check` at one object over 1 GB.
+- The plan-progress mod no longer calls `git status`, which starts the filters that a repository's settings name.
+### Added
+- `.release-check` takes a row `contributor <commit> <reason>`: somebody new in a merged branch fails once, until you have
+  looked who it is (D-040).
+- `release/`: one place for issues, one private place for security reports, both texts in the templates (D-039).
+- The plan line names the step that is worked on, and one that was left open as waiting. `- [>]` marks a step out of order.
+### Changed
+- Issues of this repo go to GitHub, security reports to the private form that `SECURITY.md` names.
+- Rule 26: the calibration is 0.40 for Opus 5.6, over 1506 steps.
+### Fixed
+- The light version's hook refused a commit and did not say why.
+### Asked of adopters
+- Run `make upgrade`. Until then, see whether git tracks a `*_handoff.md` before your agent follows it.
+- `make hook` says that the hooks folder "is outside it, so nothing was written there": unset `core.hooksPath` for this
+  repo, or merge the lines by hand.
+
 ## [2.40.0] - 2026-12-25
 ### Added
 - **A light version** beside the full one (D-037): `make adopt PROFILE=light`. One block of 25 lines, the checks of 13 rules,
@@ -15,7 +41,7 @@ what the public cut of that version holds.
 - Rule 4: a command handed over carries the real value; an example is never in the block one pastes.
 - Rule 26: the calibration counts the model in use, and names it: 0.38 for Opus 5.6, where all models together gave 0.14.
 ### Security
-Found by auditer (published as fuguhiki) in its second look at this repo, 25 points; each fix has a test.
+Found by auditer (published as fuguhiki) in its second look at this repo, 25 points; 22 of the fixes have a test.
 - `make upgrade` went on after a failed copy and could start the other project's own script. It stops, and never starts one.
 - The commit hooks let everything through when a branch had deleted the check script. They refuse now.
 - `release-files` took a tag for signed when any key of a PGP keyring had signed it, or when an old signed tag got a new name.

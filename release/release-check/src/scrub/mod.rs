@@ -350,8 +350,9 @@ impl Scrub {
                     None => Raw::new(&trees.object(first)?).one("tree").unwrap_or_default().to_vec(),
                 }),
             };
-            let mut changes = Vec::new();
+            let mut changes = tree::Changes::default();
             trees.changes(before.as_ref(), Some(&tree), b"", &mut changes)?;
+            let changes = changes.files;
             let quoted = |b: &u8| *b < 0x20 || matches!(*b, 0x7F | b'"' | b'\\');
             if changes.iter().any(|c| c.path.iter().any(quoted)) {
                 let what = "a path git quotes (a tab, newline, backslash or double quote): not supported";

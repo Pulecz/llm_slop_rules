@@ -143,8 +143,9 @@ impl Git {
     }
 }
 
-/// One answer of `cat-file --batch`; None for a name git does not know.
-fn object(from: &mut BufReader<ChildStdout>) -> Result<Option<Object>, Fail> {
+/// One answer of `cat-file --batch`; None for a name git does not know. An object is read whole, so one past the limit of
+/// an answer is refused before there is room made for it.
+fn object(from: &mut impl BufRead) -> Result<Option<Object>, Fail> {
     let mut head = Vec::new();
     from.read_until(b'\n', &mut head)?;
     let mut fields = head.trim_ascii_end().rsplitn(3, |b| *b == b' ');
@@ -153,6 +154,9 @@ fn object(from: &mut BufReader<ChildStdout>) -> Result<Option<Object>, Fail> {
         return Ok(None);
     }
     let size: usize = text(size).parse().map_err(|_| format!("git cat-file answered `{}`", text(&head)))?;
+    if u64::try_from(size)? > ANSWER {
+        return Err(format!("git holds an object of over {} MB: refused", ANSWER >> 20).into());
+    }
     let mut data = vec![0; size + 1];
     from.read_exact(&mut data)?;
     data.truncate(size);
@@ -257,6 +261,14 @@ mod tests {
         assert_eq!(printable("a\nrelease-check: PASS\u{1b}[2J"), "a\\u{a}release-check: PASS\\u{1b}[2J");
         assert_eq!(printable("a\u{202e}b\u{200b}\u{e0041}"), "a\\u{202e}b\\u{200b}\\u{e0041}");
         assert_eq!(printable("caf\u{e9} \u{4e2d}\\u{a}"), "caf\u{e9} \u{4e2d}\\u{a}");
+    }
+
+    #[test]
+    fn an_object_has_a_limit() {
+        let said = |answer: &[u8]| object(&mut &answer[..]).map(|o| o.map(|o| o.data)).map_err(|e| e.to_string());
+        assert_eq!(said(b"01 blob 2\nab\n"), Ok(Some(b"ab".to_vec())));
+        assert_eq!(said(b"01 blob 1073741825\nab\n"), Err("git holds an object of over 1024 MB: refused".to_string()));
+        assert_eq!(said(b"01 blob 18446744073709551615\n"), Err("git holds an object of over 1024 MB: refused".to_string()));
     }
 
     #[test]

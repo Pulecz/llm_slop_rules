@@ -182,6 +182,15 @@ mini 'base'; printf 'x\n' > "$dir/m/$(printf 'a\tb')"; git -C "$dir/m" add -A
 git -C "$dir/m" -c user.name=x -c user.email=owner@fixturebox.test commit -q -m 'a tab in a path'
 status sh "$scrub" "$dir/m" "$dir/o-tab" "$f/owners"
 is "a path with a tab is refused (exit 2)" "$st" 2
+# Folders that hold each other ten times over and end in an empty one: no path comes out, and the walk never ended.
+mini 'base'; tree=$(git -C "$dir/m" mktree < /dev/null)
+for level in 1 2 3 4 5 6 7 8 9; do
+    tree=$(for i in 0 1 2 3 4 5 6 7 8 9; do printf '040000 tree %s\t%s\n' "$tree" "$i"; done | git -C "$dir/m" mktree)
+done
+git -C "$dir/m" update-ref refs/heads/main "$(git -C "$dir/m" -c user.name=x -c user.email=owner@fixturebox.test \
+    commit-tree "$tree" -p HEAD -m "$level levels")"
+status timeout 60 sh "$scrub" "$dir/m" "$dir/o-endless" "$f/owners"
+is "folders without end are refused (exit 2)" "$st $(grep -c 'over 4000000 entries' "$dir/err")" "2 1"
 mini 'base'; git -C "$dir/m" -c user.name=x -c user.email=owner@fixturebox.test notes add -m 'a note' HEAD
 status sh "$scrub" "$dir/m" "$dir/o-notes" "$f/owners"
 is "refs/notes is refused (exit 2)" "$st" 2

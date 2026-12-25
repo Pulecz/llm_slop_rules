@@ -3,6 +3,9 @@ export type Progress = {
   done: number
   total: number
   now: string | null
+  // The open steps the work went past, and the first of them in a few words (0.11.0).
+  waiting: number
+  waitingHead: string | null
   estimate: number | null
   // The open steps' estimates summed, and how many open steps carry one (0.7.0).
   openEstimate: number

@@ -3,6 +3,7 @@
 //! the PKGBUILD, and what binary files hold and say about themselves. A finding prints its place, never the text.
 use crate::git::{Fail, lines, text};
 use crate::names::Names;
+use crate::rulings::Contributors;
 use crate::{Run, metadata, re, wording};
 use std::collections::{HashMap, HashSet};
 
@@ -232,7 +233,7 @@ fn history(run: &Run, ledger: &mut Ledger, mut old: Option<&mut wording::Old>) -
 
 /// Commit and tag messages, and who made them, each person once.
 fn commits(run: &Run, ledger: &mut Ledger) -> Result<(), Fail> {
-    let names = &run.names;
+    let (names, known) = (&run.names, run.contributors()?);
     let refs = run.git.read(&["for-each-ref", "--format=%(objecttype) %(refname)"])?;
     let named: Vec<(&[u8], &[u8])> =
         lines(&refs).filter_map(|l| l.iter().position(|b| *b == b' ').map(|at| (&l[..at], &l[at + 1..]))).collect();
@@ -243,7 +244,7 @@ fn commits(run: &Run, ledger: &mut Ledger) -> Result<(), Fail> {
         for commit in log.split(|b| *b == 0).skip(1) {
             let at = commit.iter().position(|b| *b == b'\n').unwrap_or(commit.len());
             let (short, message) = commit.split_at(at);
-            names.scan(message.get(1..).unwrap_or_default(), |number, hits| {
+            names.scan(&known.without_in(message.get(1..).unwrap_or_default()), |number, hits| {
                 ledger.all(&hits, &format!("message {}:{number}", text(short)), b"");
             });
         }
@@ -254,11 +255,11 @@ fn commits(run: &Run, ledger: &mut Ledger) -> Result<(), Fail> {
             let short = text(fields.next().unwrap_or_default());
             for (role, person) in ["author", "committer"].into_iter().zip(fields) {
                 if seen.insert((role, person.to_vec())) {
-                    ledger.all(&names.hits(person), &format!("{role} {short}"), b"");
+                    ledger.all(&names.hits(&known.without(person)), &format!("{role} {short}"), b"");
                 }
             }
         }
-        headers(run, ledger, &mut seen)?;
+        headers(run, ledger, &known, &mut seen)?;
     }
     for (name, tag) in run.tags()? {
         let end = tag.windows(2).position(|pair| pair == b"\n\n").unwrap_or(tag.len());
@@ -288,7 +289,7 @@ fn without_date(person: &[u8]) -> Vec<u8> {
 /// Every commit as it is stored. `git log` prints neither the signed tag a merge took in, with its tagger and its text,
 /// nor any other header, what it prints of a message in another encoding is not what is pushed, and it stops at a zero
 /// byte.
-fn headers(run: &Run, ledger: &mut Ledger, seen: &mut HashSet<(&str, Vec<u8>)>) -> Result<(), Fail> {
+fn headers(run: &Run, ledger: &mut Ledger, known: &Contributors, seen: &mut HashSet<(&str, Vec<u8>)>) -> Result<(), Fail> {
     let names = &run.names;
     let ids = run.git.read(&run.revisions(&["rev-list", "--reverse"]))?;
     let ids: Vec<&[u8]> = lines(&ids).collect();
@@ -303,7 +304,7 @@ fn headers(run: &Run, ledger: &mut Ledger, seen: &mut HashSet<(&str, Vec<u8>)>) 
                 .find(|r| line.strip_prefix(r.as_bytes()).is_some_and(|l| l.starts_with(b" ")));
             if let Some(role) = role {
                 let person = without_date(line.get(role.len() + 1..).unwrap_or_default());
-                let hits = names.hits(&person);
+                let hits = names.hits(&known.without(&person));
                 if seen.insert((role, person)) {
                     ledger.all(&hits, &format!("{role} {short}"), b"");
                 }
@@ -313,7 +314,7 @@ fn headers(run: &Run, ledger: &mut Ledger, seen: &mut HashSet<(&str, Vec<u8>)>) 
             }
         }
         if encoded || message.contains(&0) {
-            names.scan(message.get(2..).unwrap_or_default(), |number, hits| {
+            names.scan(&known.without_in(message.get(2..).unwrap_or_default()), |number, hits| {
                 ledger.all(&hits, &format!("message-as-stored {short}:{number}"), b"");
             });
         }

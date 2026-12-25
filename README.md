@@ -6,7 +6,7 @@ Claude Opus 5.6 and Claude Fable 5.1 (Fable 5 and Opus 5 for four commits), foll
 No human wrote it line by line. Treat it as potentially wrong, with hallucinated content possible, and check what
 it tells you before you rely on it.
 
-Version: 2.40.0 (cut from the private standard's 2.40.0: all 44 of its public rules, DESIGN D-001)
+Version: 2.41.0 (cut from the private standard's 2.41.0: all 44 of its public rules, DESIGN D-001)
 
 ## What is different here
 - **Estimates are checked against the clock.** Every plan step carries `(~N min)`; a Claude Code
@@ -264,10 +264,11 @@ its counts.
 
 ## Feedback wanted
 This is one person's setup, tested on one person's projects. Tell us where it does not fit yours:
-https://git.pulec.foo/llm_slop_rules/issue-new.html. The most useful report is the line
+https://github.com/Pulecz/llm_slop_rules/issues. The most useful report is the line
 the rules came from: which rule, helped, hurt or never applied, and what happened. Read
-`CONTRIBUTING.md` first; no response time is promised. This repo's home is https://git.pulec.foo/llm_slop_rules; a copy
-on GitHub is a mirror of it.
+`CONTRIBUTING.md` first; no response time is promised. A security problem goes privately to the form that
+`SECURITY.md` names. This repo's home is https://git.pulec.foo/llm_slop_rules; GitHub holds a copy of the code, and the
+issues.
 
 ## Why not ...
 The closest tools, each by its own goals (the survey of 2026-09-10, DESIGN D-011):

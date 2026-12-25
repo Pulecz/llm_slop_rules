@@ -12,11 +12,16 @@ every placeholder, delete what does not apply.
 | `SECURITY-public.md` | `SECURITY.md`, for a tool that reads only its user's own files |
 | `github/pull_request_template.md` | `.github/pull_request_template.md` |
 | `github/ISSUE_TEMPLATE/bug.md` | `.github/ISSUE_TEMPLATE/bug.md` |
+| `github/ISSUE_TEMPLATE/config.yml` | `.github/ISSUE_TEMPLATE/config.yml`, for a project that takes security reports privately |
 | `README-first-block.md` | the top of `README.md`, and its "Why not" section |
 | `PKGBUILD` | the project's AUR repository, never its own |
 | `disclosure.md` | read, not copied: the line for a change sent to another project |
 | `release.mk` | `release.mk`, with `include release.mk` in the Makefile |
 | `release.just` | `release.just`, with `import 'release.just'` in the justfile |
+
+`CONTRIBUTING.md` and `SECURITY-private.md` carry two texts for where a report goes: keep one, by the decision "where
+issues go" (`../README.md`, part 1). With issues on a git host of the project's own, nothing of `github/` is copied, and the
+first lines of the README link the form.
 
 The project's own `DESIGN.md` says which SECURITY variant applies and why. `make release-files
 TAG=vX.Y.Z` (or `just release-files vX.Y.Z`) makes the files of a signed release.
@@ -37,9 +42,8 @@ The examples are those of an image viewer called `pictool`.
 | `<version command>` | how a user reads the installed version | `pictool --version` |
 | `<platform details>` | what else a report needs | the GPU driver, for display problems |
 | `<licence>` | the project's licence | GPL-3.0-or-later |
-| `<the project's own git host>`, `<issue form URL>` | where else than GitHub the project lives and takes reports; drop it where GitHub is the only place | the repo's issue page |
+| `<the project's own git host>`, `<issue form URL>` | the git host of the project's own and the page of its form; drop the lines that name it where GitHub is the only place | the repo's form there |
 | `<GitHub URL>` | the project on GitHub | its address |
-| `<security contact address>` | the public security address; drop the line until it exists | an alias made for it |
 | `<reads files or input from strangers / ...>` | SECURITY-private's reason, one of the three | reads image files from anywhere |
 
 ## Worked example

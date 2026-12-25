@@ -51,20 +51,22 @@ new_block() { # this version's block, its sum in the last line
         "$T/light/block.md" > "$w/block"
     cat "$w/block"; printf '<!-- /standard: %s -->\n' "$(sum < "$w/block")"
 }
-marks() { # the block's first line and its last, each once and in this order
-    [ "$(awk '/^<!-- standard: light; .* -->$/ { s = s "a" } /^<!-- \/standard: [0-9a-f]* -->$/ { s = s "z" }
-        END { print s }' "$C")" = az ]
+# The block's first line and its last, whole. One pattern each, for whoever looks: with two, a line that only began like
+# the last one ended the block for some and not for others (2.41.0, auditer's review).
+export FIRST='^<!-- standard: light; .* -->$' LAST='^<!-- /standard: [0-9a-f]* -->$'
+marks() { # each once and in this order
+    [ "$(awk '$0 ~ ENVIRON["FIRST"] { s = s "a" } $0 ~ ENVIRON["LAST"] { s = s "z" } END { print s }' "$C")" = az ]
 }
 verify() { # the block's lines give the sum its last line names
     marks || return 1
-    want=$(sed -n 's/^<!-- \/standard: \([0-9a-f]*\) -->$/\1/p' "$C")
-    [ "$(sed -n '/^<!-- standard: light; .* -->$/,/^<!-- \/standard: /p' "$C" | sed '$d' | sum)" = "$want" ]
+    want=$(awk '$0 ~ ENVIRON["LAST"] { print $3 }' "$C")
+    [ "$(awk '$0 ~ ENVIRON["LAST"] { exit } $0 ~ ENVIRON["FIRST"] { on = 1 } on' "$C" | sum)" = "$want" ]
 }
 in_place_of_block() { # in_place_of_block <file>: it instead of the block, the project's own lines as they are
     marks || no "the first and the last line of the block are not both in CLAUDE.md, once each, so nothing says where it" \
         "ends. Put them back as $T/light/block.md has them, the last one as '<!-- /standard: 0 -->', then FORCE=1"
-    awk -v f="$1" '/^<!-- standard: light; / { while ((getline l < f) > 0) print l; skip = 1 }
-        !skip { print } /^<!-- \/standard: / { skip = 0 }' "$C" > "$w/claude"
+    awk -v f="$1" '$0 ~ ENVIRON["FIRST"] { while ((getline l < f) > 0) print l; skip = 1 }
+        !skip { print } $0 ~ ENVIRON["LAST"] { skip = 0 }' "$C" > "$w/claude"
     cat "$w/claude" > "$C"
 }
 put() { # put <template> <path in the repo>: a file already there is kept
@@ -113,7 +115,7 @@ template() { # template <from> <to>: the journal's form follows the version, unl
 
 adopt() {
     [ ! -e "$D/standard.toml" ] && ! grep -qsE '^Standard: (llm_vibecoding_standard|llm_slop_rules) v' "$C" \
-        || no "$D has the standard already; make upgrade PROFILE=light DEST=$D switches it"
+        || no "$D has the standard already; make upgrade PROFILE=light with the same DEST switches it"
     MAKEFLAGS='' make -s -C "$HERE" adopt PROFILE=code ONLY=tooling DEST="$D" RULES="$RULES" > "$w/adopt" \
         || { plain < "$w/adopt" >&2; exit 1; }
     grep -E '^adopt: .*(Makefile|justfile) exists' -A 3 "$w/adopt" | plain

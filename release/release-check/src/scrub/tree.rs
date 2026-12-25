@@ -33,6 +33,14 @@ pub struct Change {
     pub now: Option<(&'static str, Id)>,
 }
 
+/// All that differs between two trees, and what finding it took.
+#[derive(Default)]
+pub struct Changes {
+    pub files: Vec<Change>,
+    steps: usize,
+    bytes: usize,
+}
+
 pub struct Trees {
     batch: Batch,
     seen: HashMap<Id, Rc<Vec<Entry>>>,
@@ -42,10 +50,14 @@ pub struct Trees {
 /// How many entries of trees are kept in memory, some 100 bytes each.
 const KEPT: usize = 1_000_000;
 
-/// A few small trees that hold each other ten times over spell out more paths than any memory has room for. Past these a
-/// history is refused; a large project has some 400,000 files, at most 30 folders deep.
+/// A few small trees that hold each other ten times over spell out more paths than any memory has room for, and take the
+/// walk of all of them even where the last one is empty and no path comes out. Past these a history is refused; a large
+/// project has some 400,000 files, at most 30 folders deep.
 const PATHS: usize = 1_000_000;
 const DEPTH: usize = 500;
+/// The entries that are looked at, and the bytes of the paths that are put together, for one commit.
+const STEPS: usize = 4_000_000;
+const BYTES: usize = 1 << 30;
 
 impl Trees {
     pub fn new(git: &Git) -> Result<Trees, Fail> {
@@ -88,16 +100,20 @@ impl Trees {
     }
 
     /// Every file that differs between two trees, and every one of a tree that is new or gone.
-    pub fn changes(&mut self, old: Option<&Id>, new: Option<&Id>, above: &[u8], out: &mut Vec<Change>) -> Result<(), Fail> {
+    pub fn changes(&mut self, old: Option<&Id>, new: Option<&Id>, above: &[u8], out: &mut Changes) -> Result<(), Fail> {
         if old == new {
             return Ok(());
         }
-        if out.len() > PATHS || above.iter().filter(|b| **b == b'/').count() > DEPTH {
+        if out.files.len() > PATHS || above.iter().filter(|b| **b == b'/').count() > DEPTH {
             return Err(format!("a commit changes over {PATHS} files, or one over {DEPTH} folders deep: refused").into());
         }
         let (old, new) = (old.map(|id| self.get(id)).transpose()?, new.map(|id| self.get(id)).transpose()?);
         let (old, new) = (old.as_deref().map_or(&[][..], Vec::as_slice), new.as_deref().map_or(&[][..], Vec::as_slice));
         let was: HashMap<&[u8], &Entry> = old.iter().map(|e| (e.name.as_slice(), e)).collect();
+        out.steps += old.len() + new.len();
+        if out.steps > STEPS || out.bytes > BYTES {
+            return Err(format!("a commit's folders hold over {STEPS} entries, or paths of {} MB: refused", BYTES >> 20).into());
+        }
         let is: HashMap<&[u8], &Entry> = new.iter().map(|e| (e.name.as_slice(), e)).collect();
         for entry in old.iter().filter(|e| !is.contains_key(e.name.as_slice())) {
             self.change(Some(entry), None, above, out)?;
@@ -111,10 +127,11 @@ impl Trees {
         Ok(())
     }
 
-    fn change(&mut self, old: Option<&Entry>, new: Option<&Entry>, above: &[u8], out: &mut Vec<Change>) -> Result<(), Fail> {
+    fn change(&mut self, old: Option<&Entry>, new: Option<&Entry>, above: &[u8], out: &mut Changes) -> Result<(), Fail> {
         let Some(name) = old.or(new).map(|e| e.name.as_slice()) else { return Ok(()) };
         let path = [above, name].concat();
         let below = [path.as_slice(), b"/"].concat();
+        out.bytes += below.len();
         let tree = |entry: Option<&Entry>| entry.filter(|e| e.is_tree()).map(|e| e.id.clone());
         let (from, to) = (tree(old), tree(new));
         if from.is_some() || to.is_some() {
@@ -122,9 +139,9 @@ impl Trees {
         }
         match (old, new) {
             (_, Some(new)) if !new.is_tree() => {
-                out.push(Change { path, now: Some((new.plain_mode(), new.id.clone())) });
+                out.files.push(Change { path, now: Some((new.plain_mode(), new.id.clone())) });
             }
-            (Some(old), _) if !old.is_tree() => out.push(Change { path, now: None }),
+            (Some(old), _) if !old.is_tree() => out.files.push(Change { path, now: None }),
             _ => {}
         }
         Ok(())

@@ -11,10 +11,11 @@ accept	mail	release/tests/release-check/test.sh	15	made-up strings the tests loo
 accept	mail	release/tests/release-check/credit.sh	4	made-up strings the tests look for
 accept	mail	release/tests/scrub-history/fixture.sh	16	made-up strings the tests look for
 accept	path	release/tests/scrub-history/fixture.sh	8	made-up strings the tests look for
-accept	mail	release/tests/scrub-history/test.sh	37	made-up strings the tests look for
+accept	mail	release/tests/scrub-history/test.sh	52	made-up strings the tests look for
 accept	mail	release/release-check/src/names.rs	17	made-up strings its unit tests look for
 accept	path	release/release-check/src/names.rs	14	made-up strings its unit tests look for
+accept	mail	release/release-check/src/rulings.rs	5	made-up strings its unit tests look for
 accept	wording	release/release-check/src/wording.rs	3	made-up strings its unit tests look for
-accept	mail	release/tests/release-check/strangers.sh	12	made-up strings the tests look for
+accept	mail	release/tests/release-check/strangers.sh	21	made-up strings the tests look for
 accept	path	release/release-check/src/scrub/labels.rs	2	made-up strings its unit tests look for
 aur	none	documents and a small kit, cloned beside the projects that use it (D-031)

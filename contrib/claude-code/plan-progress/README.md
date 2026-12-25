@@ -1,83 +1,74 @@
 # plan-progress
 
-A Claude Code mod (plugin of function hooks) that draws a band above the prompt with the
-progress of the session's plan:
+A Claude Code mod (plugin of function hooks) that draws a band above the prompt with the progress of the session's plan:
 
 ```
 plan 3/7 [filled and empty cells] now: 4. copy to contrib (~20 min, 7 in) [plan.md]   [ Hide ]
+plan 5/8 [filled and empty cells] 1 waiting: 4. copy to contrib | now: 7. the docs (~10 min, 2 in) [plan.md]   [ Hide ]
 ```
 
-Source: the `- [ ] step (~N min)` / `- [x] step` lines of the plan file (llm_slop_rules
-rules 18 and 26; the session ticks them as steps are done). The tail shows the current step's
-estimate and how many minutes it has been current (0.5.0); a step without `(~N min)` is named
-in the system-prompt line so the session adds one. Which plan file: the one the plan-mode
-exit notice names, remembered per project root in the plugin store together with the
-session id, so a resumed or compacted session finds it again and a `/clear` or a new session
-in the same directory starts blank (0.4.0; 0.3.x keyed by root alone and showed the previous
-session's plan); the band ends with the file's name. No plan exit in this session yet, or no
-checklist: no band. After a `git commit` through Bash whose plan count has not moved since
-the previous commit, the tool result carries one context line the model reads and the owner
-never sees: "plan-progress: plan 0/5 in <file> has not moved since the previous commit; tick
-`- [x]` ...". A session that ticks after each commit never sees it. (0.2.x guessed the newest file under
-`~/.claude/plans`, which with several sessions open was another project's plan.) The
-status line entry reads `plan 3/7`. `/plan-progress` hides or shows the band and prints
-the line. While a checklist is known, one session-scoped line in the system prompt names
-the mod and the file, so the session knows to tick the boxes there.
+Source: the `- [ ] step (~N min)` / `- [x] step` lines of the plan file (llm_slop_rules rules 18 and 26; the session
+ticks them as steps are done). "now" is the first open step after the last ticked one, or the first open one when none is left
+after it; a step marked `- [>]` wins over both, for work out of order. Open steps the work went past are counted as waiting
+and the first of them is named (0.11.0). The tail shows the current step's estimate and the minutes since the last tick
+(0.5.0); a step without `(~N min)` is named in the system-prompt line so the session adds one. Which plan file: the one the
+plan-mode exit notice names, remembered per project root in the plugin store together with the session id, so a resumed or
+compacted session finds it again and a `/clear` or a new session in the same directory starts blank (0.4.0; 0.3.x keyed by
+root alone and showed the previous session's plan); the band ends with the file's name. No plan exit in this session yet, or
+no checklist: no band. After a `git commit` through Bash whose plan count has not moved since the previous commit, the tool
+result carries one context line the model reads and the owner never sees: "plan-progress: plan 0/5 in <file> has not moved
+since the previous commit; tick `- [x]` ...". A session that ticks after each commit never sees it. (0.2.x guessed the newest
+file under `~/.claude/plans`, which with several sessions open was another project's plan.) The status line entry reads `plan
+3/7`. `/plan-progress` hides or shows the band and prints the line. While a checklist is known, one session-scoped line in the
+system prompt names the mod and the file, so the session knows to tick the boxes there.
 
-Each tick closes a step (0.6.0): its work is the time since it became current minus the
-owner's wait, which is the time between a turn's end and the next prompt plus every question
-and plan-approval dialog; Bash time counts as host time. The model reads one line after the
-tick ("that step took 1.2 min of work against ~15 (0.08x) and 2.0 min waiting on the owner;
-this plan so far 0.07x"), and one record (model, estimate, work, wait, host, time; no step
-text) goes to the plugin store, which llm_slop_rules's
-`tools/research/plan_timing.py --from-mod` reads. The band re-reads the
-file at session start, at the plan-mode exit notice, after every `Edit`, `Write` or `Bash`
-tool call, at the end of a turn and on either command; nothing else refreshes it, so a tick
-made by any other means shows at the next tool call (0.3.1: five repos saw a band stuck at
-its start count for a whole turn after `sed -i` ticks).
+Each tick closes a step (0.6.0): its work is the time since the tick before it minus the owner's wait, which is the time
+between a turn's end and the next prompt plus every question and plan-approval dialog; Bash time counts as host time. The
+model reads one line after the tick ("that step took 1.2 min of work against ~15 (0.08x) and 2.0 min waiting on the owner;
+this plan so far 0.07x"), and one record (model, estimate, work, wait, host, time; no step text) goes to the plugin store,
+which llm_slop_rules's `tools/research/plan_timing.py --from-mod` reads. The band re-reads the file at session start,
+at the plan-mode exit notice, after every `Edit`, `Write` or `Bash` tool call, at the end of a turn and on either command;
+nothing else refreshes it, so a tick made by any other means shows at the next tool call (0.3.1: five repos saw a band stuck
+at its start count for a whole turn after `sed -i` ticks).
 
-0.7.0. A step's estimate is the first `(~N min` anywhere in its item: the checkbox line, the
-lines wrapped under it and its sub-bullets (up to a blank line or the next checkbox), with any
-note after the minutes (`(~5 min, grown scope)` reads as 5; 0.6.0 read only `(~N min)` on the
-checkbox line, and three plans of 2026-10-20 got "no estimate on it"). The plan-approval
-notice restarts the current step's clock, so the drafting before it and the dialog are not
-step 1's work (0.6.0 charged them: an adopter measured 3.5 min against 0.8 by its own
-stamps). Until the first tick, the system-prompt line adds the plan's estimates against the
-fleet median the standard's `templates/CLAUDE.md` carries, measured over the owner's plans by
-`tools/research/plan_timing.py` and rerun at each release ("Estimates total 80 min over 4 of 4
-steps; the measured fleet median (0.14 of an estimate) puts the work at about 11 min"). At session
-start the mod reads the root `CLAUDE.md` stamp and the standard's `VERSION`; a repo stamped
-older gets its own system-prompt line, plan or not, saying the current README rules apply
-(a session in a repo stamped 1.0.0 had planned under the old rules). The standard's checkout
-is the `standardDir` option, by default `llm_slop_rules` beside the project root.
-Tick each step before the next step's commit: the time goes to the step whose tick moves, so
-a late tick inflates it.
+0.7.0. A step's estimate is the first `(~N min` anywhere in its item: the checkbox line, the lines wrapped under it and its
+sub-bullets (up to a blank line or the next checkbox), with any note after the minutes (`(~5 min, grown scope)` reads as 5;
+0.6.0 read only `(~N min)` on the checkbox line, and three plans of 2026-10-20 got "no estimate on it"). The plan-approval
+notice restarts the current step's clock, so the drafting before it and the dialog are not step 1's work (0.6.0 charged them:
+an adopter measured 3.5 min against 0.8 by its own stamps). Until the first tick, the system-prompt line adds the plan's
+estimates against the fleet median the standard's `templates/CLAUDE.md` carries, measured over the owner's plans by
+`tools/research/plan_timing.py` and rerun at each release ("Estimates total 80 min over 4 of 4 steps; the measured fleet
+median (0.14 of an estimate) puts the work at about 11 min"). At session start the mod reads the root `CLAUDE.md` stamp and
+the standard's `VERSION`; a repo stamped older gets its own system-prompt line, plan or not, saying the current README rules
+apply (a session in a repo stamped 1.0.0 had planned under the old rules). The standard's checkout is the `standardDir`
+option, by default `llm_slop_rules` beside the project root. Tick each step before the next step's commit: the time
+goes to the step whose tick moves, so a late tick inflates it.
 
-0.8.0. An unearned tick is refused before it runs: an `Edit` or `Write` of the plan file that
-ticks two or more steps at once, that follows the previous tick with no other tool call
-between, or that comes under a minute into the step's work. The refusal quotes the step's
-`done when` (or the whole step) and says how to tick. A step done already, its work gone in with
-another, gets `(early: <why>)` on its ticked line, which passes. The handoff asked to refuse "a
-second tick in one turn"; an unattended plan runs in one turn, so the call count stands for it.
-A tick by `sed -i` through Bash is seen only after it ran and is never refused: tick with Edit
-(rule 26).
+0.8.0. An unearned tick is refused before it runs: an `Edit` or `Write` of the plan file that ticks two or more steps at once,
+that follows the previous tick with no other tool call between, or that comes under a minute into the step's work. The refusal
+quotes the step's `done when` (or the whole step) and says how to tick. A step done already, its work gone in with another,
+gets `(early: <why>)` on its ticked line, which passes. The handoff asked to refuse "a second tick in one turn"; an unattended
+plan runs in one turn, so the call count stands for it. A tick by `sed -i` through Bash is seen only after it ran and is never
+refused: tick with Edit (rule 26).
 
-0.10.0. That line asks for the waiting `standard_handoff.md` to be named to the owner first: a file that git does not
-track can come out of an archive too. The mod's own git calls all switch off the programs a repo's settings can name.
+0.11.0. "now" was the first open step of the file, whatever was ticked after it: a refused step that stayed open was shown for
+90 minutes while seven later ones were done, and each of them was charged all the time since it came up, 190.9 minutes
+recorded for 80 of work. The clock now starts again at each tick, so the records add up to the time that passed; they carry
+`form: 2`, and `plan_timing.py --from-mod` leaves the older ones out (the fleet median is not made from these records but from
+the transcripts, tick to tick). The mod no longer speaks of a waiting `standard_handoff.md`, which the repo's own `CLAUDE.md`
+does, and asks git for the last commit only: `git status` starts filters a repo's settings name.
 
-0.9.0. The line for a repo behind the standard names its `standard_handoff.md` only when git does
-not track it: a tracked one came with somebody's commit and is no order. A session in a repo with the
-standard that runs without a memory cap is told so in one line (rule 35); a session in a cap, or on a
-system without cgroups, reads nothing.
+0.10.0. The mod's own git calls all switch off the programs a repo's settings can name.
 
-`/plan-checkpoint` writes a `## Checkpoint (<date>)` block under the plan's title: done N of M,
-the current step, the last commit and the count of uncommitted files, the steps done. It is
-what a session needs after a compaction, so the re-read is the plan file (about a hundred
-lines) and not DESIGN and the journal. `/plan-checkpoint compact` writes the block and then
-compacts the conversation with instructions to keep the block and drop tool outputs. The
-compact form costs one request over the whole conversation; run it after a step is done,
-never mid-step. Neither form runs by itself. (The name is not `/checkpoint`: that is a
-built-in alias of `/rewind`.)
+0.9.0. A session in a repo with the standard that runs without a memory cap is told so in one line (rule 35); a session in a
+cap, or on a system without cgroups, reads nothing.
+
+`/plan-checkpoint` writes a `## Checkpoint (<date>)` block under the plan's title: done N of M, the current step, the last
+commit, the steps done. It is what a session needs after a compaction, so the re-read is the plan file (about a hundred lines)
+and not DESIGN and the journal. `/plan-checkpoint compact` writes the block and then compacts the conversation with
+instructions to keep the block and drop tool outputs. The compact form costs one request over the whole conversation; run it
+after a step is done, never mid-step. Neither form runs by itself. (The name is not `/checkpoint`: that is a built-in alias of
+`/rewind`.)
 
 Load for one session:
 
@@ -85,6 +76,5 @@ Load for one session:
 claude --plugin-dir /path/to/llm_slop_rules/contrib/claude-code/plan-progress
 ```
 
-Every session: add that path to `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of
-`~/.claude/settings.json`. Checks: `claude plugin validate .` and `claude plugin test .`
-in this folder. Licence: GPL-3.0-or-later (`LICENSE` at the repository root).
+Every session: add that path to `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of `~/.claude/settings.json`. Checks: `claude
+plugin validate .` and `claude plugin test .` in this folder. Licence: GPL-3.0-or-later (`LICENSE` at the repository root).

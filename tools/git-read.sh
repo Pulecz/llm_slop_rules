@@ -18,5 +18,8 @@ for a in "$@"; do
         value*) state=option ;;
     esac
 done
+# Git's own variables win over -C: under a hook the answer was about the repo of that hook (2.41.0).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
+    GIT_NAMESPACE GIT_PREFIX
 export GIT_NO_LAZY_FETCH=1 GIT_OPTIONAL_LOCKS=0
 exec git -c log.showSignature=false -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"
