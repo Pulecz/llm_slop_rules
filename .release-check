@@ -19,3 +19,4 @@ accept	wording	release/release-check/src/wording.rs	3	made-up strings its unit t
 accept	mail	release/tests/release-check/strangers.sh	21	made-up strings the tests look for
 accept	path	release/release-check/src/scrub/labels.rs	2	made-up strings its unit tests look for
 aur	none	documents and a small kit, cloned beside the projects that use it (D-031)
+read-through	af65761a7953	2026-12-25
