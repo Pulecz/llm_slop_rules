@@ -20,3 +20,4 @@ accept	mail	release/tests/release-check/strangers.sh	30	made-up strings the test
 accept	path	release/release-check/src/scrub/labels.rs	2	made-up strings its unit tests look for
 aur	none	documents and a small kit, cloned beside the projects that use it (D-031)
 read-through	af65761a7953	2026-12-25
+read-through	b9802559a8f5	2026-12-25
