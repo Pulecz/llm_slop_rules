@@ -57,12 +57,17 @@ five steps can quietly become forty-five.
   approval when they would start. Such a step was then marked as one that will ask (rule 45).
 - 2026-12-22: a prompt in the middle of an approved plan waited over 8 hours, since nobody was there. The question
   about another session comes before approval now.
+- 2026-12-25: everything a release needed had passed, and the session pulled a system image to type the guide on an empty
+  system, which no step named and nobody had asked for. A mirror stalled, it built two images of its own, the second run
+  hung: 50 minutes, and nothing found. This rule had forbidden it already, so it has a number now, two minutes.
 - Calibration across 10,716 steps (2026-12-08): a step takes a median 0.14 of its estimate, a step
   dominated by host commands 0.26. `tools/research/plan_timing.py` measures your own transcripts.
 
 ## How it is checked
 The plan-progress mod (`contrib/claude-code/plan-progress/`) draws `done N of M` from the plan
-file, measures each step's work and wait, and tells the agent its ratio after each tick.
+file, measures each step's work and wait, and tells the agent its ratio after each tick. It also says when a step passes
+twice its estimate, when a command starts a container that no step names, and every ten minutes on a step without an
+estimate.
 
 ## Feedback so far
 Helped in 33 projects, hurt in 14, never applied in 11 (2026-12-08).

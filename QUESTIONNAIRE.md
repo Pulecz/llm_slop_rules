@@ -99,7 +99,7 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   take longer to write.
 - **26. Every plan step carries an estimate in minutes; an overrun is said, never a stop.** Why:
   otherwise the human learns the size only by asking. Changes: `- [ ] step (~N min)` lines; the
-  plan-progress mod draws `done N of M`. Against: estimates run high (a median 0.14 of the time
+  plan-progress mod draws `done N of M`. Against: estimates run high (a median 0.39 of the time
   given).
 - **30. A TASKS row is one result, at most a working day, split when it grows.** Why: a growing row
   hides the real size. Changes: `TASKS.md` rows sized S, M or L; check 16 notes a row past three
@@ -169,9 +169,9 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
 - **18. Every session closes with the summary block.** Why: a session ending in prose leaves the human
   to find what changed. Changes: a fixed block at the end of each session. Against: the hurt count
   (7) is above the helped count (3).
-- **27. No first-person authorship for the human.** Why: code written by models and presented as the
-  human's misleads every reader. Changes: docs say who wrote what; check 13 notes the obvious
-  forms. Against: hurt in 4 projects, helped in 1.
+- **27. No first-person authorship for the human, and no quote they never wrote.** Why: code written by models and presented
+  as the human's misleads every reader. Changes: docs say who wrote what; check 13 notes the obvious forms. Against: hurt in 4
+  projects, helped in 1.
 - **32. A human-edited config file has a chosen format, and rules whatever it is.** Why: config is
   where the human and the program meet. Changes: a format with comments, a strict parser, errors
   with the line. Against: a decision before the first config.

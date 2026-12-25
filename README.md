@@ -243,7 +243,7 @@ its counts.
 | [24](rules/24-handoffs.md) | work for another repo travels as `<source>_handoff.md`, nothing else | yes |
 | [25](rules/25-never-kill-by-name.md) | never kill a process by name or pattern | yes |
 | [26](rules/26-estimates.md) | every plan step carries an estimate; an overrun is said, never a stop | yes |
-| [27](rules/27-no-first-person-authorship.md) | no first-person authorship for the human | |
+| [27](rules/27-no-first-person-authorship.md) | no first-person authorship for the human, and no quote they never wrote | |
 | [28](rules/28-failures-written-down.md) | a failure that reached a person or did damage is written down | |
 | [29](rules/29-choices-argue-against.md) | a choice offered to the human argues against every option | yes |
 | [30](rules/30-tasks-row-size.md) | a task is one result, at most a working day, split when it grows | yes |

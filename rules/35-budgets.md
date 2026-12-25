@@ -54,6 +54,7 @@ whole machine, with the human's desktop in it.
 - 2026-12-23: on the same machine 34 GB of memory lay in `/tmp`, much of it left by sessions that had ended. No process
   monitor shows that, and the check compared it with the size of `/tmp`, itself half the memory.
 - 2026-12-24: the human ruled that a cap stays optional and is worked out for each machine.
+- 2026-12-25: a download from a mirror that had stalled ran with a limit of ten minutes, and nobody looked until it ended.
 
 ## How it is checked
 `docs-check` notes low free space (`[disk_free] note_below`), /tmp in memory past `[tmpfs]
