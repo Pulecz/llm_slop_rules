@@ -2919,6 +2919,21 @@ expect ok "adopt of a repo whose default goal holds a line break" -- \
 grep -qF "bare make here runs 'x\\nadopt:_all_fine', not help" "$T/out" && ! grep -q '^adopt:_all_fine' "$T/out" \
     || { echo "FAIL a goal's name made a line of its own"; bad=1; }
 
+# make hook writes into the project's .git folder, and an archive can bring that along with links in it. `.old` leads to a
+# file that is not there; the name of the new hook could be guessed by its number, which the command here knows.
+mkdir -p "$Y/hk/scripts" "$Y/away"; git init -q "$Y/hk"
+cp "$HERE/templates/check-standard.sh" "$HERE/templates/commit-msg.sh" "$Y/hk/scripts/"
+hk() { expect ok "make hook, $1" -- sh -c 'cd "$1" || exit 1
+    for h in pre-commit commit-msg; do ln -s "$2/$h" .git/hooks/$h.new.$$; done
+    exec sh scripts/check-standard.sh --hook make' - "$Y/hk" "$Y/away"; }
+hk 'with a link where the new hook was written'
+printf 'echo by hand\n' >> "$Y/hk/.git/hooks/pre-commit"; ln -s "$Y/away/old" "$Y/hk/.git/hooks/pre-commit.old"
+hk 'with a link to nothing where the old hook is kept'
+[ -z "$(ls -A "$Y/away")" ] || { echo "FAIL make hook wrote through a link: $(ls -A "$Y/away" | tr '\n' ' ')"; bad=1; }
+[ -x "$Y/hk/.git/hooks/pre-commit" ] && [ ! -L "$Y/hk/.git/hooks/pre-commit" ] \
+    && grep -q '^echo by hand$' "$Y/hk/.git/hooks/"pre-commit.old.?????? \
+    || { echo "FAIL the hook, or the one before it, is not there"; bad=1; }
+
 
 # 2.35.0: docs-check without rule 25 left two files a run, 374 of them in one /tmp before anyone looked.
 expect ok "no script under test leaves a temporary file" -- \

@@ -532,10 +532,13 @@ hook() {
     for h in $ours; do
         tool=$by
         [ "$by" != renew ] || tool=$(sed -n '2s/.*(installed by \([a-z]*\) hook).*/\1/p' "$hooks/$h")
-        n=$hooks/$h.new.$$
-        hook_text "$h" "$tool" "$vars" "$sums" > "$n" && chmod +x "$n" || return 1
+        # A project can come with its .git folder, and a link in it under a name that could be guessed: a file made here has a
+        # new name, and `.old` is taken only when nothing is there, a link to nothing neither (2.43.4, auditer's review).
+        n=$(mktemp "$hooks/$h.new.XXXXXX") || return 1
+        hook_text "$h" "$tool" "$vars" "$sums" > "$n" && chmod +rx "$n" || { rm -f "$n"; return 1; }
         if [ -f "$hooks/$h" ] && [ "$(grep -v '^want=' "$hooks/$h")" != "$(grep -v '^want=' "$n")" ]; then
-            was=$hooks/$h.old; [ ! -e "$was" ] || was=$was.$(date +%s)
+            was=$hooks/$h.old
+            if [ -e "$was" ] || [ -L "$was" ]; then was=$(mktemp "$was.XXXXXX") || return 1; fi
             cp "$hooks/$h" "$was" && say "hook: the $h before this one is kept as $(one "$was")"
         fi
         mv -f "$n" "$hooks/$h" || return 1
