@@ -5,7 +5,7 @@ helped.** It was vibecoded: pulec had it written by Claude Opus 5.5, Claude Opus
 for four commits), following this standard. No human wrote it line by line. Treat it as potentially wrong, with hallucinated
 content possible, and check what it tells you before you rely on it.
 
-Version: 2.43.2 (cut from the private standard's 2.43.2: all 44 of its public rules, DESIGN D-001)
+Version: 2.43.3 (cut from the private standard's 2.43.3: all 44 of its public rules, DESIGN D-001)
 
 ## What you get
 What was decided in a chat is gone with the chat, or it stays in the memory of one tool on one PC. Here each project keeps a few

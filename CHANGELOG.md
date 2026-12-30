@@ -3,6 +3,23 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.43.3] - 2026-12-30
+### Security
+Found by auditer (published as fuguhiki) in its seventh look: seven causes, and an eighth place that a new test found. Each has
+a test and a commit of its own, and nothing else is in this version.
+- `release-check` builds nothing below a folder where others can write, and names the folder. cargo obeys a settings file in
+  every folder above the source, and in `/tmp` anybody can put one (MEDIUM).
+- A folder beside your checkout that you did not name: a group that can write to it counts as somebody else now, the folders
+  above it are asked too, and one that is not there is not found. The group of your own name is yours.
+- `make release-files TAG=...` in the repo itself takes the name as it is written.
+- docs-check never waits for a pipe or a link to a device, and no `.ts` file goes for a video by its bytes.
+- The plan-progress mod (0.13.3) guards the plan under any name a link gives it.
+### Asked of adopters
+- Videos that end in `.ts`: docs-check fails them for their zero bytes now. Put their names on `[checks] skip`.
+- A Makefile with a `$(shell ...)`: `include standard.mk` and `include release.mk` go above the first one.
+- `release-check` says "not built": move the checkout into a folder of your own, or run the `cargo` line that it prints.
+- With the plan-progress mod: start Claude Code again after the upgrade.
+
 ## [2.43.2] - 2026-12-30
 ### Security
 Found by auditer (published as fuguhiki) in its sixth look, eleven causes, each with a test. Nothing else is in this version.
