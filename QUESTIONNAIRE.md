@@ -1,8 +1,8 @@
 # QUESTIONNAIRE.md - adopting llm_slop_rules, run by your agent
 
 For the agent. The human points you here ("read QUESTIONNAIRE.md of llm_slop_rules and follow it");
-you explain the standard, ask which rules the project takes, and adopt them. Change nothing in the
-project before the human's go on the exact command (part 4).
+you explain the standard, ask which rules the project takes, and adopt them. You run every command
+yourself; the human answers questions. Change nothing in the project before their go (part 4 says what counts as one).
 
 ## 1. Explain first
 Read `README.md` and this file. Then tell the human, in plain sentences and in a few lines:
@@ -17,13 +17,29 @@ Read `README.md` and this file. Then tell the human, in plain sentences and in a
   there), code or documents only (`PROFILE=research`), Makefile or justfile.
 
 ## 2. The first questions
-First: **full or light?** Put the one that fits first and mark it recommended, with the reason in one line: light for a small
+Where the project does not show it, an empty folder above all, ask first: **what will it be?** One open question: what it does,
+who installs it, whether it touches real data or real devices. What you recommend next rests on the answer.
+
+Then: **full or light?** Put the one that fits first and mark it recommended, with the reason in one line: light for a small
 project or a tool for the human alone, full where others install it or where real data or real devices are involved.
 - **Light.** One block of 25 lines, the checks of 13 rules, nothing to fill in, an upgrade by script. Against: many small
   questions for the human, fewer tests, no spike before risky code.
 - **Full.** All rules and all checks. Against: about twice the price in tokens on a small project, and documents to fill in.
 
-A project can switch later in both directions. For light, go on at part 4 with `PROFILE=light` and leave part 3 out.
+A project can switch later in both directions.
+
+In Claude Code, ask in the same dialog: **which of these two helpers?** Both are recommended. They load when Claude Code starts,
+so the first plan has them only if you ask now. Set up what the human takes yourself, for all projects on this computer, and
+say after part 4 that Claude Code has to be started again.
+- **plan-progress.** A bar above the prompt: how many steps of the plan are done, which one runs now, its minutes against the
+  estimate. Against: its code runs in every session, and it refuses a tick that comes too early. To set it up, put
+  `"CLAUDE_CODE_PLUGIN_DIRS": "<this clone>/contrib/claude-code/plan-progress"` into `env` in `~/.claude/settings.json`, with
+  the real path, and change nothing else there; where the variable is set already, show its value and ask.
+- **caveman.** Short replies between the steps. Against: it saves little, since what a session costs is mostly not its replies.
+  Look for `node` first: without Node.js it installs and does nothing, without a word. Say so and let the human install that.
+  Then `claude plugin marketplace add JuliusBrussee/caveman && claude plugin install caveman@caveman`.
+
+For light, go on at part 4 with `PROFILE=light` and leave part 3 out.
 
 For full, a second question, these three options, the first marked recommended:
 - **All 44 rules (recommended).** The default; leaving a rule out later is one line in `standard.toml`, deleting its line from
@@ -209,9 +225,11 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
 - **No, or not yet.** Leave it out; the folder is there on the day that changes.
 
 ## 4. Adopt
-Show the human the commands, with the rules they took, and wait for their go:
+Show the human the commands, with the rules they took, and run them yourself:
+- **No commit and no file there yet:** their choice in part 2 or 3 was the go. Ask nothing more; nothing can be overwritten.
+- **Anything there already:** wait for their go on the exact command.
 ```sh
-git clone https://git.pulec.foo/llm_slop_rules.git    # beside the project, once
+git clone https://github.com/Pulecz/llm_slop_rules.git    # beside the project, once
 git init /path/to/project                             # a new project only, before adopt
 cd llm_slop_rules
 make adopt DEST=/path/to/project PROFILE=light        # light
@@ -223,7 +241,8 @@ Neither goes with `PROFILE=light`, which keeps every file that is there.
 Read what adopt prints and act on it (the `include standard.mk` line for an existing Makefile).
 
 ## 5. First steps, with the human
-For light: the git identity (1), one commit, and `make start` to show what each session begins with. The rest is for full.
+For light: what the project will be, from part 2, in two or three lines under the title of `DESIGN.md`; the git identity (1);
+one commit; and `make start` to show what each session begins with. The rest is for full.
 
 1. The git identity the human publishes under. A public project also sets `[commits] email` in
    `standard.toml` (rule 17).

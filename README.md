@@ -82,9 +82,14 @@ The way we recommend: clone this repo beside your projects and hand your agent t
 It explains the rules and asks: light or full, and for full whether you take all 44 (recommended) or
 choose them in 11 dialogs of 4. Then it adopts them with your go and walks the first steps with you.
 
+**With Claude Code, we suggest two helpers from the first day.** The questionnaire offers them and sets up what you take:
+- **plan-progress**, a part of this repo: a bar above the prompt shows how many steps of the plan are done, which one runs now,
+  and its minutes against the estimate.
+- **caveman** (https://github.com/JuliusBrussee/caveman): short replies between the steps. It needs Node.js.
+
 ### By hand
 ```sh
-git clone https://git.pulec.foo/llm_slop_rules.git   # beside your projects
+git clone https://github.com/Pulecz/llm_slop_rules.git   # beside your projects
 cd llm_slop_rules
 git init /path/to/project                            # a new project; an existing repo skips this
 make adopt DEST=/path/to/project PROFILE=light       # light: nothing to fill in, commit and go on
@@ -203,8 +208,7 @@ next session applies first
 A repo with no stamp is due once it has a `DESIGN.md` or 50 of your prompts with code in its tree;
 `make handoff` writes it an adoption handoff, and a repo behind gets an upgrade handoff.
 
-For Claude Code: `contrib/claude-code/plan-progress/` (the plan band of rule 26) and
-`contrib/claude-code/move-project/` (moves a project folder with its Claude Code history).
+For Claude Code: `contrib/claude-code/move-project/` moves a project folder with its Claude Code history.
 
 ## The rules
 All 44 are recommended; 40 to 43 and 45 are on trial. Numbered as in the private standard, whose 44
@@ -267,8 +271,7 @@ This is one person's setup, tested on one person's projects. Tell us where it do
 https://github.com/Pulecz/llm_slop_rules/issues. The most useful report is the line
 the rules came from: which rule, helped, hurt or never applied, and what happened. Read
 `CONTRIBUTING.md` first; no response time is promised. A security problem goes there too, privately, as
-`SECURITY.md` says. This repo's home is https://git.pulec.foo/llm_slop_rules; GitHub holds a copy of the code, and the
-issues.
+`SECURITY.md` says.
 
 ## Why not ...
 The closest tools, each by its own goals (the survey of 2026-09-10, DESIGN D-011):
@@ -285,14 +288,15 @@ The closest tools, each by its own goals (the survey of 2026-09-10, DESIGN D-011
   agent. Here: the human is the challenger, and every option argues against itself (rule 29).
 
 ## Related projects
-- auditer, published as fuguhiki (https://git.pulec.foo/fuguhiki): the security audit the pre-commit
+- auditer, published as fuguhiki (https://github.com/Pulecz/fuguhiki): the security audit the pre-commit
   hook runs as a fast pass when configured.
-- bench_kit (https://git.pulec.foo/bench_kit): benchmarks run for other repos, the `B-n` of rule 16.
-- llm_lessons_learned (https://git.pulec.foo/llm_lessons_learned): what agents got wrong per language (Python, Rust,
+- bench_kit (https://github.com/Pulecz/bench_kit): benchmarks run for other repos, the `B-n` of rule 16.
+- llm_lessons_learned (https://github.com/Pulecz/llm_lessons_learned): what agents got wrong per language (Python, Rust,
   Go, shell, web, terminal and desktop interfaces, Godot), each as a rule with its reason and code.
 - To be released: reeve (a dashboard of many repos).
 - caveman (https://github.com/JuliusBrussee/caveman), terse replies for the agent. We use it for
   the narration between tool calls and keep what the human reads in plain sentences (rule 33).
+  Without Node.js it installs, shows as enabled and does nothing (seen 2026-12-30).
   Measured in the owner's sessions (2026-10-06): prose was 3% of output tokens, a controlled run
   cut visible text by 5%, and the saving was 1 to 2% of total spend, so it is a reading preference
   more than a saving. Keep the `caveman` skill at its default level, the reminder its hook adds to
