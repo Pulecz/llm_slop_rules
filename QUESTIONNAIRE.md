@@ -5,11 +5,12 @@ you explain the standard, ask which rules the project takes, and adopt them. You
 yourself; the human answers questions. Change nothing in the project before their go (part 4 says what counts as one).
 
 ## 1. Explain first
-Read `README.md` and this file. Then tell the human, in plain sentences and in a few lines:
+Read `README.md`, `docs/adopting.md`, `docs/measured.md` and this file. Then tell the human, in plain sentences and in a few
+lines:
 - what the standard is: rules for working with an LLM coding agent, each written after a failure,
   and a small kit (`make adopt`, `docs-check`, two git hooks) that checks the ones a script can;
-- that there are two versions, full and light, and what both cost and miss: the README's "What it costs,
-  measured", in three or four sentences, with the bad sides;
+- that there are two versions, full and light, and what both cost and miss: `docs/measured.md`, in
+  three or four sentences, with the bad sides;
 - that for full all 44 rules are recommended (40 to 43 and 45 on trial; 44 is a number this cut does not use), and each has
   a page in `rules/` with why it exists, what happened, how it is checked, and how often it helped or
   hurt in the projects that used it;
@@ -36,7 +37,7 @@ say after part 4 that Claude Code has to be started again.
   and it refuses a tick that comes too early, and the approval of a plan that was not written. To set it up, put
   `"CLAUDE_CODE_PLUGIN_DIRS": "<this clone>/contrib/claude-code/plan-progress"` into `env` in `~/.claude/settings.json`, with
   the real path, and change nothing else there; where the variable is set already, show its value and ask.
-- **caveman.** Shorter replies, about a tenth less to read. Against: it saves no money (measured, see the README).
+- **caveman.** Shorter replies, about a tenth less to read. Against: it saves no money (`docs/measured.md`).
   Look for `node` first: without Node.js it installs and does nothing, without a word. Say so and let the human install that.
   Then `claude plugin marketplace add JuliusBrussee/caveman && claude plugin install caveman@caveman`.
 
@@ -254,8 +255,8 @@ one commit; and `make start` to show what each session begins with. The rest is 
 1. The git identity the human publishes under. A public project also sets `[commits] email` in
    `standard.toml` (rule 17).
 2. Fill the placeholders by asking the human: `CLAUDE.md` and `DESIGN.md` sections 1 to 3 (what it is,
-   for whom, what it will never be, the constraints), then every other file the README's "What adopt
-   writes" table names. Before any code, the test command is the one the project will use, such as
+   for whom, what it will never be, the constraints), then every other file that the table "What adopt
+   writes" in `docs/adopting.md` names. Before any code, the test command is the one the project will use, such as
    `make test`. `make docs-check` lists what is left, by file and line.
 3. `make hook` installs the pre-commit check and the commit-msg hook.
 4. Journal entry 0000: copy `docs/journal/TEMPLATE.md` to `docs/journal/0000-adopt.md`, say what was

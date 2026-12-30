@@ -61,7 +61,8 @@ user.email=6934208+Pulecz@users.noreply.github.com` and `TZ=UTC`.
   the model; explicit paths, never `-A`; `TZ=UTC`; push only when asked.
 
 ## Layout
-- `README.md`, `rules/NN-slug.md` (one page per rule), `CHANGELOG.md`, `DESIGN.md`, `JOURNAL.md` +
+- `README.md` (one page), `docs/adopting.md` and `docs/measured.md` (what it leaves out, D-046),
+  `rules/NN-slug.md` (one page per rule), `CHANGELOG.md`, `DESIGN.md`, `JOURNAL.md` +
   `docs/journal/`, `CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `.github/`, `LICENSE`,
   `standard.toml` (this repo's own settings), `release.mk` (its targets), `release/`
   (how to make a project public, optional, D-031).
