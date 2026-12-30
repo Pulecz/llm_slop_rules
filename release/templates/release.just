@@ -17,7 +17,7 @@ release-standard-is-yours:
     ours() (
     u=$(id -u); g=; [ "$(id -gn)" != "$(id -un)" ] || g="-o -group $(id -g)";
     s="! -perm -0002 ( ! -perm -0020 $g )";
-    [ -n "$(find "$1" -prune -type d -user "$u" $s 2>/dev/null)" ] && a=$(cd "$1/.." && pwd -P) || exit 1;
+    [ -n "$(find "$1" -prune -type d -user "$u" $s 2>/dev/null)" ] && a=$(cd -P "$1/.." && pwd -P) || exit 1;
     while [ -n "$(find "$a" -prune '(' -user 0 -o -user "$u" ')' '(' -perm -1000 -o $s ')' 2>/dev/null)" ]; do
     [ "$a" != / ] || exit 0; a=$(dirname "$a"); done; exit 1
     )

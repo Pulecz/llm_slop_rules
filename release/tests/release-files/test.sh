@@ -101,6 +101,18 @@ for how in make just; do
     is "  and no program is started by its path" "$(by "$how" | grep -c 'scripts/release-check not found')" 0
     unlink "$q/llm_slop_rules"; mv "$q/real" "$q/llm_slop_rules"
 done
+# Entered over a link, the project has the kit beside itself and not beside the link, and that one's folder above is asked.
+mkdir -p "$q/shut/llm_slop_rules" "$q/open"
+mv "$q/project" "$q/llm_slop_rules" "$q/open/"; ln -s ../open/project "$q/shut/door"
+over() { ( cd "$q/shut/door" && if [ "$1" = make ]
+    then env -u MAKEFLAGS -u MFLAGS make -s release-files TAG=v9; else just release-files v9; fi ) 2>&1 |
+    grep -v -e '^error:' -e 'scripts/release-files' | tr '\n' ' ' || :; }
+for how in make just; do
+    is "release.$how: a project entered over a link has its kit" "$(over "$how" | cut -c1-2)" v9
+    chmod 777 "$q/open"
+    is "  and the folder that holds the kit is asked, not that of the link" "$(over "$how" | grep -c "$not_used")" 1
+    chmod 755 "$q/open"
+done
 run v1.0.0 "$r"; is "an existing output is never overwritten" "$st" 1
 is "nothing is left in TMPDIR" "$(ls -A "$TMPDIR" | wc -l)" 0
 [ "$rc" -eq 0 ] && echo "test: PASS" || echo "test: FAIL"

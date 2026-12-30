@@ -2851,6 +2851,16 @@ ln -s real "$X/k/llm_slop_rules_public"; beside fail 'a link'
 expect ok "handoff: a kit that was named may be a link" -- env STANDARD_OTHER_KIT="$X/k/llm_slop_rules_public" \
     PLAYGROUND="$X/k/pg" sh "$X/k/std/tools/handoff.sh" --dry
 
+# 85. 2.43.4, auditer's eighth read. Whose a folder is: asked by the path that find and the start of a program take. Entered
+# over a link, `..` led to the folder beside the link, where a kit of the same name can lie.
+Y="$T/s85"; mkdir -p "$Y/open/kit" "$Y/open/project" "$Y/shut/kit"; ln -s ../open/project "$Y/shut/door"
+door() { expect "$1" "own-folder: $2" -- sh -c 'cd "$1" && shift && exec sh "$@"' - "$Y/shut/door" \
+    "$HERE/release/scripts/own-folder" ${3:-} ../kit; }
+door ok 'the kit beside a project that was entered over a link'; door ok 'and nothing above it is open' --build
+chmod 777 "$Y/open"; door fail 'the real folder above is open'; door fail 'and a build below it is refused' --build
+[ "$(cat "$T/out")" = "$(cd "$Y/open" && pwd -P)" ] || { echo "FAIL own-folder names another folder"; bad=1; }
+chmod 755 "$Y/open"
+
 
 # 2.35.0: docs-check without rule 25 left two files a run, 374 of them in one /tmp before anyone looked.
 expect ok "no script under test leaves a temporary file" -- \

@@ -7,6 +7,8 @@
 #   own-folder --build <folder>  exit 0: nobody else can put a file into it or into any folder above it, sticky or not. cargo
 #                                reads settings in each of them. Else the first one that is open, on stdout
 #
+# A path is asked as find and the start of a program take it: `cd -P`, or a project entered over a link would have the folder
+# beside the link asked (2.43.4, auditer's review).
 # Exit 1: no. A group is somebody else, but for the one of your own name that many systems give to each user.
 # release.mk, release.just and plan-progress ask before they start anything of this kit, so `ours` stands in them as well, word
 # for word; a self-test compares the four.
@@ -15,13 +17,13 @@ set -u
 ours() (
     u=$(id -u); g=; [ "$(id -gn)" != "$(id -un)" ] || g="-o -group $(id -g)";
     s="! -perm -0002 ( ! -perm -0020 $g )";
-    [ -n "$(find "$1" -prune -type d -user "$u" $s 2>/dev/null)" ] && a=$(cd "$1/.." && pwd -P) || exit 1;
+    [ -n "$(find "$1" -prune -type d -user "$u" $s 2>/dev/null)" ] && a=$(cd -P "$1/.." && pwd -P) || exit 1;
     while [ -n "$(find "$a" -prune '(' -user 0 -o -user "$u" ')' '(' -perm -1000 -o $s ')' 2>/dev/null)" ]; do
     [ "$a" != / ] || exit 0; a=$(dirname "$a"); done; exit 1
 )
 if [ "${1:-}" != --build ]; then ours "${1:?own-folder: name a folder}"; exit; fi
 u=$(id -u); g=; [ "$(id -gn)" != "$(id -un)" ] || g="-o -group $(id -g)"
-a=$(cd "${2:?own-folder: name a folder}" && pwd -P) || exit 1
+a=$(cd -P "${2:?own-folder: name a folder}" && pwd -P) || exit 1
 # shellcheck disable=SC2086 # as above
 while [ -n "$(find "$a" -prune '(' -user 0 -o -user "$u" ')' ! -perm -0002 '(' ! -perm -0020 $g ')' 2>/dev/null)" ]; do
     [ "$a" != / ] || exit 0
