@@ -3,11 +3,11 @@
 .DEFAULT_GOAL := help
 SHELL := /bin/sh
 
-# DEST, FILE and SHA name things of another repo. make reads `$(` in a value as a command, and runs it at every
+# DEST, FILE, SHA and TAG name things of another repo. make reads `$(` in a value as a command, and runs it at every
 # $(shell ...) too, since it hands the values of its command line on: so this block stands above the first one. DEST is
 # taken as it is written, and one that make or the recipes' shell would read once more is refused (2.41.0, auditer's
 # review). A leading ~/ is the home folder (2.29.0, the owner's walk: zsh hands make `DEST=~/x` with the ~ unexpanded).
-unexport FILE SHA
+unexport FILE SHA TAG
 define NEWLINE
 
 

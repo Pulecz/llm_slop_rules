@@ -2,6 +2,7 @@
 # Sets no default goal: the project's own `help` stays the default. PUBLIC_RELEASE_STANDARD is
 # the directory that holds the tools' scripts/; set it before the include if it is not the one
 # below. GPL-3.0-or-later.
+# With a $(shell ...) in the Makefile the include goes above the first one: make 4.4 hands TAG to each, and works it out.
 PUBLIC_RELEASE_FOUND := $(if $(filter undefined,$(origin PUBLIC_RELEASE_STANDARD)),../llm_slop_rules)
 PUBLIC_RELEASE_STANDARD ?= ../llm_slop_rules/release
 # A folder that nobody named, only found: its programs are started when it is a real folder of yours, and nobody else can write
