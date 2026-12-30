@@ -22,8 +22,13 @@ Docs touched: DESIGN X.Y (D-nnn), ...
 Next blocking spike: Sn <name>   (code profile only)
 Commits: <hash> tier N <subject> ...
 Failures: <POSTMORTEM entries written this session>
+Clear: safe | not yet, only in this chat: <what>   (at the end of a finished plan)
 Estimates: <step> ~E min, work W, wait V; ...   (one per plan step, the mod's numbers)
 ```
+`Clear:` tells the owner whether `/clear` loses anything. What is only in the chat, an open proposal or an idea
+for later, is first written into the file it belongs to and committed; then the line reads `safe`. Each call
+reads the whole conversation again, so a new plan starts better in an empty one; work that goes straight on
+takes `/compact`.
 
 ## Why
 A session that ends in a wall of prose leaves the human to find what changed; a fixed block is read
@@ -37,6 +42,10 @@ in seconds and compared by eye across sessions.
   ran a median 52 rows, the block 14 of them; the settings came from that count.
 - 2026-12-19: this rule asked for all remaining steps in the last message, so the agent printed some that waited on
   its own running test (rule 4). Since 2.35.0 only the steps the human can do now are printed.
+- 2026-12-30: in the first project on a fresh laptop one session of 86 minutes added up to 18 million tokens, 96% of them the
+  same conversation read again. Nothing had said when to clear it, and the human saw why they could not: "clear will lose
+  context, and if the context isn't in files". Two proposals were only in the chat. Since 2.43.0 the block has the line
+  `Clear:`.
 
 ## How it is checked
 No check reads a session's last message; `make progress` prints the block's settings and its

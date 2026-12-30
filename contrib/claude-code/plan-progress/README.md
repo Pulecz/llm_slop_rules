@@ -7,6 +7,16 @@ plan 3/7 [filled and empty cells] now: 4. copy to contrib (~20 min, 7 in) [plan.
 plan 5/8 [filled and empty cells] 1 waiting: 4. copy to contrib | now: 7. the docs (~10 min, 2 in) [plan.md]   [ Hide ]
 ```
 
+and an entry under the prompt, with a plan and without one:
+
+```
+plan 3/7 | 235k, 37% until auto-compact | 5h 12% | 7d 30%
+```
+
+That is: how many tokens the conversation holds, which Claude Code reads again with every call; how far it is from the point
+where Claude Code compacts it; and how much of the five hours' and the week's limit is used. `/plan-progress numbers` turns
+the numbers off and on, for new sessions too.
+
 Source: the `- [ ] step (~N min)` / `- [x] step` lines of the plan file (llm_slop_rules rules 18 and 26; the session
 ticks them as steps are done). "now" is the first open step after the last ticked one, or the first open one when none is left
 after it; a step marked `- [>]` wins over both, for work out of order. Open steps the work went past are counted as waiting
@@ -18,9 +28,9 @@ root alone and showed the previous session's plan); the band ends with the file'
 no checklist: no band. After a `git commit` through Bash whose plan count has not moved since the previous commit, the tool
 result carries one context line the model reads and the owner never sees: "plan-progress: plan 0/5 in <file> has not moved
 since the previous commit; tick `- [x]` ...". A session that ticks after each commit never sees it. (0.2.x guessed the newest
-file under `~/.claude/plans`, which with several sessions open was another project's plan.) The status line entry reads `plan
-3/7`. `/plan-progress` hides or shows the band and prints the line. While a checklist is known, one session-scoped line in the
-system prompt names the mod and the file, so the session knows to tick the boxes there.
+file under `~/.claude/plans`, which with several sessions open was another project's plan.) `/plan-progress` hides or shows the
+band and prints the line. While a checklist is known, one session-scoped line in the system prompt names the mod and the file,
+so the session knows to tick the boxes there.
 
 Each tick closes a step (0.6.0): its work is the time since the tick before it minus the owner's wait, which is the time
 between a turn's end and the next prompt plus every question and plan-approval dialog; Bash time counts as host time. The
@@ -50,6 +60,16 @@ quotes the step's `done when` (or the whole step) and says how to tick. A step d
 gets `(early: <why>)` on its ticked line, which passes. The handoff asked to refuse "a second tick in one turn"; an unattended
 plan runs in one turn, so the call count stands for it. A tick by `sed -i` through Bash is seen only after it ran and is never
 refused: tick with Edit (rule 26).
+
+0.13.0. A plan is written the first time, and an old one is not shown for approval. A session that changes its plan with a
+shell command makes Claude Code refuse the next `Write` of it about every second time ("File has been modified since read").
+Counted on one PC, that was 81 plans, and 20 times the approval was asked for in the same message, so the owner read the old
+plan. Now the mod reads the file itself and sends the same `Write` again (spike S4). It does so only when nobody but the
+session has changed the plan since the session last read or wrote it: what somebody else put there is for the session to read
+first. `ExitPlanMode` is refused, with the way out in the text, after a write of the plan that failed, when all of its steps
+are done, and once when the plan is what it was before planning began or what the owner said no to. The numbers come from
+Claude Code: what it does not say is left out, and with auto-compact off the entry reads `235k of 1M`. The point where it
+compacts is asked for at the first call and after each turn, since Claude Code works it out from the whole conversation.
 
 0.12.0. Three lines for rule 26's two minutes, each after a Bash call, for the model alone: work past twice the step's estimate
 (once a step: name what the plan does not ask for, and drop it); a command that starts a container or a VM, or fetches an

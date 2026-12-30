@@ -44,6 +44,20 @@ declare module 'claude-code' {
       // Tool calls since the last tick; null before the first (0.8.0).
       callsSinceTick: number | null
       said: Said | null
+      // The plan's text as the session itself last read, wrote or left it; null before that (0.13.0).
+      seen: string | null
+      // Somebody else changed it since, so the session has to read it itself (0.13.0).
+      isForeign: boolean
+      // The session's commands that name the plan and still run (0.13.0).
+      touching: number
+      // The last write of the plan failed (0.13.0).
+      hasFailed: boolean
+      isPlanning: boolean
+      // What stood there when plan mode began, or what the owner said no to: not shown again unasked (0.13.0).
+      oldText: string | null
+      // Tokens at which Claude Code compacts; 0 when it does not, null while unknown (0.13.0).
+      compactAt: number | null
+      hasNumbers: boolean
     }
   }
 }

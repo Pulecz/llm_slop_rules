@@ -123,11 +123,14 @@ adopt() {
     MAKEFLAGS='' make -s -C "$HERE" adopt PROFILE=code ONLY=tooling DEST="$D" RULES="$RULES" > "$w/adopt" \
         || { plain < "$w/adopt" >&2; exit 1; }
     grep -E '^adopt: .*(Makefile|justfile) exists' -A 3 "$w/adopt" | plain
-    [ -e "$C" ] || printf '# CLAUDE.md - %s\n' "$(basename "$D")" > "$C"
-    { new_block; echo; cat "$C"; } > "$w/claude"; cat "$w/claude" > "$C"
-    [ -e "$D/DESIGN.md" ] || printf '# DESIGN\n' > "$D/DESIGN.md"
+    sed -n 's/^templates\/[^ ]* -> //p' "$w/adopt" | while IFS= read -r f; do say "wrote ${f#"$D/"}"; done
+    has="CLAUDE.md begins with the block of this version, your lines stay below it"
+    [ -e "$C" ] || { printf '# CLAUDE.md - %s\n' "$(basename "$D")" > "$C"; has="wrote CLAUDE.md"; }
+    { new_block; echo; cat "$C"; } > "$w/claude"; cat "$w/claude" > "$C"; say "$has"
+    has="DESIGN.md has the two tables at its end"
+    [ -e "$D/DESIGN.md" ] || { printf '# DESIGN\n' > "$D/DESIGN.md"; has="wrote DESIGN.md"; }
     if grep -q '^| D-[0-9]' "$D/DESIGN.md"; then say "kept DESIGN.md: its table of decisions is what a session's start prints"
-    else { echo; cat "$T/light/DESIGN.md"; } >> "$D/DESIGN.md"; say "DESIGN.md has the two tables at its end"; fi
+    else { echo; cat "$T/light/DESIGN.md"; } >> "$D/DESIGN.md"; say "$has"; fi
     put "$T/light/TASKS.md" TASKS.md
     # The queue is the full version's, its shape in the header; the two example items go.
     awk '/^## Run now/ { print "## Run now\n\n## Parked\n\n## Decide"; exit } { print }' "$T/TODO_human.md" > "$w/todo"

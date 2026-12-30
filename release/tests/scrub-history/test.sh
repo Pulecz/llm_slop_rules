@@ -112,7 +112,9 @@ status sh "$scrub" --drop "$dir/drops-miss" "$f/source" "$dir/o-miss" "$f/owners
 is "a drop row that matches nothing fails a check (exit 1)" "$st" 1
 is "  each such row counted" "$(grep 'drop list rows that matched nothing' "$dir/o-miss/report")" "FAIL  drop list rows that matched nothing: old 0, new 4"
 for row in 'path\t/abs.md' 'path\tdocs/../x' 'line\tturn.json' 'line\tdocs/\tx' 'drop\tx' 'path\ta\tb' \
-    'message\t1234567' 'message\t123456\tx' 'message\tHEAD\tx'; do
+    'message\t1234567' 'message\t123456\tx' 'message\tHEAD\tx' 'person\tada@example.org\ta guest' \
+    'person\tada@example.org\ta <guest>\tguest@app.invalid' 'person\tada@example.org\ta guest\tguest@example.com' \
+    'person\tOwner@fixturebox.test\ta guest\tguest@app.invalid' 'person\tada@example.org\tKip\tguest@app.invalid'; do
     printf "$row\n" > "$dir/badrow"
     status sh "$scrub" --drop "$dir/badrow" "$f/source" "$dir/o-row" "$f/owners"
     is "the drop row '$row' is refused (exit 2)" "$st" 2
@@ -274,6 +276,49 @@ is "ten million paths out of eight objects are refused (exit 2)" "$st $(grep -c 
 mini 'base'; git -C "$dir/m" branch a-photo-tool; git -C "$dir/m" branch zorblax
 status sh "$scrub" "$dir/m" "$dir/o-clash" "$f/owners"
 is "a ref renamed onto another ref's name is refused (exit 2)" "$st" 2
+
+# Somebody else's commits under another name: a branch that was merged, a tag of theirs.
+own() { git -C "$dir/m" -c user.name=x -c user.email=owner@fixturebox.test "$@"; }
+max() { GIT_COMMITTER_DATE='2026-01-03T10:00:00-0500' git -C "$dir/m" -c user.name="$who" -c user.email=Max@example.org "$@"; }
+mini 'base'; own checkout -q -b theirs; echo 1 > "$dir/m/one.md"; own add one.md; who='Max Guest'
+max commit -q --date '2026-01-03T09:00:00-0500' -m 'a fix'; max tag -a -m 'their tag' v-max
+own checkout -q main; own merge -q --no-ff -m 'merge theirs' theirs
+new='a mac user <macuser@app.invalid>'
+printf 'person\tmax@example.org\ta mac user\tmacuser@app.invalid\n' > "$dir/drops-max"
+status sh "$scrub" "$dir/m" "$dir/o-plain" "$f/owners"; is "a guest's commits without a row" "$st" 0
+status sh "$scrub" --drop "$dir/drops-max" "$dir/m" "$dir/o-max" "$f/owners"
+is "a person row: every check PASS" "$st $(tail -n 1 "$dir/o-max/report")" "0 scrub-history: PASS"
+x() { git -C "$dir/o-max/repo.git" "$@"; }
+is "  another name and address, each instant kept, in UTC" "$(x log -1 --format='%an <%ae> %ad, %cn <%ce> %cd' --date=raw theirs)" \
+    "$new $(own log -1 --format=%at theirs) +0000, $new $(own log -1 --format=%ct theirs) +0000"
+is "  a tag of theirs too" "$(x cat-file tag v-max | sed -n 's/^tagger //p')" "$new $(own log -1 --format=%ct theirs) +0000"
+is "  the merge is one still" "$(x rev-list --merges --count main)" 1
+is "  the ids before theirs stay" "$(x rev-parse main~1)" "$(git -C "$dir/o-plain/repo.git" rev-parse main~1)"
+is "  the report counts the lines" "$(grep '(person)' "$dir/o-max/report")" "drop list line 1 (person): rewrote 3 lines"
+grep -q -i -E 'max|mac user' "$dir/o-max/report" && say fail "  the report prints a name" || say ok "  the report prints no name"
+printf 'person\tmaks@example.org\ta mac user\tmacuser@app.invalid\n' > "$dir/drops-maks"
+status sh "$scrub" --drop "$dir/drops-maks" "$dir/m" "$dir/o-maks" "$f/owners"
+is "a person row with a misspelt address fails (exit 1)" "$st $(grep '^FAIL' "$dir/o-maks/report")" \
+    "1 FAIL  drop list rows that matched nothing: old 0, new 1"
+# What the row does not reach: a message, a text, a path, and the same name with an address no row has.
+printf 'ask MAX@example.org, not Maxim\n' > "$dir/m/ask.md"; echo x > "$dir/m/for Max Guest.md"; own add -A
+own commit -q -m 'thanks to Max Guest'; echo 2 > "$dir/m/two.md"; own add two.md
+git -C "$dir/m" -c user.name='Max Guest' -c user.email=max@example.net commit -q -m 'from another address'
+status sh "$scrub" --drop "$dir/drops-max" "$dir/m" "$dir/o-left-max" "$f/owners"
+left='texts, paths and signatures left with the old name or address of a person row'
+is "an old name or address that is left fails (exit 1)" "$st $(grep '^FAIL' "$dir/o-left-max/report")" "1 FAIL  $left: old 0, new 6"
+{ cat "$dir/drops-max"; printf 'person\tmax@example.net\ta mac user\tmacuser@app.invalid\npath\tfor Max Guest.md\n'
+  printf 'line\task.md\task MAX@example.org, not Maxim\n'
+  printf 'message\t%s\tthanks to Max Guest\tthanks\n' "$(own rev-parse main~1)"; } > "$dir/drops-all"
+status sh "$scrub" --drop "$dir/drops-all" "$dir/m" "$dir/o-all-max" "$f/owners"
+is "  with a row for each it passes" "$st $(tail -n 1 "$dir/o-all-max/report")" "0 scrub-history: PASS"
+# A second name of theirs is one the earlier result was not searched for.
+echo 3 > "$dir/m/three.md"; own add three.md; max commit -q -m 'one more'
+status sh "$scrub" --after "$dir/o-all-max" --drop "$dir/drops-all" "$dir/m" "$dir/o-next" "$f/owners"
+is "--after takes a guest's next commit" "$st $(sed -n 2p "$dir/o-next/report" | cut -d: -f2)" "0  5 commits; the counts below are those of the other 1"
+who='Maxim G'; echo 4 > "$dir/m/four.md"; own add four.md; max commit -q -m 'under a second name'
+status sh "$scrub" --after "$dir/o-next" --drop "$dir/drops-all" "$dir/m" "$dir/o-second" "$f/owners"
+is "  and is a full run when they sign with a name it was not searched for" "$st $(grep -c 'a full run' "$dir/err")" "0 1"
 
 # The public identity is the source clone's.
 mini 'base'; git -C "$dir/m" config --unset user.email

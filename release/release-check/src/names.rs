@@ -220,7 +220,8 @@ impl Names {
         path == self.home || matches!(user, b"user" | b"username" | b"you" | b"me" | b"example" | b"name")
     }
 
-    /// A mail address that is somebody's: not a noreply one, not a name RFC 2606 reserves, not `git@host`.
+    /// A mail address that is somebody's: not a noreply one, not a name RFC 2606 reserves, not `git@host`. And not a picture
+    /// at a scale (`icon@2x.png`): none of those endings is a top-level domain.
     fn address(&self, line: &[u8]) -> bool {
         let shape = re!(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z][A-Za-z]+");
         let mut from = 0;
@@ -234,7 +235,8 @@ impl Names {
             from = found.end();
             let skipped = mail.starts_with(b"@")
                 || mail == self.git_mail
-                || re!(r"noreply|@example\.(?:com|org|net)$|\.(?:invalid|example)$|^git@").is_match(&mail);
+                || re!(r"noreply|@example\.(?:com|org|net)$|\.(?:invalid|example)$|^git@").is_match(&mail)
+                || re!(r"@(?:[0-9]\.)?[0-9]{1,2}x\.(?:png|jpe?g|webp|gif|svg|avif|json)$").is_match(&mail);
             if !skipped {
                 return true;
             }
@@ -443,6 +445,9 @@ mod tests {
             ("a@b.test", "mail"),
             ("a@example.com x@users.noreply.github.com git@host.org", ""),
             ("a@example.com then b@c.org", "mail"),
+            ("dark@2x.png icon@1.5x.webp img/a@3x.json", ""),
+            ("a@2x.org", "mail"),
+            ("a@b2x.png", "mail"),
             (r#"s = "x\n@app.route""#, ""),
             (r#"t = "a\nreal@host.zz""#, "mail"),
             ("some@body.test", "git-email"),

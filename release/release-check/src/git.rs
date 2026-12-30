@@ -108,11 +108,17 @@ impl Git {
         Ok(first.filter(|line| !line.is_empty()))
     }
 
-    /// The commit that a record names by its id, whole or short. git takes hex digits for the name of a tag or a branch
-    /// before it takes them for a commit, so a tag called like the record would lead it to any other one.
+    /// The commit that a record names by its id, whole or short; None when no commit fits, or more than one. Asked is the
+    /// store of objects and never a name: git takes hex digits for a tag or a branch before it takes them for a commit, and
+    /// whoever may make a tag can make a commit that begins like a short record too.
     pub fn commit(&self, id: &str) -> Result<Option<String>, Fail> {
-        let said = self.line(&["rev-parse", "-q", "--verify", &format!("{id}^{{commit}}")])?;
-        Ok(said.filter(|full| full.starts_with(&id.to_ascii_lowercase())))
+        let mut commits = Vec::new();
+        for object in lines(&self.read(&["rev-parse", &format!("--disambiguate={id}")])?).map(text) {
+            if self.line(&["cat-file", "-t", &object])?.as_deref() == Some("commit") {
+                commits.push(object);
+            }
+        }
+        Ok(commits.pop().filter(|_| commits.is_empty()))
     }
 
     /// Every object of `names` in turn. Nothing is kept: a history is larger than the memory.
@@ -296,6 +302,40 @@ mod tests {
             }
         }
         assert_eq!(printable("na\u{ef}ve \u{4e2d} \u{1f600}"), "na\u{ef}ve \u{4e2d} \u{1f600}");
+    }
+
+    /// Four digits stand for the seven of a record: among a thousand commits some begin alike, always the same ones.
+    #[test]
+    fn a_tag_never_says_which_commit_a_record_means() {
+        use std::io::Write;
+        let place = Scratch::new("records").expect("a folder");
+        let git = Git::at(place.path());
+        git.read(&["init", "-q", "--object-format=sha1"]).expect("a repo");
+        let mut import = git.command(&["fast-import", "--quiet"]).stdin(Stdio::piped()).spawn().expect("git");
+        let mut input = import.stdin.take().expect("a pipe");
+        for n in 1000..2000 {
+            let who = "committer x <x@example.org> 0 +0000";
+            write!(input, "commit refs/heads/main\n{who}\ndata 4\n{n}M 100644 inline n\ndata 4\n{n}").expect("written");
+        }
+        drop(input);
+        assert!(import.wait().expect("git").success());
+
+        let all = git.read(&["cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype)"]).expect("a list");
+        let all: Vec<String> = lines(&all).map(text).collect();
+        let alike = |id: &str, kind: &str| all.iter().filter(|o| o.starts_with(&id[..4]) && o.ends_with(kind)).count();
+        let commits: Vec<&str> = all.iter().filter_map(|o| o.strip_suffix(" commit")).collect();
+        let twins = commits.windows(2).find(|two| two[0][..4] == two[1][..4]).expect("two that begin alike");
+        let alone = commits.iter().find(|id| alike(id, " commit") == 1 && alike(id, "") > 1).expect("one beside a file");
+        for (tag, leads_to) in [(&twins[0][..4], twins[1]), (&twins[0][..12], twins[1]), (&alone[..4], twins[1])] {
+            git.read(&["update-ref", &format!("refs/tags/{tag}"), leads_to]).expect("a tag");
+        }
+
+        let said = |id: &str| git.commit(id).expect("an answer");
+        assert_eq!(said(&twins[0][..4]), None, "two commits fit, and a tag is called like the record");
+        assert_eq!(said(&twins[0][..12]).as_deref(), Some(twins[0]));
+        assert_eq!(said(&alone[..4]).as_deref(), Some(*alone), "a file that begins alike is no commit");
+        assert_eq!(said(twins[1]).as_deref(), Some(twins[1]));
+        assert_eq!(["HEAD", "main", "", "0000000", "--all"].map(said), [const { None }; 5]);
     }
 
     #[test]

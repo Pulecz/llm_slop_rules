@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { expect, mock, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
+import type { On } from 'claude-code'
 
 import {
-  afterEdit, applyCheckpoint, asEntry, bar, behindText, checkpointBlock, composeText, doneWhenOf, estimateOf, isGitCommit,
-  gitRead, itemsOf, medianOf, nudgeText, openStepsOf, parse, planKey, semverLt, shortHead, stampOf, standardDirOf,
+  afterEdit, applyCheckpoint, askRefusal, asEntry, bar, behindText, checkpointBlock, composeText, doneWhenOf, estimateOf,
+  isGitCommit, gitRead, itemsOf, medianOf, nudgeText, numbersText, openStepsOf, parse, planKey, semverLt, shortHead, stampOf,
+  standardDirOf,
   namesMachine, startsMachine, stepLines, tickedBy, tickNote, tickRefusal, timing,
 } from './register'
 
@@ -587,4 +590,192 @@ test('a command that starts a container is named once, unless a step speaks of o
   plan = plan.replace('read once', 'typed in a container')
   await $.tool.call({ tool: 'Bash', command: 'true' })
   expect((await lines('podman run archlinux true')).filter(l => l.includes('no step'))).toEqual([])
+})
+
+const PLAN = '/plans/p.md'
+const STEPS = '# plan\n- [ ] 1. one (~5 min)\n- [ ] 2. two (~5 min)\n'
+const DONE = STEPS.replaceAll('[ ]', '[x]')
+const STALE = '<tool_use_error>File has been modified since read, either by the user or by a linter.</tool_use_error>'
+
+// 0.13.0. A disk with one plan, and Claude Code's own rule for it: a Write fails while the file is not what the session last
+// read or wrote. `run` is what a shell command does to the disk; `calls` lists what reached the tools.
+const desk = (on: On, disk: { text: string }) => {
+  const state = { known: disk.text as string | null, calls: [] as string[], answer: 'yes', status: '' as string | undefined }
+  let run: (() => void) | null = null
+  const kept: Record<string, unknown> = { 'plan:/proj': { path: PLAN, session: 'S1' } }
+  mock.clock(on, { now: 0 })
+  on('store.get', async ($, e) => ({ value: kept[(e as { key: string }).key] }))
+  on('store.set', async ($, e) => {
+    const { key, value } = e as { key: string; value: unknown }
+    kept[key] = value
+    return { value: undefined }
+  })
+  on('session.root', async () => ({ value: '/proj' }))
+  on('session.id', async () => ({ value: 'S1' }))
+  on('session.model', async () => ({ value: 'claude-test' }))
+  on('fs.read', async () => ({ value: disk.text }))
+  on('ui.status', async ($, e) => {
+    state.status = (e as { text?: string }).text
+    return { value: undefined }
+  })
+  on('prompt.attachment', async ($, e) => ({ text: e.text }))
+  on('tool.call', { tool: 'Bash' }, async () => {
+    if (run !== null) run()
+    return BASH_OK
+  })
+  on('tool.call', { tool: 'Read' }, async () => {
+    state.known = disk.text
+    state.calls.push('Read')
+    return { result: { type: 'text', file: { filePath: PLAN, content: disk.text, numLines: 1, startLine: 1, totalLines: 1 } } }
+  })
+  on('tool.call', { tool: 'Write' }, async ($, e) => {
+    if (state.known !== disk.text) {
+      state.calls.push('Write failed')
+      return { result: STALE, isError: true, text: STALE } as never
+    }
+    disk.text = state.known = (e as { content: string }).content
+    state.calls.push('Write')
+    return { result: { type: 'update', filePath: PLAN, content: disk.text, structuredPatch: [], originalFile: null } } as never
+  })
+  on('tool.call', { tool: 'ExitPlanMode' }, async () => {
+    state.calls.push('asked')
+    return state.answer === 'yes' ? { result: { plan: disk.text, isAgent: false } } as never : { deny: state.answer }
+  })
+  const write = ($: Engine, content: string) => $.tool.call({ tool: 'Write', file_path: PLAN, content })
+  const shell = async ($: Engine, command: string, does: (() => void) | null = null) => {
+    run = does
+    await $.tool.call({ tool: 'Bash', command })
+    run = null
+  }
+  const planning = ($: Engine, type: 'plan_mode' | 'plan_mode_reentry' | 'plan_mode_exit') =>
+    $.prompt.attachment({ type, text: type, origin: { kind: 'engine' }, detail: { planFilePath: PLAN } } as never)
+  // What the model reads when the owner is not asked, or '' when they are.
+  const ask = async ($: Engine): Promise<string> => {
+    const ran = await $.tool.call({ tool: 'ExitPlanMode' } as never)
+    return ran.deny !== undefined && ran.deny.startsWith('plan-progress:') ? ran.deny : ''
+  }
+  return { state, kept, write, shell, planning, ask }
+}
+
+test('a plan the session ticked from the shell is written the first time', async ($, on) => {
+  const disk = { text: STEPS }
+  const d = desk(on, disk)
+  await d.write($, STEPS)
+  await d.shell($, `sed -i 's/x/y/' ${PLAN}`, () => { disk.text = DONE })
+  const ran = await d.write($, '# new plan\n')
+  expect(ran.isError === true || ran.deny !== undefined).toBe(false)
+  expect(disk.text).toBe('# new plan\n')
+  expect(d.state.calls).toEqual(['Write', 'Write failed', 'Read', 'Write'])
+})
+
+test('words that somebody else put into the plan are never written over', async ($, on) => {
+  const disk = { text: STEPS }
+  const d = desk(on, disk)
+  const mine = `${STEPS}the owner's own words\n`
+  // Changed between two calls, during a command that does not name the plan, and before one that does.
+  const ways: Array<() => Promise<void>> = [
+    async () => { disk.text = mine },
+    async () => { await d.shell($, 'make test', () => { disk.text = mine }) },
+    async () => {
+      disk.text = mine
+      await d.shell($, `sed -i 's/x/y/' ${PLAN}`, () => { disk.text = `${mine}ticked\n` })
+    },
+  ]
+  for (const way of ways) {
+    d.state.known = disk.text
+    await d.write($, STEPS)
+    await way()
+    d.state.calls = []
+    expect((await d.write($, '# new plan\n')).isError).toBe(true)
+    expect(disk.text.startsWith(mine)).toBe(true)
+    expect(d.state.calls).toEqual(['Write failed'])
+    // Once the session has read them, the plan is its own again.
+    await $.tool.call({ tool: 'Read', file_path: PLAN })
+    await d.shell($, `sed -i 's/x/y/' ${PLAN}`, () => { disk.text = DONE })
+    await d.write($, '# new plan\n')
+    expect(disk.text).toBe('# new plan\n')
+  }
+})
+
+// Both letters of 2026-12-30: a finished plan, a Write that failed and the approval in one message, and the owner said yes.
+test('the approval of an old plan is not asked for, and the text names the way out', async ($, on) => {
+  const disk = { text: DONE }
+  const d = desk(on, disk)
+  await d.planning($, 'plan_mode_reentry')
+  disk.text = `${DONE}\n`
+  expect((await d.write($, STEPS)).isError).toBe(true)
+  const failedText = await d.ask($)
+  expect(failedText.includes('The last write of /plans/p.md failed') && failedText.includes('in a later message')).toBe(true)
+  await $.tool.call({ tool: 'Read', file_path: PLAN })
+  expect((await d.ask($)).includes('The last write')).toBe(true)
+  await d.write($, STEPS)
+  expect(await d.ask($)).toBe('')
+  await d.planning($, 'plan_mode_exit')
+  await d.shell($, `sed -i 's/x/y/' ${PLAN}`, () => { disk.text = DONE })
+  await d.planning($, 'plan_mode')
+  expect((await d.ask($)).includes('All 2 steps in /plans/p.md are done')).toBe(true)
+  expect((await d.ask($)).includes('All 2 steps')).toBe(true)
+  await d.write($, '# a plan without steps\n')
+  expect(await d.ask($)).toBe('')
+  expect(d.state.calls.filter(c => c === 'asked').length).toBe(2)
+})
+
+test('a plan unchanged since planning began, or since the owner said no, is refused once', async ($, on) => {
+  const disk = { text: STEPS }
+  const d = desk(on, disk)
+  await d.planning($, 'plan_mode')
+  expect((await d.ask($)).includes('what it was before this planning began')).toBe(true)
+  d.state.answer = 'read the feedback first'
+  expect(await d.ask($)).toBe('')
+  expect((await d.ask($)).includes('what the owner said no to')).toBe(true)
+  await d.write($, `${STEPS}- [ ] 3. three (~5 min)\n`)
+  // The notice comes again while planning goes on, and is no new beginning.
+  await d.planning($, 'plan_mode')
+  d.state.answer = 'yes'
+  expect(await d.ask($)).toBe('')
+  expect(askRefusal(PLAN, null, false, null)).toBe(null)
+})
+
+test('the numbers under the prompt: what Claude Code says, and nothing it does not say', async () => {
+  const limits = [['seven_day', 30.4], ['five_hour', 12], ['spend_limit', 1]]
+    .map(([kind, percentUsed]) => ({ kind: String(kind), percentUsed: Number(percentUsed) }))
+  const context = { tokens: 235400, window: 1000000 }
+  expect(numbersText({ context, rateLimits: limits }, 372689)).toBe('235k, 37% until auto-compact | 5h 12% | 7d 30%')
+  expect(numbersText({ context: { ...context, tokens: 380000 }, rateLimits: [] }, 372689)).toBe('380k, 0% until auto-compact')
+  expect(numbersText({ context, rateLimits: [] }, 0)).toBe('235k of 1M')
+  expect(numbersText({ context: { tokens: 950, window: 200000 }, rateLimits: [] }, null)).toBe('950 of 200k')
+  expect(numbersText({ context: { tokens: 999600, window: 1250000 }, rateLimits: [] }, null)).toBe('1M of 1.3M')
+  expect(numbersText({ context: { window: 200000 }, rateLimits: [] }, 100)).toBe('')
+})
+
+test('the numbers follow every call, with a plan and without; the word numbers turns them off for good', async ($, on) => {
+  const disk = { text: STEPS }
+  const d = desk(on, disk)
+  let tokens = 100000
+  let asked = 0
+  on('session.usage', async ($, e) => {
+    const isFull = (e as { breakdown?: string }).breakdown !== undefined
+    if (isFull) asked++
+    const breakdown = isFull ? { isAutoCompactEnabled: true, autoCompactThreshold: 200000 } : undefined
+    return { value: { startedAt: 0, rateLimits: [], context: { tokens, window: 1000000, breakdown } } } as never
+  })
+  on('session.measure', async ($, e) => ({ changed: e.changed }))
+  await d.shell($, 'ls')
+  expect(d.state.status).toBe('plan 0/2 | 100k, 50% until auto-compact')
+  tokens = 150000
+  await $.tool.call({ tool: 'Read', file_path: '/proj/README.md' })
+  expect(d.state.status).toBe('plan 0/2 | 150k, 25% until auto-compact')
+  // The point is worked out from the whole conversation: asked for once, and then at the end of a turn.
+  expect(asked).toBe(1)
+  await $.session.measure({ context: { tokens, window: 1000000 }, rateLimits: [], changed: ['context'] } as never)
+  expect(asked).toBe(2)
+  const said = await $.command.run({ command: 'plan-progress', args: ' numbers ' } as never)
+  expect((said as { text: string }).text.includes('hidden, in new sessions too')).toBe(true)
+  expect(d.state.status).toBe('plan 0/2')
+  expect(d.kept.numbers).toBe('off')
+  disk.text = '# no steps\n'
+  await d.shell($, 'ls')
+  expect(d.state.status).toBe(undefined)
+  await $.command.run({ command: 'plan-progress', args: 'numbers' } as never)
+  expect(d.state.status).toBe('150k, 25% until auto-compact')
 })

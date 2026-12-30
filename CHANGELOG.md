@@ -3,6 +3,31 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.43.0] - 2026-12-30
+The first version that somebody else set up on a fresh computer, and what they met is repaired.
+### Security
+Found by auditer (published as fuguhiki); each has a test.
+- `make start`: an item of your queue with a control character in it could begin a line that looks like ours.
+- `release-check`: a tag called like the digits of a record cannot say any more which commit the record means.
+### Added
+- The plan-progress mod writes a plan again by itself when Claude Code refuses the first try because the agent had changed the
+  file with a command. It refuses to show you an old plan for approval. Below the prompt stand the tokens of the conversation,
+  how far it is to the next compaction, and your limits.
+- Rule 18: at the end of a plan the closing block says whether you can type `/clear` without losing anything.
+- Rule 31: you see a page, a report or a picture that a tool makes before the agent chooses the tool.
+- Light: from ten decisions on, `make start` asks once whether your project has outgrown it.
+- `scrub-history`: a `person` row gives a contributor another name and address before the first push (D-045).
+- The questionnaire asks once whether the agent may push without asking. No is the default.
+### Changed
+- Light's block has three more sentences: on ticking a plan, on looking for existing tools, and on when to clear.
+- An item `- H-1` in plain letters is read. It was on no list, and what waits on it counted as free.
+- `make adopt PROFILE=light` names every file it writes.
+- `release-check`: `icon@2x.png` is no mail address.
+- Every link leads to GitHub (D-043), and two helpers are offered at the start (D-044).
+- Rule 26: the calibration is 0.36 for Opus 5.6, over 2847 steps.
+### Asked of adopters
+- Nothing. With the plan-progress mod: start Claude Code again after the upgrade.
+
 ## [2.42.0] - 2026-12-25
 ### Security
 Found by auditer (published as fuguhiki) in its fourth look at this repo, twelve points with six causes; each cause has a test.

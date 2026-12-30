@@ -14,6 +14,8 @@ pub struct Checks {
     pub fails: usize,
     /// Files that are no text and hold a name of the map.
     pub binaries: usize,
+    /// The same for the old name or address of a `person` row.
+    pub people_binaries: usize,
 }
 
 impl Checks {
@@ -50,17 +52,15 @@ fn commits(git: &Git, ids: &[&[u8]]) -> Result<Vec<Commit>, Fail> {
 }
 
 impl Scrub {
-    /// The owner's identity is the public one at the same second in +0000; anybody else's is as it was.
+    /// The owner's identity is the public one at the same second in +0000, and that of a `person` row the row's; anybody
+    /// else's is as it was.
     fn as_ruled(&self, old: &[u8], new: &[u8]) -> bool {
-        if !self.owners.contains(&address(old)) {
-            return old == new;
-        }
+        let Some((name, mail, _)) = self.renames(&address(old)) else { return old == new };
         let second = |person: &[u8]| {
             let mut words = person.rsplit(|b| *b == b' ').filter(|w| !w.is_empty());
             words.nth(1).map(<[u8]>::to_vec)
         };
-        let public = format!("{} <{}> ", self.public_name, self.public_mail);
-        new.starts_with(public.as_bytes()) && new.ends_with(b" +0000") && second(old) == second(new)
+        new.starts_with(&[name, b" <", mail, b"> "].concat()) && new.ends_with(b" +0000") && second(old) == second(new)
     }
 }
 
@@ -124,7 +124,7 @@ pub fn all(run: &Scrub, repo: &Git, map: &[u8], home: &str, refs: &[Ref], order:
     let mut rule_blobs: HashSet<(Id, Vec<u8>)> = HashSet::new();
     let public = [run.public_name.as_str(), ""];
     let names = Names::new(&Sources { map: Some(map.to_vec()), home, public, ..Sources::default() })?;
-    let mut texts = Left { run, names, names_left: 0, old_ids: HashSet::new(), binaries: 0 };
+    let mut texts = Left { run, names, names_left: 0, old_ids: HashSet::new(), binaries: 0, people_left: 0, people_binaries: 0 };
     for ((id, was), is) in order.iter().zip(&old).zip(&new) {
         if !asked.contains(id) {
             continue;
@@ -165,6 +165,7 @@ pub fn all(run: &Scrub, repo: &Git, map: &[u8], home: &str, refs: &[Ref], order:
         let (was, is) = (old_trees.object(&one.old)?, new_trees.object(&one.new)?);
         let of = |data: &[u8]| Raw::new(data).one("tagger").unwrap_or_default().to_vec();
         taggers += usize::from(!run.as_ruled(&of(&was), &of(&is)));
+        texts.signed(&of(&is));
         // Here and not with the commits: a run that adds no commit can still add a tag.
         texts.text(Raw::new(&is).message);
     }
@@ -181,7 +182,11 @@ pub fn all(run: &Scrub, repo: &Git, map: &[u8], home: &str, refs: &[Ref], order:
     }
     checks.same("map names left in the new history", 0, texts.names_left);
     checks.same("hex words still citing an old commit", 0, texts.old_ids.len());
+    if run.gone.is_some() {
+        checks.same("texts, paths and signatures left with the old name or address of a person row", 0, texts.people_left);
+    }
     checks.binaries = texts.binaries;
+    checks.people_binaries = texts.people_binaries;
     Ok(checks)
 }
 
@@ -193,10 +198,22 @@ struct Left<'a> {
     names_left: usize,
     old_ids: HashSet<Vec<u8>>,
     binaries: usize,
+    people_left: usize,
+    people_binaries: usize,
 }
 
 impl Left<'_> {
+    fn gone(&self, data: &[u8]) -> usize {
+        usize::from(self.run.gone.as_ref().is_some_and(|gone| gone.is_match(data)))
+    }
+
+    /// An author, committer or tagger: the label map is not for them.
+    fn signed(&mut self, person: &[u8]) {
+        self.people_left += self.gone(person);
+    }
+
     fn name(&mut self, data: &[u8]) {
+        self.people_left += self.gone(data);
         let (names, left) = (&self.names, &mut self.names_left);
         self.run.labels.left(data, |line, hits| {
             let found = names.hits(line).iter().any(|class| class.starts_with("name:"));
@@ -215,6 +232,7 @@ impl Left<'_> {
         let mut found = false;
         self.names.scan_file(data, |_, hits| found |= hits.iter().any(|class| class.starts_with("name:") || *class == "home"));
         self.binaries += usize::from(found);
+        self.people_binaries += self.gone(data);
     }
 
     /// Every text of the new history but that of its tags, less what the commits of an earlier run reach, `known`: that
@@ -228,7 +246,11 @@ impl Left<'_> {
                 b"tree" | b"tag" => {}
                 b"blob" if object.data.contains(&0) => self.binary(&object.data),
                 b"blob" => self.text(&object.data),
-                _ => self.text(Raw::new(&object.data).message),
+                _ => {
+                    let raw = Raw::new(&object.data);
+                    ["author", "committer"].into_iter().filter_map(|key| raw.one(key)).for_each(|who| self.signed(who));
+                    self.text(raw.message);
+                }
             }
             Ok(())
         })

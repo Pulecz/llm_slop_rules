@@ -18,7 +18,7 @@
 // the fleet median; a repo whose CLAUDE.md stamp is older than the standard's VERSION gets a
 // line saying the current rules apply. ASCII source: glyphs are escapes.
 import { atom, read, update } from 'claude-code'
-import type { Engine, Register } from 'claude-code'
+import type { EngineInterface as Engine, Register, SessionUsage, ToolCallResult } from 'claude-code'
 
 import type { Progress, Said } from '../types'
 
@@ -40,10 +40,19 @@ const uncapped = atom({ plugin: 'plan-progress', key: 'uncapped' } as const, fal
 const median = atom({ plugin: 'plan-progress', key: 'median' } as const, null)
 const callsSinceTick = atom({ plugin: 'plan-progress', key: 'callsSinceTick' } as const, null)
 const said = atom({ plugin: 'plan-progress', key: 'said' } as const, null)
+const seen = atom({ plugin: 'plan-progress', key: 'seen' } as const, null)
+const isForeign = atom({ plugin: 'plan-progress', key: 'isForeign' } as const, false)
+const touching = atom({ plugin: 'plan-progress', key: 'touching' } as const, 0)
+const hasFailed = atom({ plugin: 'plan-progress', key: 'hasFailed' } as const, false)
+const isPlanning = atom({ plugin: 'plan-progress', key: 'isPlanning' } as const, false)
+const oldText = atom({ plugin: 'plan-progress', key: 'oldText' } as const, null)
+const compactAt = atom({ plugin: 'plan-progress', key: 'compactAt' } as const, null)
+const hasNumbers = atom({ plugin: 'plan-progress', key: 'hasNumbers' } as const, true)
 
 const OWNER_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode'])
 const RECORDS_KEY = 'steps'
 const RECORDS_CAP = 2000
+const NUMBERS_KEY = 'numbers'
 
 const FULL = String.fromCharCode(0x25b0)
 const EMPTY = String.fromCharCode(0x25b1)
@@ -133,7 +142,7 @@ export const composeText = (p: Progress, med: number | null = null): string =>
   (p.waiting > 0 ? `, ${waitingText(p)}` : '') +
   (p.now ? `, now: ${p.now}` : '') +
   (p.now && p.estimate === null ? ' (no estimate on this step; rule 26 wants `(~N min)` on each)' : '') +
-  '. Tick `- [x]` there with the Edit tool as steps are done (a shell edit shows after the next tool call);' +
+  '. Tick `- [x]` there with the Edit tool as steps are done, never from the shell;' +
   ' a step taken out of order is marked `- [>]` while you work on it;' +
   ' /plan-checkpoint [compact] writes a Checkpoint block there.' + planTimeText(p, med)
 
@@ -321,6 +330,7 @@ export const checkpointBlock = (text: string, meta: CheckpointMeta): string => {
     `- done ${p.done} of ${p.total}; ${left}now: ${p.now ?? 'all steps done'}`,
     `- ${meta.commit === null ? 'not a git work tree' : `last commit ${meta.commit}`}`,
     `- done steps: ${done.length > 0 ? done.join('; ') : 'none'}`,
+    '- tick with the Edit tool, never from the shell',
     '',
   ].join('\n')
 }
@@ -347,6 +357,59 @@ const COMPACT_INSTRUCTIONS =
 export const bar = (done: number, total: number, cells = CELLS): string => {
   const filled = total > 0 ? Math.round((done / total) * cells) : 0
   return FULL.repeat(filled) + EMPTY.repeat(cells - filled)
+}
+
+// 0.13.0: a session changed its plan with a shell command, and Claude Code refused the next Write of it ("File has been
+// modified since read"), 81 times on one PC. Twenty times the approval was asked for in the same message, and the owner read
+// the old plan. An Edit never failed this way, and about half of the Writes were forgiven, by a rule that cannot be seen from
+// here. So the mod acts on the failure itself: it reads the file, which counts as the session's read, and sends the same
+// Write again. Only while nobody else has changed the plan: words the owner put there are for the session to read.
+type Answer = Pick<ToolCallResult, 'deny' | 'isError' | 'text'>
+export const failed = (ran: Answer): boolean => ran.deny !== undefined || ran.isError === true
+export const isStale = (ran: Answer): boolean =>
+  failed(ran) && `${ran.deny ?? ''}${ran.text ?? ''}`.includes('modified since read')
+
+// The command names the plan's file, so a change that comes with it is the session's.
+export const namesPlan = (command: string, plan: string): boolean => command.includes(plan.split('/').pop() ?? plan)
+
+// Why the owner is not asked to approve what lies on the disk, or null. The third reason is given once: a plan may be meant
+// as it is.
+export const askRefusal = (path: string, text: string | null, hasFailedLast: boolean, old: string | null): string | null => {
+  const head = 'plan-progress: the owner was not asked, they would have read an old plan. '
+  if (hasFailedLast) {
+    return `${head}The last write of ${path} failed. Read the file, write the plan again, and ask in a later message than ` +
+      'the write, once its result says it worked.'
+  }
+  const items = text === null ? [] : itemsOf(text)
+  if (items.length > 0 && items.every(i => i.done)) {
+    return `${head}All ${items.length} steps in ${path} are done, so that is the finished plan. Read it, write the new plan ` +
+      'over it, and ask in a later message.'
+  }
+  if (text !== null && text === old) {
+    return `${head}${path} is what it was before this planning began, or what the owner said no to. Write the plan, then ` +
+      'ask. If it is meant as it is, ask again: the next call goes through.'
+  }
+  return null
+}
+
+const kilo = (n: number): string =>
+  n < 1000 ? `${n}` : n < 999500 ? `${Math.round(n / 1000)}k` : `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`
+
+// `235k, 37% until auto-compact | 5h 12% | 7d 30%` (0.13.0). `at`: the tokens at which Claude Code compacts, 0 when it does
+// not, null while that is unknown. What Claude Code does not say is left out.
+export const numbersText = (usage: Pick<SessionUsage, 'context' | 'rateLimits'>, at: number | null): string => {
+  const { tokens, window } = usage.context
+  const parts: string[] = []
+  if (tokens !== undefined && at !== null && at > 0) {
+    parts.push(`${kilo(tokens)}, ${Math.max(0, Math.round(100 * (1 - tokens / at)))}% until auto-compact`)
+  } else if (tokens !== undefined) {
+    parts.push(`${kilo(tokens)} of ${kilo(window)}`)
+  }
+  for (const [kind, name] of [['five_hour', '5h'], ['seven_day', '7d']]) {
+    const limit = usage.rateLimits.find(l => l.kind === kind)
+    if (limit !== undefined) parts.push(`${name} ${Math.round(limit.percentUsed)}%`)
+  }
+  return parts.join(' | ')
 }
 
 // A clock failure must never hide the band: null means "no timing".
@@ -427,11 +490,39 @@ const closeUnit = async ($: Engine, closed: OpenStep[]): Promise<string | null> 
   return tickNote(min1(work), min1(wait), est, pe > 0 ? pw / pe : null)
 }
 
+// The point where Claude Code compacts, which it works out from the whole conversation: asked once, then after each turn.
+const learnCompact = async ($: Engine): Promise<void> => {
+  try {
+    const { breakdown } = (await $.session.usage({ breakdown: 'summary' })).context
+    if (breakdown === undefined) return
+    const at = breakdown.isAutoCompactEnabled ? breakdown.autoCompactThreshold ?? null : 0
+    await update($, compactAt, () => at)
+  } catch {
+    // the numbers go without it
+  }
+}
+
+// The entry under the prompt: the plan's count, then the numbers.
+const showStatus = async ($: Engine): Promise<void> => {
+  const p = await read($, progress)
+  const parts = p === null ? [] : [`plan ${p.done}/${p.total}`]
+  if (await read($, hasNumbers)) {
+    try {
+      if ((await read($, compactAt)) === null) await learnCompact($)
+      const numbers = numbersText(await $.session.usage(), await read($, compactAt))
+      if (numbers !== '') parts.push(numbers)
+    } catch {
+      // no numbers here
+    }
+  }
+  $.ui.status(parts.length > 0 ? parts.join(' | ') : undefined)
+}
+
 const refresh = async ($: Engine): Promise<string | null> => {
   const path = await planFile($)
   if (!path) {
     await update($, progress, () => null)
-    $.ui.status(undefined)
+    await showStatus($)
     return null
   }
   try {
@@ -457,11 +548,11 @@ const refresh = async ($: Engine): Promise<string | null> => {
       await update($, hostMs, () => 0)
     }
     await update($, progress, () => value)
-    $.ui.status(value ? `plan ${value.done}/${value.total}` : undefined)
+    await showStatus($)
     return note
   } catch {
     await update($, progress, () => null)
-    $.ui.status(undefined)
+    await showStatus($)
     return null
   }
 }
@@ -471,7 +562,50 @@ const isPlanPath = (filePath: string | undefined, target: string | null): boolea
 
 const onWrite = async ($: Engine, filePath: string | undefined): Promise<string | null> => {
   if (isPlanPath(filePath, await planFile($))) return refresh($)
+  await showStatus($)
   return null
+}
+
+const textOf = async ($: Engine, path: string): Promise<string | null> => {
+  try {
+    return await $.fs.read(path)
+  } catch {
+    return null
+  }
+}
+
+// The plan's path when this file is the plan, else null.
+const asPlan = async ($: Engine, filePath: string | undefined): Promise<string | null> => {
+  const plan = await planFile($)
+  return isPlanPath(filePath, plan) ? plan : null
+}
+
+// Before a call: a text that is not the one the session left there is somebody else's.
+const lookForOthers = async ($: Engine, plan: string): Promise<void> => {
+  const last = await read($, seen)
+  if (last === null || (await read($, touching)) > 0) return
+  const text = await textOf($, plan)
+  if (text !== null && text !== last) await update($, isForeign, () => true)
+}
+
+// After a good Read, Edit or Write: the session knows what stands there.
+const markSeen = async ($: Engine, plan: string): Promise<void> => {
+  const text = await textOf($, plan)
+  await update($, seen, () => text)
+  await update($, isForeign, () => false)
+}
+
+// The session's own change of the plan by another way than Edit and Write: a shell command, the Checkpoint block.
+const markOwn = async ($: Engine, plan: string): Promise<void> => {
+  if ((await read($, seen)) === null) return
+  const text = await textOf($, plan)
+  await update($, seen, () => text)
+}
+
+const afterPlanWrite = async ($: Engine, plan: string, ran: Answer): Promise<void> => {
+  const isBad = failed(ran)
+  await update($, hasFailed, () => isBad)
+  if (!isBad) await markSeen($, plan)
 }
 
 // Before a plan-file Edit or Write: the refusal when it ticks unearned, else null. Counts the
@@ -526,7 +660,9 @@ const writeCheckpoint = async ($: Engine, compact: boolean): Promise<string> => 
     commit = null
   }
   const block = checkpointBlock(text, { date, commit })
+  await lookForOthers($, path)
   await $.fs.write(path, applyCheckpoint(text, block))
+  await markOwn($, path)
   await update($, checkpointAt, () => date)
   await refresh($)
   let tail = ''
@@ -626,9 +762,16 @@ const loadStandard = async ($: Engine, option: unknown): Promise<void> => {
 export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await loadStandard($, options.standardDir)
+    try {
+      const kept = await $.store.get(NUMBERS_KEY)
+      await update($, hasNumbers, () => kept !== 'off')
+    } catch {
+      // shown, as without a choice
+    }
     await $.command.register({
       name: 'plan-progress',
-      description: 'Show or hide the plan progress band; prints the current line',
+      description: 'Show or hide the plan progress band and print the current line; "numbers" shows or hides the tokens',
+      argumentHint: '[numbers]',
     })
     await $.command.register({
       name: 'plan-checkpoint',
@@ -639,7 +782,14 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  on('command.run', { command: 'plan-progress' }, async $ => {
+  on('command.run', { command: 'plan-progress' }, async ($, e) => {
+    if (e.args.trim() === 'numbers') {
+      const isOn = !(await read($, hasNumbers))
+      await update($, hasNumbers, () => isOn)
+      await $.store.set(NUMBERS_KEY, isOn ? 'on' : 'off')
+      await showStatus($)
+      return { text: `the tokens and limits under the prompt are ${isOn ? 'shown' : 'hidden'}, in new sessions too` }
+    }
     const hidden = await read($, isHidden)
     await update($, isHidden, () => !hidden)
     await refresh($)
@@ -664,6 +814,11 @@ export const register: Register = (on, options) => {
     ) {
       const path = e.detail.planFilePath
       const id = await sessionId($)
+      if ((await read($, planPath)) !== path || (await read($, planSession)) !== id) {
+        await update($, seen, () => null)
+        await update($, isForeign, () => false)
+        await update($, isPlanning, () => false)
+      }
       await update($, planPath, () => path)
       await update($, planSession, () => id)
       await update($, doneAtLastCommit, () => null)
@@ -685,6 +840,16 @@ export const register: Register = (on, options) => {
       } catch {
         // the band still works for this session
       }
+      // The notice comes again and again while planning goes on; the plan of before is what stood there at the first one.
+      if (e.type === 'plan_mode_exit') {
+        await update($, isPlanning, () => false)
+        await update($, oldText, () => null)
+      } else if (!(await read($, isPlanning))) {
+        const old = await textOf($, path)
+        await update($, isPlanning, () => true)
+        await update($, oldText, () => old)
+        await update($, hasFailed, () => false)
+      }
       await refresh($)
     }
     return next(e)
@@ -696,6 +861,8 @@ export const register: Register = (on, options) => {
     const refusal = await checkTick($, e.file_path, text => afterEdit(text, e.old_string, e.new_string, e.replace_all === true))
     if (refusal !== null) return { deny: refusal }
     const ran = await next(e)
+    const plan = await asPlan($, e.file_path)
+    if (plan !== null) await afterPlanWrite($, plan, ran)
     const note = await onWrite($, e.file_path)
     if (note === null || 'deny' in ran || ran.isError) return ran
     return { ...ran, context: [...(ran.context ?? []), note] }
@@ -703,18 +870,41 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     const refusal = await checkTick($, e.file_path, () => e.content)
     if (refusal !== null) return { deny: refusal }
-    const ran = await next(e)
+    const plan = await asPlan($, e.file_path)
+    if (plan !== null) await lookForOthers($, plan)
+    let ran = await next(e)
+    if (plan !== null && isStale(ran) && (await read($, seen)) !== null && !(await read($, isForeign))) {
+      if (!failed(await $.tool.call({ tool: 'Read', file_path: e.file_path }))) ran = await next(e)
+    }
+    if (plan !== null) await afterPlanWrite($, plan, ran)
     const note = await onWrite($, e.file_path)
     if (note === null || 'deny' in ran || ran.isError) return ran
     return { ...ran, context: [...(ran.context ?? []), note] }
+  }).catch(($, e, next) => next(e))
+  on('tool.call', { tool: 'Read' }, async ($, e, next) => {
+    const ran = await next(e)
+    const plan = await asPlan($, e.file_path)
+    if (plan !== null && !failed(ran)) await markSeen($, plan)
+    await showStatus($)
+    return ran
   }).catch(($, e, next) => next(e))
   // A tick made from Bash (`sed -i` on the plan file) is seen only here: five repos reported a
   // band stuck at its start count for a whole turn (2026-10-07). One read of a small file.
   // Bash time counts as host time for the step under way.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     await update($, callsSinceTick, v => (v === null ? null : v + 1))
+    const plan = await planFile($)
+    if (plan !== null) await lookForOthers($, plan)
+    const isOwn = plan !== null && namesPlan(e.command, plan)
     const t0 = await nowMs($)
-    const ran = await next(e)
+    let ran: Awaited<ReturnType<typeof next>>
+    if (isOwn) await update($, touching, v => v + 1)
+    try {
+      ran = await next(e)
+      if (isOwn) await markOwn($, plan)
+    } finally {
+      if (isOwn) await update($, touching, v => Math.max(0, v - 1))
+    }
     const t1 = await nowMs($)
     if (t0 !== null && t1 !== null) await update($, hostMs, v => v + (t1 - t0))
     const note = await refresh($)
@@ -729,16 +919,31 @@ export const register: Register = (on, options) => {
     }
     return ctx.length === 0 ? ran : { ...ran, context: [...(ran.context ?? []), ...ctx] }
   }).catch(($, e, next) => next(e))
-  // A question or plan-approval dialog waits on the owner: its time is owner wait.
+  // A question or plan-approval dialog waits on the owner: its time is owner wait. An old plan is not asked about (0.13.0).
   for (const tool of OWNER_TOOLS) {
     on('tool.call', { tool }, async ($, e, next) => {
+      const plan = tool === 'ExitPlanMode' ? await planFile($) : null
+      const text = plan === null ? null : await textOf($, plan)
+      if (plan !== null) {
+        const refusal = askRefusal(plan, text, await read($, hasFailed), await read($, oldText))
+        await update($, oldText, () => null)
+        if (refusal !== null) return { deny: refusal }
+      }
       const t0 = await nowMs($)
       const ran = await next(e)
       const t1 = await nowMs($)
       if (t0 !== null && t1 !== null) await update($, waitMs, v => v + (t1 - t0))
+      if (plan !== null && failed(ran)) await update($, oldText, () => text)
       return ran
     }).catch(($, e, next) => next(e))
   }
+
+  // Claude Code's own moment for the numbers: a turn ended, or a limit moved by a point.
+  on('session.measure', async ($, e, next) => {
+    await learnCompact($)
+    await showStatus($)
+    return next(e)
+  })
 
   on('turn.complete', async ($, e, next) => {
     await refresh($)

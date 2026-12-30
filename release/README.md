@@ -156,6 +156,11 @@ address. The row is for who signs: the same address in a file or in the text of 
 of yours fails with a row too. So does a contributor's commit without a merge (a fast-forward, a rebase), since nothing then
 tells it from one of yours.
 
+**A contributor who does not want their name in public** gets another one before the first push: a `person` row in the drop
+list of `scrub-history` gives their address a new name and a new address, one that ends in `.invalid`. The usage text of
+`scripts/scrub-history` has the form. Their commits then need the `contributor` row like anybody's. After the first push it
+is too late: whoever cloned the project has the old name.
+
 **What two options leave out.** `--names` knows the label map alone, neither the tokens nor the host name; `--staged` knows all
 three. `scrub-history --drop` has no row for the message of a tag: delete the tag first, and make it again with other words.
 

@@ -22,7 +22,7 @@ who installs it, whether it touches real data or real devices. What you recommen
 
 Then: **full or light?** Put the one that fits first and mark it recommended, with the reason in one line: light for a small
 project or a tool for the human alone, full where others install it or where real data or real devices are involved.
-- **Light.** One block of 25 lines, the checks of 13 rules, nothing to fill in, an upgrade by script. Against: many small
+- **Light.** One block of 30 lines, the checks of 13 rules, nothing to fill in, an upgrade by script. Against: many small
   questions for the human, fewer tests, no spike before risky code.
 - **Full.** All rules and all checks. Against: about twice the price in tokens on a small project, and documents to fill in.
 
@@ -32,7 +32,8 @@ In Claude Code, ask in the same dialog: **which of these two helpers?** Both are
 so the first plan has them only if you ask now. Set up what the human takes yourself, for all projects on this computer, and
 say after part 4 that Claude Code has to be started again.
 - **plan-progress.** A bar above the prompt: how many steps of the plan are done, which one runs now, its minutes against the
-  estimate. Against: its code runs in every session, and it refuses a tick that comes too early. To set it up, put
+  estimate; below the prompt the tokens, and how far it is to the next compaction. Against: its code runs in every session,
+  and it refuses a tick that comes too early, and the approval of a plan that was not written. To set it up, put
   `"CLAUDE_CODE_PLUGIN_DIRS": "<this clone>/contrib/claude-code/plan-progress"` into `env` in `~/.claude/settings.json`, with
   the real path, and change nothing else there; where the variable is set already, show its value and ask.
 - **caveman.** Shorter replies, about a tenth less to read. Against: it saves no money (measured, see the README).
@@ -115,7 +116,7 @@ human, never skip a group, never merge two. Keep the answers; the human can go b
   take longer to write.
 - **26. Every plan step carries an estimate in minutes; an overrun is said, never a stop.** Why:
   otherwise the human learns the size only by asking. Changes: `- [ ] step (~N min)` lines; the
-  plan-progress mod draws `done N of M`. Against: estimates run high (a median 0.39 of the time
+  plan-progress mod draws `done N of M`. Against: estimates run high (a median 0.36 of the time
   given).
 - **30. A TASKS row is one result, at most a working day, split when it grows.** Why: a growing row
   hides the real size. Changes: `TASKS.md` rows sized S, M or L; check 16 notes a row past three
@@ -241,6 +242,12 @@ Neither goes with `PROFILE=light`, which keeps every file that is there.
 Read what adopt prints and act on it (the `include standard.mk` line for an existing Makefile).
 
 ## 5. First steps, with the human
+For both, one question: **may the agent push this project without asking each time?** No is the default, and what the
+standard says without an answer. Yes fits a private repository, where a push is a copy for the human. Against: what is pushed
+is out, a mistake or a password too. On a yes write this line below the standard's part of the project's `CLAUDE.md`, with
+today's date: `Standing yes, YYYY-MM-DD: git push of this project to its own remote runs without asking (rule 45).` For light
+also take the two `git push` lines out of `ask` in the project's `.claude/settings.json`, or Claude Code asks all the same.
+
 For light: what the project will be, from part 2, in two or three lines under the title of `DESIGN.md`; the git identity (1);
 one commit; and `make start` to show what each session begins with. The rest is for full.
 

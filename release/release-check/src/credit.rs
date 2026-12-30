@@ -115,6 +115,12 @@ fn names(text: &str, name: &str) -> bool {
     })
 }
 
+/// The same for a person. A name all in small letters is no name of theirs but a word for them ("mac user"), and a sentence
+/// may begin it with a capital.
+fn names_person(text: &str, name: &str) -> bool {
+    names(text, name) || (!name.bytes().any(|b| b.is_ascii_uppercase()) && names(&text.to_ascii_lowercase(), name))
+}
+
 /// The text without its comments, which are not read by who reads the page. One walk through it: a long README of nothing
 /// but comments was copied once for each of them.
 fn without_comments(text: &str) -> String {
@@ -171,7 +177,7 @@ pub fn missing(block: &[u8], writers: &Writers, public: &str, readme: bool) -> V
                 .people
                 .iter()
                 .enumerate()
-                .filter(|(_, (name, _))| !names(credit, name))
+                .filter(|(_, (name, _))| !names_person(credit, name))
                 .map(|(index, _)| unnamed("contributor", index)),
         );
     }
@@ -215,6 +221,19 @@ mod tests {
             [("by Opus 5.", true), ("by Opus 5.5", false), ("by Opus 55", false), ("xOpus 5", false), ("Opus 5.1, Opus 5", true)]
         {
             assert_eq!(names(text, "Opus 5"), there, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_person_in_small_letters_is_named_by_a_capital_too() {
+        for (text, name, there) in [
+            ("with help from a Mac user.", "mac user", true),
+            ("with help from a mac user.", "mac user", true),
+            ("with help from a Mac users' group", "mac user", false),
+            ("it will run", "Will", false),
+            ("with Will", "Will", true),
+        ] {
+            assert_eq!(names_person(text, name), there, "{text}");
         }
     }
 

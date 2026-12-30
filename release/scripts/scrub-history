@@ -33,6 +33,12 @@
 #                             before its newline kept) becomes <new>; with no fourth field it goes
 #   message <commit> <old> [<new>]  the same for the message of one commit, named by its old hash
 #                             (7 characters or more)
+#   person <address> <new name> <new address>  somebody else's commits and tags under another name, for one who does not
+#                             want theirs in public: every author, committer or tagger with <address>, in any case, gets
+#                             the new identity at the same instant in +0000. <new address> ends in .invalid, which is
+#                             nobody's, or is a GitHub noreply one with its number. The checks then look for the address
+#                             and each name it signed with in every text, path and signature: where one is left, a `line`
+#                             or `message` row takes it out. Which row belongs to whom is for you to keep, in private
 # There is no row for a tag's message: delete the tag in the source repo, and make it again with other words.
 # Every commit is kept, one left with no change too; a row that matches nothing fails a check.
 # Exit: 0 rewritten and every check ok; 1 a check failed (repo.git kept for a look); 2 input

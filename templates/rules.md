@@ -75,7 +75,8 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   repository, and "why not <closest tool> plus a small extension" is answered in a research doc or a section
   1 line, before the first spike or tier 2/3 work. Many unrelated hits (mods, clones, bots) become cluster
   rows with the filter that formed them, the closest tools still a row each; where nothing comparable can
-  exist (an icon, one machine's config), the line reads `Searches: none run (<reason>)`. `docs-check` notes a
+  exist (an icon, one machine's config), the line reads `Searches: none run (<reason>)`. Where a person will look
+  at what a tool makes (a page, a report, a picture), they see one before the tool is chosen. `docs-check` notes a
   spike's `RUN.md` or `RESULTS.md` being added while section 1 has no `Searches:` line (check 17).
   Reason: 2026-10-21, a closest tool named by the first search was dropped from the table, and five spikes
   ran before the owner found it.
@@ -757,8 +758,13 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   Next blocking spike: Sn <name>   (code profile only)
   Commits: <hash> tier N <subject> ...
   Failures: <POSTMORTEM entries written this session>
+  Clear: safe | not yet, only in this chat: <what>   (at the end of a finished plan)
   Estimates: <step> ~E min, work W, wait V; ...   (one per plan step, the mod's numbers)
   ```
+  `Clear:` tells the owner whether `/clear` loses anything. What is only in the chat, an open proposal or an idea
+  for later, is first written into the file it belongs to and committed; then the line reads `safe`. Each call
+  reads the whole conversation again, so a new plan starts better in an empty one; work that goes straight on
+  takes `/compact`.
   Reason: plans ending in a "Session close block" step left the progress band short of done, and final
   messages ran a median 52 rows (2026-10-07, 2026-12-04).
 <!-- /rule -->

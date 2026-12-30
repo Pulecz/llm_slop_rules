@@ -115,9 +115,10 @@ id=$(git rev-parse --short=12 ada); has "  with the row to add" "FAIL identity a
 printf 'contributor\t0123456789ab\tnobody\n' > .release-check; commit nobody; run --only identity --rev ada .
 has "a row for a commit that is not there fails" "FAIL identity \.release-check: the contributor row's 0123456789ab is no commit here"
 # git reads the row's twelve digits as the name of a tag first: one called like it would let its own author in.
-git tag "$id" main; printf 'contributor\t%s\ta fix\n' "$id" > .release-check; commit row; run --only identity --rev ada . 2> /dev/null
-has "a row that a tag of that name leads elsewhere is refused" "FAIL identity \.release-check: the contributor row's $id is no commit here"
-git tag -d "$id" > /dev/null; git reset -q --hard HEAD~1
+own=$(git rev-parse --short=12 main); git tag "$own" ada; printf 'contributor\t%s\ta fix\n' "$own" > .release-check; commit row
+run --only identity --rev ada .; has "a tag called like a row lets nobody in" "FAIL identity author $id: somebody new, .*"
+git tag -d "$own" > /dev/null; git tag "$id" main; printf 'contributor\t%s\ta fix\n' "$id" > .release-check; commit row
+run --only identity --rev ada .; is "  and shuts nobody out" "$st" 0; git tag -d "$id" > /dev/null; git reset -q --hard HEAD~2
 git checkout -q ada; printf 'contributor\t%s\tmyself\n' "$id" > .release-check; git add -A; as "$ada" git commit -q -m mine
 git checkout -q main; run --only identity --rev ada .; has "a row the contributor brings lets nobody in" "FAIL identity author $id: .*"
 git branch -q -f ada "$id"
@@ -139,6 +140,12 @@ n=0; for own in 'pubname <9+other@users.noreply.github.com' 'PubName <9+other@us
     git merge -q --no-ff -m merge old; run --only identity .
     is "the owner under an old name fails, a merge or not ($n)" "$st $(grep -c '^FAIL' "$dir/out")" "1 4"
 done
+# Under an address that is nobody's, as scrub-history's `person` row writes it: a row lets it in, and no address is private.
+repo renamed; git checkout -q -b mac; echo a > mac.md; git add -A; as 'mac user <macuser@app.invalid' git commit -q -m theirs
+git checkout -q main; run --only private-data,identity --rev mac .
+is "an address that is nobody's needs a contributor row too" "$st $(grep -c '^FAIL' "$dir/out") $(grep -c '^FAIL mail' "$dir/out")" "1 1 0"
+printf 'contributor\t%s\ta fix, under another name\n' "$(git rev-parse mac)" > .release-check; commit row
+git merge -q --no-ff -m merge mac; run --only private-data,identity .; is "  and passes with one" "$st" 0
 repo ownzone; git checkout -q -b zone; echo a > z.md; git add -A
 GIT_AUTHOR_DATE='2026-01-02T10:00:00+0530' git commit -q -m zone; git checkout -q main; git merge -q --no-ff -m merge zone
 run --only identity .; is "the owner's own offset in a merged commit fails" "$st $(grep '^FAIL' "$dir/out" | cut -d' ' -f1-3)" "1 FAIL offset author"
@@ -164,7 +171,7 @@ git rm -q -f brought.md; git commit -q -m gone; run --only gate .
 has "  and one that is gone again too" "FAIL gate commits after the read-through record change more.*"
 repo tagged; mark=$(git rev-parse --short=12 HEAD); echo new > new.md; commit new; git tag "$mark"
 printf 'read-through\t%s\t2026-01-03\n' "$mark" > .release-check; commit record; run --only gate .
-has "gate: a tag called like the record does not move it" "FAIL gate read-through record names no ancestor of HEAD"
+has "gate: a tag called like the record does not move it" "FAIL gate commits after the read-through record change more.*"
 repo merged; mark=$(git rev-parse HEAD); printf 'read-through\t%s\t2026-01-03\n' "$mark" > .release-check; commit record
 git checkout -q -b side "$mark"; printf 'x\n' > .auditer-stamp; commit side; git checkout -q main; git merge -q --no-ff -m merge side
 run --only gate .; hasnt "gate: a merge that brings nothing new does not" "read-through"

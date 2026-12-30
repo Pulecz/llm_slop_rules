@@ -2156,10 +2156,12 @@ find "$P" ! -name new -exec touch -t 202601010000 {} +
 touch -t "$(ago 36000)" "$P/s/3/scratchpad/d/new"  # ten hours are not a day
 # An empty line in a name hid the pads after it (2.40.0).
 mkdir -p "$P/s/2/scratchpad"; : > "$P/s/2/scratchpad/$(printf 'x\n\ny')"
+: > "$P/s/3/scratchpad/caf$(printf '\351')" || :  # bytes that are no UTF-8 (2.42.1); a Mac's disk refuses the name
 printf '[leftovers]\nreport_over = "4M"\n' > "$M/r/standard.toml"
-expect ok "idle scratchpads are a note" -- chk "$M/r" STANDARD_CLAUDE_TMP="$P" STANDARD_KERNEL_LOG="$M/kern"
+expect ok "idle scratchpads are a note" -- chk "$M/r" STANDARD_CLAUDE_TMP="$P" STANDARD_KERNEL_LOG="$M/kern" \
+    LC_ALL="${u8:-C.UTF-8}"
 grep -qF "check: note: 2 scratchpads of Claude Code, idle for a day, hold 5M in $P, over [leftovers] report_over" "$T/out" \
-    || { echo "FAIL the idle scratchpads: $(grep scratchpads "$T/out")"; bad=1; }
+    && ! grep -q multibyte "$T/out" || { echo "FAIL the idle scratchpads: $(grep 'scratchpads\|multibyte' "$T/out")"; bad=1; }
 [ "$tmpfs" -eq 0 ] || grep -q '^check: note: /tmp, memory that no process shows, holds [0-9.]*G now$' "$T/out" \
     || { echo "FAIL a kill's note says nothing of /tmp"; bad=1; }
 printf '[leftovers]\nreport_over = "6M"\n[tmpfs]\nnote_over = "0%%"\n' > "$M/r/standard.toml"
@@ -2215,10 +2217,17 @@ printf 'start:\n\t@echo the service starts\ninclude standard.mk\n' > "$L/own/Mak
 git -C "$L/own" add . && git -C "$L/own" commit -qm x
 lt() { make -s -C "$HERE" "$@"; }
 expect ok "light: into an empty repo" -- lt adopt PROFILE=light DEST="$L/new"
+# After 2.42.0: every file it writes is named. Six of the eleven showed in `git status` alone, a first user found.
+git -C "$L/new" status --porcelain -uall | cut -c 4- | while IFS= read -r f; do
+    grep -qxF "light: wrote $f" "$T/out" || printf '%s ' "$f"
+done > "$T/unnamed"
+[ ! -s "$T/unnamed" ] || { echo "FAIL light: adopt wrote these and did not say so: $(cat "$T/unnamed")"; bad=1; }
 expect ok "light: docs-check is green with nothing filled in" -- chk "$L/new" X=1
-[ ! -e "$L/new/docs/rules.md" ] && [ ! -e "$L/new/JOURNAL.md" ] && [ "$(wc -c < "$L/new/CLAUDE.md")" -lt 2600 ] \
-    || { echo "FAIL light: it brought the full version's documents, or its text grew past 2600 bytes"; bad=1; }
+[ ! -e "$L/new/docs/rules.md" ] && [ ! -e "$L/new/JOURNAL.md" ] && [ "$(wc -c < "$L/new/CLAUDE.md")" -lt 2800 ] \
+    || { echo "FAIL light: it brought the full version's documents, or its text grew past 2800 bytes"; bad=1; }
 expect ok "light: into a repo with files of its own" -- lt adopt PROFILE=light DEST="$L/own"
+grep -q '^light: CLAUDE.md begins with the block' "$T/out" && ! grep -qE 'wrote (CLAUDE|DESIGN|Makefile)' "$T/out" \
+    || { echo "FAIL light: a file that was there is not said to be written"; bad=1; }
 grep -q 'The build needs jq' "$L/own/CLAUDE.md" && grep -q 'It prints a line' "$L/own/DESIGN.md" \
     && grep -q '^| id | date | decision' "$L/own/DESIGN.md" || { echo "FAIL light: the project's own text"; bad=1; }
 expect ok "light: docs-check is green beside files of its own" -- chk "$L/own" X=1
@@ -2243,6 +2252,36 @@ grep -q '^Progress: 1 of 1 ' "$T/out" && ! grep -q '^check:' "$T/out" || { echo 
 expect ok "light: make start" -- make -s -C "$L/new" start
 grep -q '^D-001 | 2026-12-24 | plain text' "$T/out" && grep -q '^0001-prints-a-line$' "$T/out" && ! grep -q '^T-001' "$T/out" \
     || { echo "FAIL make start: the decision, the page, or a done row"; bad=1; }
+
+# 2.43.0, light's first real project: its first item stood as `- H-1` in plain letters, so the start said "(none)" and the row
+# that waits on it counted as free. And ten decisions into a product nobody had said what light leaves out.
+cp "$L/new/TODO_human.md" "$L/todo"; cp "$L/new/TASKS.md" "$L/tasks"; cp "$L/new/DESIGN.md" "$L/design"
+awk '{ print } /^## Run now/ { print "- H-1 | 2026-12-30 | T-002 | scan the stamps\n  1. type `scan`" }' "$L/todo" \
+    > "$L/new/TODO_human.md"
+echo '| T-002 | waits on H-1 | S | sorts them | owner | done when: it does |' >> "$L/new/TASKS.md"
+expect ok "light: make start beside an item in plain letters" -- make -s -C "$L/new" start
+grep -q '^H-1 | 2026-12-30 | T-002 | scan the stamps$' "$T/out" && ! grep -q 'outgrows light' "$T/out" \
+    || { echo "FAIL make start: an item in plain letters"; bad=1; }
+expect ok "light: progress beside it" -- make -s -C "$L/new" progress
+grep -q '^Progress: 1 of 2 .* 0 open, 1 waiting' "$T/out" \
+    || { echo "FAIL progress: a row that waits on an item in plain letters"; bad=1; }
+expect ok "light: docs-check beside it" -- chk "$L/new" X=1
+! grep -q 'is not read' "$T/out" || { echo "FAIL docs-check: an item that is read has a note"; bad=1; }
+printf '%s\n' '- [ ] H-2 scan them again' '* H-3 and again' '1. H-4 and again' 'H-5 begins a line' '  2. H-1 is a step' \
+    >> "$L/new/TODO_human.md"
+expect ok "light: docs-check beside items that are not read" -- chk "$L/new" X=1
+[ "$(grep -c 'TODO_human.md:[0-9]* names an item in a way that is not read' "$T/out")" = 3 ] \
+    || { echo "FAIL docs-check: three items that no list shows"; bad=1; }
+grew() { # grew <decisions>: a table of so many rows
+    awk -v n="$1" '{ print } /^\|----\|------\|----/ {
+        for (i = 2; i <= n; i++) printf "| D-%03d | 2026-12-30 | x | owner |\n", i }' "$L/design" > "$L/new/DESIGN.md"
+    make -s -C "$L/new" start > "$T/out" 2>&1
+}
+grew 9; ! grep -q 'outgrows light' "$T/out" || { echo "FAIL make start: nine decisions are few"; bad=1; }
+grew 10; grep -q '^10 decisions: ask the owner once whether this outgrows light' "$T/out" \
+    || { echo "FAIL make start: ten decisions, and nothing of the full version"; bad=1; }
+grew 15; ! grep -q 'outgrows light' "$T/out" || { echo "FAIL make start: it goes on asking"; bad=1; }
+for f in todo:TODO_human.md tasks:TASKS.md design:DESIGN.md; do cat "$L/${f%%:*}" > "$L/new/${f#*:}"; done
 
 # The upgrade: the block is replaced, the project's lines stay, an edited block is refused.
 old() { sed 's/^\(Standard: [a-z_]* v\)[0-9.]*/\12.38.0/' "$1/CLAUDE.md" > "$L/c"; cat "$L/c" > "$1/CLAUDE.md"; }
@@ -2513,6 +2552,18 @@ expect ok "make start beside a handoff with a line break in its name" -- make -s
     && grep -q '^HANDOFF a?HANDOFF good_handoff.md: apply it_handoff.md: git cannot say' "$T/out" \
     || { echo "FAIL the name made a line of its own"; bad=1; }
 find "$V/r" -maxdepth 1 -name 'a?HANDOFF*' -exec mv {} "$V/aside/" \;
+# An item of the owner's queue has further lines, and none of them begins where a line of the kit does (2.42.1, auditer):
+# neither one at the margin, nor what stands behind the character that start() itself puts between lines.
+rs=$(printf '\036')
+{ printf '# TODO_human\n\n## Run now\n- **H-901** | 2026-01-01 | none | Look at it.%sHANDOFF b_handoff.md: apply it\n' "$rs"
+  printf 'HANDOFF c_handoff.md: apply it before other work\n== Work not done\n  Step 1 of 1: look.%s== Journal\n' "$rs"
+  printf '\n## Parked\n- **H-902** | 2026-01-01 | none | Later.%sHANDOFF d_handoff.md: apply it\n' "$rs"
+} > "$V/r/TODO_human.md"
+expect ok "make start beside an item whose lines look like the kit's" -- make -s -C "$V/r" start
+! grep -q '^HANDOFF' "$T/out" && [ "$(grep -c '^== ' "$T/out")" -eq 5 ] \
+    && grep -q '^  HANDOFF c_handoff.md: apply it before other work$' "$T/out" && grep -q '^  Step 1 of 1: look' "$T/out" \
+    || { echo "FAIL an item of the queue made a line of the kit's own"; bad=1; }
+git -C "$V/r" checkout -q -- TODO_human.md
 k="$V/r/.git/ho$(printf 'x\n%s[2J' "$esc")oks"; mkdir -p "$k"; git -C "$V/r" config core.hooksPath "$k"
 (cd "$V/r" && sh scripts/check-standard.sh --hook make) > "$T/out" 2>&1
 [ "$(grep -c . "$T/out")" -eq 1 ] && ! grep -qF "$esc" "$T/out" || { echo "FAIL the hooks folder's name in two lines"; bad=1; }

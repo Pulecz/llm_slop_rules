@@ -88,8 +88,10 @@ REFUSED='FNR == 1 { refuse = 0 }
             } else { kept = kept rest; rest = "" }
         }
         $0 = kept }'
-# The H-n items TODO_human.md holds now: `**H-n**` items and `### H-n` headings (2.18.0).
-h_items() { [ -f TODO_human.md ] && grep -oE '[*][*]H-[0-9]+[*][*]|^#+ +H-[0-9]+' TODO_human.md \
+# The H-n items TODO_human.md holds now: `**H-n**` items and `### H-n` headings (2.18.0), and `- H-n` in plain letters
+# (2.43.0: the first item of an adopter's queue was written so, `make start` said "(none)", and its row counted as free).
+H_ITEM='[*][*]H-[0-9]+[*][*]|^- H-[0-9]+|^#+ +H-[0-9]+'
+h_items() { [ -f TODO_human.md ] && grep -oE "$H_ITEM" TODO_human.md \
     | grep -oE 'H-[0-9]+' | tr '\n' ' '; }
 # The queued part of TODO_human.md, for the notes of checks 12 and 15 (2.25.0, an adopter: notes on
 # items parked or watched for good, which by design never close): the `## ` sections that
@@ -548,6 +550,13 @@ start() {
     done
     changed=$(git status --short 2>/dev/null | wc -l | tr -d ' ')
     [ "$changed" -eq 0 ] || echo "$changed files are not committed"
+    # A project that has outgrown light is told so for a while, not for good (2.43.0): one designed a product in it, and
+    # nobody asked for the risks, a spike or the closest tools until the owner did.
+    n=$(grep -cE '^\| D-[0-9]+ ' DESIGN.md 2>/dev/null)
+    if grep -qs '^Standard: .*(profile: light)$' CLAUDE.md && [ "${n:-0}" -ge 10 ] && [ "$n" -lt 15 ]; then
+        echo "$n decisions: ask the owner once whether this outgrows light. Full adds a list of risks, spikes, and a search" \
+            "for the closest tools; 'make upgrade PROFILE=code DEST=<this project>' in the standard's folder switches"
+    fi
     printf '\n== Decisions (DESIGN.md)\n'
     grep -E '^\| D-[0-9]+ ' DESIGN.md 2>/dev/null | grep -v 'YYYY-MM-DD' | sed 's/^| //; s/ |$//' | shorter 420 \
         | newest 40 "grep '^| D-' DESIGN.md"
@@ -561,10 +570,13 @@ start() {
     grep -E '^\| T-[0-9]+ ' TASKS.md 2>/dev/null | awk -F '|' '$3 !~ /^ *(done|dropped|superseded)/' | sed 's/^| //; s/ |$//' \
         | shorter 300 | newest 20 TASKS.md
     printf "\n== Waiting on the owner's hands (TODO_human.md)\n"
+    # \036 stands between the lines of an item until newest has counted. One that the file holds itself is taken out, and a
+    # further line never begins at the margin, where the lines of this script do (2.42.1, auditer).
     awk 'function put() { if (h != "") print h; h = "" }
+        { gsub(/\036/, "?") }
         /^#/ { put(); if (/^## /) s = $0 } /^- / { put() }
-        /^- \*\*H-[0-9]+\*\*/ && !/YYYY-MM-DD/ { h = substr($0, 3); if (s ~ /Parked/) { h = "parked: " h; put() }; next }
-        h != "" && !/^[ \t]*$/ { h = h "\036" $0 } END { put() }' \
+        /^- [*]*H-[0-9]+/ && !/YYYY-MM-DD/ { h = substr($0, 3); if (s ~ /Parked/) { h = "parked: " h; put() }; next }
+        h != "" && !/^[ \t]*$/ { h = h "\036" (/^[ \t]/ ? "" : "  ") $0 } END { put() }' \
         TODO_human.md 2>/dev/null | newest 12 TODO_human.md | tr '\036' '\n'
     printf '\n== Journal (docs/journal/), newest last; grep there before you solve something again\n'
     for j in docs/journal/[0-9]*.md; do [ -f "$j" ] && basename "$j" .md; done | newest 15 "ls docs/journal"
@@ -852,10 +864,11 @@ fi
 # Scratchpads nothing was written into for a day, together over [leftovers] report_over (2.39.0, the same handoff: 285
 # of them held 10.3 GB, and each session looked at its own alone). Claude Code removes none when a session ends. The age
 # is that of the newest file: a folder's own date stays old while files inside it change. About 0.05 s for 12000 files.
+# The names are other sessions' own, in any bytes: read in UTF-8, one of them made awk warn in every project (2.42.1).
 if [ -n "$(find "$ct" -prune -type d -user "$(id -u)" 2>/dev/null)" ]; then
     { find "$ct"/*/*/scratchpad -xdev -type f -mmin -1440 -print0 2>/dev/null | LC_ALL=C tr '\n\000' '?\n'
       echo; du -x -s -k "$ct"/*/*/scratchpad 2>/dev/null; } \
-        | D="$ct" awk -v t="$S_leftovers_report_over" '
+        | D="$ct" LC_ALL=C awk -v t="$S_leftovers_report_over" '
         BEGIN { d = ENVIRON["D"] }
         function pad(p,    r) { r = substr(p, length(d) + 2); match(r, "^[^/]*/[^/]*"); return substr(r, 1, RLENGTH) }
         $0 == "" { sizes = 1; next }
@@ -1125,7 +1138,7 @@ fi # check 3
 # `done when:` on, where a done that needs the owner's run names it.
 if want 15 21; then
 if [ -f TASKS.md ] && [ -f TODO_human.md ]; then
-    queued=" $(todo_queued | grep -oE '[*][*]H-[0-9]+[*][*]|^#+ +H-[0-9]+' | grep -oE 'H-[0-9]+' | tr '\n' ' ')"
+    queued=" $(todo_queued | grep -oE "$H_ITEM" | grep -oE 'H-[0-9]+' | tr '\n' ' ')"
     grep -E '^[|] *T-[0-9]+ *[|] *done [0-9]{4}' TASKS.md | while IFS= read -r row; do
         t=$(printf '%s\n' "$row" | grep -o 'T-[0-9]*' | head -n 1)
         cells=$(printf '%s\n' "$row" \
@@ -1136,6 +1149,13 @@ if [ -f TASKS.md ] && [ -f TODO_human.md ]; then
             esac
         done
     done
+fi
+# An item written in a way h_items does not read is on no list: `make start` leaves it out, and who waits on it counts as free.
+if [ -f TODO_human.md ]; then
+    grep -nE '^([-*+]|[0-9]+[.)]) +([[].[]] +)?H-[0-9]+' TODO_human.md | grep -vE '^[0-9]+:- H-[0-9]+' | cut -d: -f1 \
+        | while IFS= read -r n; do
+            echo "check: note: TODO_human.md:$n names an item in a way that is not read: '- **H-n** (date) what' is (rule 21)"
+        done
 fi
 fi # check 15
 
@@ -1439,7 +1459,7 @@ if [ -f TODO_human.md ]; then
             split("", used); split("", set) }
         /^## / { flush(); item = ""; on = 1; next }
         !on { next }
-        /^- \*\*H-[0-9]+\*\*/ { flush(); match($0, /H-[0-9]+/); item = substr($0, RSTART, RLENGTH) }
+        /^- [*]*H-[0-9]+/ { flush(); match($0, /H-[0-9]+/); item = substr($0, RSTART, RLENGTH) }
         item == "" { next }
         { line = $0
           while (match(line, /[$][{]?[A-Za-z_][A-Za-z0-9_]*/)) {
@@ -1581,7 +1601,7 @@ fi
 if [ -f TASKS.md ] && grep -qE '^[|] *T-[0-9]+ *[|] *waits on' TASKS.md; then
     h_now=$(h_items)
     h_ever=$([ "$in_git" -eq 1 ] && git log -p --format= -- TODO_human.md 2>/dev/null \
-        | grep -oE '[*][*]H-[0-9]+[*][*]|^[-+ ]#+ +H-[0-9]+' | grep -oE 'H-[0-9]+' | sort -u | tr '\n' ' ')
+        | grep -oE '[*][*]H-[0-9]+[*][*]|^[-+ ]- H-[0-9]+|^[-+ ]#+ +H-[0-9]+' | grep -oE 'H-[0-9]+' | sort -u | tr '\n' ' ')
     q_ever=
     if grep -E '^[|] *T-[0-9]+ *[|] *waits on' TASKS.md | grep -qE '[QO]-[0-9]'; then
         q_ever=$([ "$in_git" -eq 1 ] && git log -p --format= -- DESIGN.md 2>/dev/null \

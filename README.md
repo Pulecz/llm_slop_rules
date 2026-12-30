@@ -6,7 +6,7 @@ Claude Opus 5.6 and Claude Fable 5.1 (Fable 5 and Opus 5 for four commits), foll
 No human wrote it line by line. Treat it as potentially wrong, with hallucinated content possible, and check what
 it tells you before you rely on it.
 
-Version: 2.42.0 (cut from the private standard's 2.42.0: all 44 of its public rules, DESIGN D-001)
+Version: 2.43.0 (cut from the private standard's 2.43.0: all 44 of its public rules, DESIGN D-001)
 
 ## What is different here
 - **Estimates are checked against the clock.** Every plan step carries `(~N min)`; a Claude Code
@@ -30,7 +30,7 @@ Version: 2.42.0 (cut from the private standard's 2.42.0: all 44 of its public ru
   ([rule 23](rules/23-upgrades-as-handoffs.md)).
 
 ## What it costs, measured
-There are two versions since 2.40.0: **full**, all the rules and their checks, and **light**, one block of 25 lines in
+There are two versions since 2.40.0: **full**, all the rules and their checks, and **light**, one block of 30 lines in
 `CLAUDE.md` with the checks of 13 rules. Both were tried against plain Claude Code and two other ways, with Opus 5.6 on
 2026-12-24.
 
@@ -69,6 +69,7 @@ session. Bad, and known:
 
 **What this cannot show.** The project was small, and each way ran once, light twice, so a difference of one or two says
 nothing. Nobody answered questions, though asking you is a large part of the rules. Nearly every way met nearly everything.
+Light has five more sentences since then, added after its first days in real projects, and nobody has measured it with them.
 And one model, Claude, wrote the test, the standard and light. If one sentence is enough for your project, take the sentence.
 
 **Which one?** Light for a small project or a tool for yourself. Full where others install it, or where real data or real
@@ -84,8 +85,13 @@ choose them in 11 dialogs of 4. Then it adopts them with your go and walks the f
 
 **With Claude Code, we suggest two helpers from the first day.** The questionnaire offers them and sets up what you take:
 - **plan-progress**, a part of this repo: a bar above the prompt shows how many steps of the plan are done, which one runs now,
-  and its minutes against the estimate.
+  and its minutes against the estimate. Below the prompt: the tokens of the conversation, and how far it is to the next
+  compaction.
 - **caveman** (https://github.com/JuliusBrussee/caveman): short replies between the steps. It needs Node.js.
+
+**Begin each plan in an empty conversation.** Claude Code reads the whole conversation again with every call. In the first
+project set up from this page, 96% of 18 million tokens were that. When the closing block says that clearing is safe,
+everything is in your files: type `/clear`, and the next session begins with them.
 
 ### By hand
 ```sh

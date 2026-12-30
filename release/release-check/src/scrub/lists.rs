@@ -2,9 +2,10 @@
 //! What scrub-history is told: the label map, the owner's addresses, the drop list. A row that cannot be read refuses the
 //! run by its line number, never by its text, which may hold a name.
 use super::Stop;
+use super::people::{self, Person};
 use crate::git::{Fail, lines, text};
 use crate::re;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 pub fn read(what: &str, path: &Path) -> Result<Vec<u8>, Fail> {
@@ -108,6 +109,7 @@ pub struct Drops {
     pub lines: Vec<Swap>,
     /// `key` is what the row says, until the commit it names is looked up.
     pub messages: Vec<Swap>,
+    pub people: Vec<Person>,
 }
 
 pub fn drops(data: &[u8]) -> Result<Drops, Fail> {
@@ -132,6 +134,10 @@ pub fn drops(data: &[u8]) -> Result<Drops, Fail> {
             {
                 drops.messages.push(swap(commit, old, new.first()));
             }
+            [b"person", was, name, mail] => match people::read(was, name, mail, number) {
+                Some(person) => drops.people.push(person),
+                None => bad.push(number),
+            },
             _ => bad.push(number),
         }
     }
@@ -153,6 +159,7 @@ impl Drops {
         let mut all: Vec<(usize, &str)> = self.paths.iter().map(|(_, row)| (*row, "path")).collect();
         all.extend(self.lines.iter().map(|s| (s.row, "line")));
         all.extend(self.messages.iter().map(|s| (s.row, "message")));
+        all.extend(self.people.iter().map(|p| (p.row, "person")));
         all.sort_unstable();
         all
     }
@@ -195,8 +202,17 @@ pub fn foreign(data: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
     lines(data).filter_map(pair).collect()
 }
 
-/// What decides an id beside the commits themselves: the same text, the same ids.
-pub fn rules_text(version: &str, rows: &[Row], drops: &[u8], owners: &HashSet<Vec<u8>>, foreign: &[u8], public: &str) -> Vec<u8> {
+/// What decides an id beside the commits themselves: the same text, the same ids. `gone` is what the checks look for of the
+/// people under another name: a new word in it was not looked for in an earlier result.
+pub fn rules_text(
+    version: &str,
+    rows: &[Row],
+    drops: &[u8],
+    owners: &HashSet<Vec<u8>>,
+    foreign: &[u8],
+    public: &str,
+    gone: &BTreeSet<Vec<u8>>,
+) -> Vec<u8> {
     let mut owners: Vec<String> = owners.iter().map(|o| text(o)).collect();
     owners.sort();
     let mut all = format!("{version}\n{public}\n{}\n", owners.join("\n")).into_bytes();
@@ -204,5 +220,6 @@ pub fn rules_text(version: &str, rows: &[Row], drops: &[u8], owners: &HashSet<Ve
         all.extend([row.name.as_slice(), b"\t", &row.label, format!("\t{:?}\n", row.rule).as_bytes()].concat());
     }
     all.extend([b"\ndrops\n", drops, b"\nforeign\n", foreign].concat());
+    gone.iter().for_each(|word| all.extend([b"\ngone\n", word.as_slice()].concat()));
     all
 }

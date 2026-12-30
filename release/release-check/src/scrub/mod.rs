@@ -7,6 +7,7 @@
 mod check;
 mod labels;
 mod lists;
+mod people;
 mod tree;
 
 use crate::git::{Fail, Git, lines, printable, text};
@@ -241,6 +242,8 @@ struct Scrub {
     owners: HashSet<Vec<u8>>,
     public_name: String,
     public_mail: String,
+    /// The old names and addresses of the people the drop list renames.
+    gone: Option<regex::bytes::Regex>,
     counts: Counts,
     /// Per row of the drop list, how often it hit.
     dropped: HashMap<usize, usize>,
@@ -252,14 +255,25 @@ struct Scrub {
 type Blobs = HashMap<(Id, bool, Option<Vec<u8>>), Target>;
 
 impl Scrub {
-    /// An author, committer or tagger: an owner's address becomes the public identity at the same instant in +0000.
-    fn person(&self, person: &[u8]) -> Vec<u8> {
-        if !self.owners.contains(&address(person)) {
-            return person.to_vec();
+    /// The name and address that take this address's place: the public identity for an owner's, a `person` row's new one,
+    /// with the row.
+    fn renames(&self, address: &[u8]) -> Option<(&[u8], &[u8], Option<usize>)> {
+        if self.owners.contains(address) {
+            return Some((self.public_name.as_bytes(), self.public_mail.as_bytes(), None));
         }
+        self.drops.people.iter().find(|p| p.was == address).map(|p| (p.name.as_slice(), p.mail.as_slice(), Some(p.row)))
+    }
+
+    /// An author, committer or tagger: who gets another identity has it at the same instant in +0000.
+    fn person(&mut self, person: &[u8]) -> Vec<u8> {
+        let Some((name, mail, row)) = self.renames(&address(person)) else { return person.to_vec() };
         let mut words = person.rsplit(u8::is_ascii_whitespace).filter(|w| !w.is_empty());
         let when = words.nth(1).unwrap_or_default();
-        [self.public_name.as_bytes(), b" <", self.public_mail.as_bytes(), b"> ", when, b" +0000"].concat()
+        let new = [name, b" <", mail, b"> ", when, b" +0000"].concat();
+        if let Some(row) = row {
+            *self.dropped.entry(row).or_default() += 1;
+        }
+        new
     }
 
     /// The object that takes a file's or a link's place.
@@ -556,13 +570,18 @@ pub fn start(args: &[OsString]) -> Result<ExitCode, Fail> {
         return Err(Stop::refused("the source is a shallow clone: a part of its history is not there"));
     }
     let labels = Labels::new(lists::label_rows(&map, &home, &public_name)?)?;
+    let is_owner = |mail: &[u8]| owners.contains(mail) || mail.eq_ignore_ascii_case(public_mail.as_bytes());
+    let relabelled = |text: &[u8]| labels.path(text, &mut Hits::new()) != text;
+    people::check(&drops.people, is_owner, &public_name, relabelled)?;
     // A hash that names no commit stays in, matches nothing, and so fails a check.
     for swap in &mut drops.messages {
         swap.key = source.commit(&text(&swap.key))?.unwrap_or_default().into_bytes();
     }
     let order: Vec<Id> = lines(&source.read(&["rev-list", "--topo-order", "--reverse", "--all"])?).map(<[u8]>::to_vec).collect();
     let public = format!("{public_name} <{public_mail}>");
-    let rules = lists::rules_text(VERSION, &labels.rows, drop_text.as_deref().unwrap_or_default(), &owners, &foreign, &public);
+    let gone = people::old_words(&source, &order, &drops.people)?;
+    let drop_text = drop_text.as_deref().unwrap_or_default();
+    let rules = lists::rules_text(VERSION, &labels.rows, drop_text, &owners, &foreign, &public, &gone);
     let rules = git_does(&source, &["hash-object", "--stdin"], &rules)?;
     let mut run = Scrub {
         counts: Counts(vec![Count::default(); labels.rows.len()]),
@@ -573,6 +592,7 @@ pub fn start(args: &[OsString]) -> Result<ExitCode, Fail> {
         owners,
         public_name,
         public_mail,
+        gone: people::pattern(&gone)?,
         dropped: HashMap::new(),
         emptied: 0,
         signed: 0,
@@ -655,6 +675,10 @@ pub fn start(args: &[OsString]) -> Result<ExitCode, Fail> {
         ));
     }
     report.extend(run.report(checks.binaries));
+    if run.gone.is_some() {
+        let what = "binaries holding the old name or address of a person row";
+        report.push(format!("{what}: {} (listed for the owner's ruling)", checks.people_binaries));
+    }
     report.extend(checks.said);
     report.push(format!("scrub-history: {}", if checks.fails == 0 { "PASS" } else { "FAIL" }));
     let report = report.join("\n") + "\n";
