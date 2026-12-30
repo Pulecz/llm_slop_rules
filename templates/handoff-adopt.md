@@ -50,7 +50,8 @@ its `reeve.toml` stops these handoffs (README "Who adopts, and when", Opt-out); 
    marked. Journal entry 0000 records the adoption; app code comes after the blocking spikes.
 <!-- /new -->
 5. Add `include standard.mk` (or `import 'standard.just'`) to the build file, as `make adopt`
-   printed, then run `make docs-check` (or `just docs-check`) and fix what it reports.
+   printed, in a Makefile above the first `$(shell ...)`, then run `make docs-check` (or `just docs-check`)
+   and fix what it reports.
 6. <CLASS>
 7. Commit, then remove this file with `make handoff-done FILE=<its name> SHA=<its sha256 taken at your read of
    it>` (or `just handoff-done <name> <sha256>`), which keeps it if it changed since. Journal entry 0000

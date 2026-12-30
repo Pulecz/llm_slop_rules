@@ -1551,7 +1551,7 @@ printf 'include standard.mk\nhelp:\n\t@echo project-help\n' > "$T/g60/Makefile"
 [ "$(make -s -C "$T/g60" 2>&1)" = project-help ] || { echo "FAIL standard.mk took the default goal"; bad=1; }
 mkdir -p "$T/m60" && printf 'help:\n\t@echo project-help\n' > "$T/m60/Makefile"
 expect ok "adopt beside an existing Makefile" -- make -s -C "$HERE" adopt DEST="$T/m60"
-grep -q 'anywhere (its first target' "$T/out" && grep -q 'reads $(MAKEFILE_LIST)' "$T/out" \
+grep -qF 'above the first $(shell ...) if it' "$T/out" && grep -q 'reads $(MAKEFILE_LIST)' "$T/out" \
     || { echo "FAIL the include message"; bad=1; }
 mkdir -p "$T/rc60/prs/scripts" && cp "$HERE/Makefile" "$HERE/VERSION" "$T/rc60/"
 printf 'release-check: ## stub\n\t@true\n' > "$T/rc60/release.mk"
@@ -2890,6 +2890,26 @@ mv "$Y/fake/ls" "$Y/fake/aside"; mkdir "$Y/real"; chmod 775 "$Y/real"
 if command -v setfacl > /dev/null && setfacl -m u:0:rwx "$Y/real" 2> /dev/null; then
     who fail 'a real access list' '' '' real
 fi
+
+# Check 24: a command that make runs while it reads the Makefile, above the include whose first lines stop it from working out
+# FILE, SHA and TAG. What runs later is none, and the note names the line.
+mkdir -p "$Y/mk/scripts"; cp "$HERE/templates/check-standard.sh" "$Y/mk/scripts/"
+above() { # above <the line and the include, or nothing> <what> <the Makefile>
+    printf "$3" > "$Y/mk/Makefile"; chk "$Y/mk" X=1 > "$T/out" 2>&1
+    got=$(sed -n 's/^check: note: Makefile runs a command in line \([0-9]*\), above `include \([a-z.]*\)`: .*/\1 \2/p' "$T/out")
+    n=$((n + 1))
+    if [ "$got" = "$1" ]; then echo "OK   check 24: $2"; else echo "FAIL check 24: $2: '$got', not '$1'"; bad=1; fi; }
+above '2 standard.mk' 'above the include' 'A := 1\nV := $(shell date)\ninclude standard.mk\n'
+above '1 standard.mk' 'in braces, over two lines' 'V := a \\\n  ${shell date}\n-include standard.mk\n'
+above '1 standard.mk' 'an assignment with !=' 'V != date\ninclude standard.mk\n'
+above '2 standard.mk' 'through a name with a plain =' 'V = $(shell date)\nW := ${V}\ninclude standard.mk\n'
+above '1 release.mk' 'in a condition, above release.mk' 'ifeq ($(shell date),x)\nendif\ninclude release.mk\n'
+above '2 release.mk' 'between the two includes' 'include standard.mk\nV := $(shell date)\ninclude release.mk\n'
+above '' 'below the include' 'include standard.mk\nV := $(shell date)\n'
+above '' 'in a comment, a recipe, a define and a plain =' \
+    '# $(shell a)\nV = $(shell b)\nW ?= $(shell c)\ndefine D\n$(shell d)\nendef\nall:\n\techo $(shell e)\ninclude standard.mk\n'
+above '' 'under an unexport of its own' 'unexport FILE SHA TAG\nV := $(shell date)\ninclude standard.mk\n'
+above '' 'no include' 'V := $(shell date)\n'
 
 
 # 2.35.0: docs-check without rule 25 left two files a run, 374 of them in one /tmp before anyone looked.

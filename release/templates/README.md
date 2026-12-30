@@ -16,7 +16,7 @@ every placeholder, delete what does not apply.
 | `README-first-block.md` | the top of `README.md`, and its "Why not" section |
 | `PKGBUILD` | the project's AUR repository, never its own |
 | `disclosure.md` | read, not copied: the line for a change sent to another project |
-| `release.mk` | `release.mk`, with `include release.mk` in the Makefile |
+| `release.mk` | `release.mk`, with `include release.mk` in the Makefile, above the first `$(shell ...)` |
 | `release.just` | `release.just`, with `import 'release.just'` in the justfile |
 
 `CONTRIBUTING.md` and `SECURITY-private.md` carry two texts for where a report goes: keep one, by the decision "where

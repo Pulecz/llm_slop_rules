@@ -24,8 +24,8 @@ Then, in the project (light needs only step 1 and a commit; its hook is already 
 4. Write journal entry 0000 (`docs/journal/0000-<slug>.md` from `docs/journal/TEMPLATE.md`, and
    its row in `JOURNAL.md`) and make the first commit with it.
 
-A project with its own Makefile gets `include standard.mk` (adopt prints the line; anywhere in the
-file, its first target stays the default); a justfile project gets `standard.just` and
+A project with its own Makefile gets `include standard.mk` (adopt prints the line; it goes above
+the first `$(shell ...)`, and your first target stays the default); a justfile project gets `standard.just` and
 `import 'standard.just'`. With `MERGE=1`, move the stamp line and the rule blocks you take from
 `CLAUDE.md.standard` into your own `CLAUDE.md`, merge the other `<name>.standard` files the same way,
 then delete them; nothing checks that they are gone. `CLAUDE.md` says bare `make` prints `help`: if

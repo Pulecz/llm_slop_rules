@@ -39,7 +39,8 @@ backs included, call it that and never by its name (2.21.0).
    `make -C <STANDARD> adopt ONLY=tooling DEST=$PWD` (copies `standard.mk`,
    `scripts/check-standard.sh`, `standard.toml`, `standard.just` for a justfile repo; touches no
    doc).
-   Add `include standard.mk` (or `import 'standard.just'`) to the project build file. A
+   Add `include standard.mk` (or `import 'standard.just'`) to the project build file, in a Makefile
+   above the first `$(shell ...)`. A
    `help` target that greps `$(MAKEFILE_LIST)` needs `grep -h`, or every target prints as
    `Makefile`.
 2. Add the line `Standard: llm_slop_rules v<TO>` under the title of `CLAUDE.md`.

@@ -150,8 +150,8 @@ else
 		echo "    import 'standard.just'"; \
 	fi
 	@if [ -e "$(DEST)/Makefile" ]; then \
-		echo "adopt: $(DEST)/Makefile exists, left untouched. Add this line to it, anywhere (its first target"; \
-		echo "    stays the default):"; \
+		echo "adopt: $(DEST)/Makefile exists, left untouched. Add this line to it, above the first \$$(shell ...) if it"; \
+		echo "    has one (its first target stays the default):"; \
 		echo "    include standard.mk"; \
 		echo "    Its help lists the standard's targets when it reads \$$(MAKEFILE_LIST), not the Makefile alone."; \
 		g=$$(sed -n 's/^\.DEFAULT_GOAL *:*= *\([^ ]*\).*/\1/p' "$(DEST)/Makefile" | tail -n 1); \

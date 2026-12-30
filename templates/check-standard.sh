@@ -1944,6 +1944,39 @@ if [ -f CLAUDE.md ]; then
 fi
 fi # check 23
 
+# 24. `include standard.mk` and `include release.mk` stand above the first command that make runs while it reads the Makefile:
+# make 4.4 hands the values of its command line (FILE, SHA, TAG) to each and works them out, and what stops that is in those
+# two files (rules 23 and 24; 2.43.4, auditer's review). A note, since only the project can move its line. A recipe, a comment,
+# a `define` and a plain `=` are worked out later, the last when its name is used; a Makefile with an `unexport` of those names
+# above it all has its own guard. A command in a file that is included above is not seen.
+if want 24 24; then
+for f in GNUmakefile makefile Makefile; do
+    [ -f "$f" ] && [ -r "$f" ] || continue
+    LC_ALL=C awk '
+        { line = more $0; if (more == "") at = NR; more = "" }
+        line ~ /\\$/ { sub(/\\$/, " ", line); more = line; next }
+        line ~ /^(\t| *#)/ { next }
+        line ~ /^ *define[ \t]/ { inside = 1 }
+        line ~ /^ *endef/ { inside = 0; next }
+        inside { next }
+        line ~ /^ *unexport[ \t]+.*(FILE|TAG)/ && !seen { exit }
+        line ~ /^ *[-s]?include[ \t]/ && match(line, /(standard|release)\.mk/) {
+            if (seen) { print seen, substr(line, RSTART, RLENGTH); exit }
+            next
+        }
+        seen { next }
+        { runs = line ~ /\$[({]shell[ \t]/; for (v in later) if (index(line, "$(" v ")") || index(line, "${" v "}")) runs = 1 }
+        line ~ /^ *((export|override|private)[ \t]+)*[^ \t:=!+?#]+[ \t]*!=/ { seen = at; next }
+        line ~ /^ *((export|override|private)[ \t]+)*[^ \t:=!+?#]+[ \t]*[?]?=/ {
+            sub(/[ \t]*[?]?=.*/, "", line); sub(/.*[ \t]/, "", line); if (runs) later[line]; next
+        }
+        runs { seen = at }' "$f" > "$out"
+    read -r at which < "$out" && printf 'check: note: %s runs a command in line %s, above `include %s`: move the include\
+ above it, or make works out what stands in FILE=, SHA= or TAG= there (rule 24)\n' "$f" "$at" "$which"
+    break
+done
+fi # check 24
+
 # A listed file that does not open was checked by nothing above (2.39.0).
 sort -u "$unread" > "$out"
 while IFS= read -r f; do fail "${f#./} cannot be read, so no check saw it"; done < "$out"

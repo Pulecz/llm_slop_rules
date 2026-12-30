@@ -133,6 +133,7 @@ PKGBUILD, and Python 3.11 or newer as `python` for auditer's stamp. `scrub-histo
 Then:
 1. Keep llm_slop_rules beside the project, as a real folder of yours and not a link, or set `PUBLIC_RELEASE_STANDARD` to
    this folder. Copy `templates/release.mk` (Makefile) or `templates/release.just` (justfile) into the project and include it.
+   In a Makefile `include release.mk` goes above the first `$(shell ...)`: make 4.4 works out the tag's name at each one.
 2. Run `make release-check` or `just release-check`. `PUBLIC_RELEASE_PKGBUILD=<file>` names the PKGBUILD.
 3. It reads the last commit, never uncommitted files: commit first. Fix each FAIL in the files. What only the history holds
    waits for part 4, step 2.
