@@ -69,7 +69,12 @@ done
 if [ "$fresh" -eq 0 ]; then
     command -v cargo > /dev/null || { say "release-check: cargo not found; it builds $crate once (Arch: rust)" >&2; exit 2; }
     # Started in the crate's own folder: cargo reads the settings of the folder it is started in, and those of a
-    # project that is checked could name a program to run in the compiler's place.
+    # project that is checked could name a program to run in the compiler's place. It reads those of every folder above
+    # as well, and so does rustup: where somebody else can put a file into one of them, nothing is built.
+    open=$(sh "$here/own-folder" --build "$crate") || {
+        say "release-check: not built: others can write to $open, and cargo obeys a settings file there; move the" \
+            "checkout to a folder of your own, or run this in $crate yourself: cargo build --release --locked" >&2
+        exit 2; }
     (cd "$crate" && RUSTC_WRAPPER='' RUSTC_WORKSPACE_WRAPPER='' \
         cargo build --release --locked --quiet --target-dir "$crate/target") >&2 || exit 2
     # cargo leaves a program alone that a change did not touch: its date then says it was looked at.

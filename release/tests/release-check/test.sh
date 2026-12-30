@@ -225,6 +225,24 @@ is "  and the run says why" "$(grep -c "/pg/auditer is not used: it is a link, n
 chmod 755 "$dir/pg/auditer"; mv "$dir/pg/auditer" "$dir/pg/real"; ln -s real "$dir/pg/auditer"; beside
 has "  nor a link" "$none"
 runwith PUBLIC_RELEASE_AUDITER="$dir/pg/auditer" "$r"; hasnt "  a link that was named is" "FAIL gate auditer stamp"
+# cargo obeys a settings file in every folder above the source: with one that others can write to, nothing is built, sticky or
+# not. The rest of the way up is this computer's, so the first open folder is asked for by its name.
+b=$(cd "$dir" && pwd -P)/up; mkdir -p "$b/a/kit/release/scripts" "$b/bin"; k=$b/a/kit/release
+cp "$here/../../scripts/release-check" "$here/../../scripts/own-folder" "$here/../../scripts/release-check-licences.toml" "$k/scripts/"
+mkdir -p "$k/release-check/src"; for x in Cargo.toml Cargo.lock src/main.rs; do : > "$k/release-check/$x"; done
+printf '#!/bin/sh\necho "$PWD" >> "%s/built"\nmkdir -p target/release\ncp /bin/true target/release/release-check\n' "$b" > "$b/bin/cargo"
+chmod +x "$b/bin/cargo"
+build() { (PATH="$b/bin:$PATH"; set +e; sh "$k/scripts/release-check" "$r" > "$dir/out" 2> "$dir/err"; echo "$?") }
+is_open() { sh "$k/scripts/own-folder" --build "$k/release-check" || :; }
+for mode in 777 1777; do
+    chmod "$mode" "$b"
+    is "a folder three above the source is open ($mode): it is named" "$(is_open)" "$b"
+    is "  nothing is built, exit 2" "$(build) $(ls "$b/built" 2> /dev/null)" "2 "
+    is "  and the run says why" "$(grep -c "not built: others can write to $b, " "$dir/err")" 1
+done
+chmod 755 "$b"; above=$(is_open)
+is "shut again it is not the open one" "$(case $above in "$b"*) echo still ;; *) echo no ;; esac)" no
+[ -n "$above" ] || is "  and it is built, in its own folder" "$(build) $(cat "$b/built")" "0 $k/release-check"
 run --counts "$r"
 hasnt "--counts prints no place" "^(FAIL|WARN|LIST) [a-z:0-9-]+ (tree|history|message|binary)"
 has "--counts prints the class counts" "count mail [0-9]+"

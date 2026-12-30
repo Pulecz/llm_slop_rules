@@ -23,4 +23,6 @@ test-credit:
 test-strangers:
 	sh tests/release-check/strangers.sh
 test-unit:
+	@open=$$(sh scripts/own-folder --build release-check) || { \
+		echo "test-unit: not built: others can write to $$open, and cargo obeys a settings file there" >&2; exit 1; }
 	cargo test --quiet --locked --manifest-path release-check/Cargo.toml --target-dir release-check/target

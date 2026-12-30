@@ -1,0 +1,31 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# own-folder - may the programs in this folder be started, as far as other users of this computer go?
+#
+#   own-folder <folder>          exit 0: a real folder of yours, no link, that nobody else can write to, and nobody can put
+#                                another in its place: each folder above is yours or root's, and shut or sticky
+#   own-folder --build <folder>  exit 0: nobody else can put a file into it or into any folder above it, sticky or not. cargo
+#                                reads settings in each of them. Else the first one that is open, on stdout
+#
+# Exit 1: no. A group is somebody else, but for the one of your own name that many systems give to each user.
+# release.mk, release.just and plan-progress ask before they start anything of this kit, so `ours` stands in them as well, word
+# for word; a self-test compares the four.
+set -u
+# shellcheck disable=SC2086 # split on purpose: the words of a question to find
+ours() (
+    u=$(id -u); g=; [ "$(id -gn)" != "$(id -un)" ] || g="-o -group $(id -g)";
+    s="! -perm -0002 ( ! -perm -0020 $g )";
+    [ -n "$(find "$1" -prune -type d -user "$u" $s 2>/dev/null)" ] && a=$(cd "$1/.." && pwd -P) || exit 1;
+    while [ -n "$(find "$a" -prune '(' -user 0 -o -user "$u" ')' '(' -perm -1000 -o $s ')' 2>/dev/null)" ]; do
+    [ "$a" != / ] || exit 0; a=$(dirname "$a"); done; exit 1
+)
+if [ "${1:-}" != --build ]; then ours "${1:?own-folder: name a folder}"; exit; fi
+u=$(id -u); g=; [ "$(id -gn)" != "$(id -un)" ] || g="-o -group $(id -g)"
+a=$(cd "${2:?own-folder: name a folder}" && pwd -P) || exit 1
+# shellcheck disable=SC2086 # as above
+while [ -n "$(find "$a" -prune '(' -user 0 -o -user "$u" ')' ! -perm -0002 '(' ! -perm -0020 $g ')' 2>/dev/null)" ]; do
+    [ "$a" != / ] || exit 0
+    a=$(dirname "$a")
+done
+printf '%s\n' "$a"
+exit 1

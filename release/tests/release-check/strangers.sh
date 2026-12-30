@@ -76,12 +76,17 @@ has "  and a file the commit would leave out is there" "FAIL licence Cargo\.lock
 
 # --- The build of the program itself: not in the project's folder, and with no program in the compiler's place.
 mkdir -p "$dir/copy/scripts" "$dir/copy/release-check/src" "$dir/shim"
+cp "$here/../../scripts/own-folder" "$dir/copy/scripts/"
 sed 's/x/x/' "$check" > "$dir/copy/scripts/release-check"; : > "$dir/copy/scripts/release-check-licences.toml"
 : > "$dir/copy/release-check/Cargo.toml"; : > "$dir/copy/release-check/Cargo.lock"; : > "$dir/copy/release-check/src/main.rs"
 printf '#!/bin/sh\necho "$PWD ${RUSTC_WRAPPER-unset}, ${RUSTC_WORKSPACE_WRAPPER-unset}." > "%s"\nexit 1\n' "$dir/built" > "$dir/shim/cargo"
 chmod +x "$dir/shim/cargo"
 set +e; env PATH="$dir/shim:$PATH" RUSTC_WRAPPER="$dir/planted" sh "$dir/copy/scripts/release-check" . > "$dir/out" 2>&1; set -e
-is "the build is started in the crate's folder, without a wrapper" "$(cat "$dir/built")" "$dir/copy/release-check , ."
+# Below a /tmp for everybody nothing is built at all, and the run says so.
+want="$dir/copy/release-check , ."
+open=$(sh "$dir/copy/scripts/own-folder" --build "$dir") || want="release-check: not built: others can write to $open,"
+is "the build is started in the crate's folder, without a wrapper" \
+    "$(cat "$dir/built" 2> /dev/null || sed 's/,.*/,/' "$dir/out")" "$want"
 
 # --- What the repo's own settings name: a signature check, a file watcher, a hook.
 repo config; git config log.showSignature true; git config gpg.program "$dir/planted"; git config core.fsmonitor "$dir/planted"
