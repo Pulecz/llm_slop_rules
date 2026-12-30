@@ -1390,9 +1390,12 @@ done < "$tmpd/tracked" > "$list"
 # script can be written so that it looks like one, so the fixtures are named in [checks] skip, where a diff shows it
 # (2.43.3, auditer's review). Bytes, never characters: in a UTF-8 locale BSD tr stops at a byte that is not UTF-8 (2.31.0).
 zeros() { LC_ALL=C tr -cd '\000' | head -c 1 | LC_ALL=C tr '\000' x; } # says x when a zero byte comes in
-with_zero() { # with_zero <list>: its files that hold one; all are asked at once first, for there is hardly ever one
-    [ -s "$1" ] && [ -n "$(tr '\n' '\0' < "$1" | xargs -0 cat 2>/dev/null | zeros)" ] || return 0
-    while IFS= read -r f; do [ -z "$({ zeros < "$f"; } 2>/dev/null)" ] || printf '%s\n' "$f"; done < "$1"
+# with_zero <list>: its files that hold one; all are asked at once first, for there is hardly ever one. Plain files alone:
+# a pipe, or a link to a terminal, keeps whoever reads it waiting for ever (2.43.3, auditer's review).
+with_zero() {
+    while IFS= read -r f; do [ ! -f "$f" ] || printf '%s\n' "$f"; done < "$1" > "$tmpd/plain"
+    [ -s "$tmpd/plain" ] && [ -n "$(tr '\n' '\0' < "$tmpd/plain" | xargs -0 cat 2>/dev/null | zeros)" ] || return 0
+    while IFS= read -r f; do [ -z "$({ zeros < "$f"; } 2>/dev/null)" ] || printf '%s\n' "$f"; done < "$tmpd/plain"
 }
 { cat "$list"; sed 's|^|./|' "$umatched"; } > "$out"
 with_zero "$out" > "$tmpd/zero"

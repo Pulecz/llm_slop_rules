@@ -2760,6 +2760,15 @@ printf '[checks]\nskip = ["two.ts"]\n' > "$X/r/standard.toml"; git -C "$X/r" add
 expect ok "docs-check: a video that is named in checks.skip" -- chk "$X/r" X=1
 mv "$X/r/two.ts" "$X/aside/"; cat "$X/aside/standard.toml" > "$X/r/standard.toml"; git -C "$X/r" add -A
 
+# What is no plain file is never opened: a pipe, or a link to one, would keep the check and the hook waiting for ever.
+mkfifo "$X/aside/pipe"
+links="notes.md notes.txt run.sh docs/more.md own_handoff.md"
+for f in $links; do ln -s "$X/aside/pipe" "$X/r/$f"; done; git -C "$X/r" add -A
+expect ok "docs-check: links that lead to a pipe" -- timeout 60 sh -c 'cd "$1" && sh scripts/check-standard.sh' - "$X/r"
+for f in $links; do mv "$X/r/$f" "$X/aside/link.${f##*/}"; done; git -C "$X/r" add -A
+mkdir "$X/bare"; cp -R "$X/r/." "$X/bare/"; mv "$X/bare/.git" "$X/aside/bare.git"; mkfifo "$X/bare/notes.md" "$X/bare/notes.txt"
+expect ok "docs-check: pipes where no git is" -- timeout 60 sh -c 'cd "$1" && sh scripts/check-standard.sh' - "$X/bare"
+
 # A zero byte in a text: git shows no change of the file, and a session reads it all the same.
 printf '# A\n\nread \000 this\n' > "$X/r/docs/zero.md"; cp "$X/r/docs/zero.md" "$X/r/notes.txt"; git -C "$X/r" add -A
 cp "$X/r/docs/zero.md" "$X/r/other_handoff.md"
