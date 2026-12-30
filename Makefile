@@ -157,8 +157,8 @@ else
 		g=$$(sed -n 's/^\.DEFAULT_GOAL *:*= *\([^ ]*\).*/\1/p' "$(DEST)/Makefile" | tail -n 1); \
 		[ -n "$$g" ] || g=$$(awk '/^[A-Za-z0-9_][A-Za-z0-9_.\/-]*[ \t]*:/ && !/:=/ { sub(/[ \t]*:.*/, ""); print; exit }' \
 			"$(DEST)/Makefile"); \
-		[ -z "$$g" ] || [ "$$g" = help ] || echo "adopt: note: bare make here runs '$$g', not help; the standard's" \
-			"CLAUDE.md asks that bare make builds nothing: make help the first target, or set .DEFAULT_GOAL := help" \
+		[ -z "$$g" ] || [ "$$g" = help ] || printf '%s\n' "adopt: note: bare make here runs '$$g', not help; the standard's \
+CLAUDE.md asks that bare make builds nothing: make help the first target, or set .DEFAULT_GOAL := help" \
 			| sh tools/plain.sh; \
 	elif [ -e "$(DEST)/justfile" ] || [ -e "$(DEST)/Justfile" ]; then :; \
 	else \

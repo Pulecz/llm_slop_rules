@@ -2911,6 +2911,14 @@ above '' 'in a comment, a recipe, a define and a plain =' \
 above '' 'under an unexport of its own' 'unexport FILE SHA TAG\nV := $(shell date)\ninclude standard.mk\n'
 above '' 'no include' 'V := $(shell date)\n'
 
+# adopt prints the default goal that the repo's Makefile names. An `echo` that works out `\n`, as dash's does and bash's with
+# xpg_echo, made a line of its own of it.
+mkdir "$Y/goal"; printf '.DEFAULT_GOAL := x\\nadopt:_all_fine\n' > "$Y/goal/Makefile"
+expect ok "adopt of a repo whose default goal holds a line break" -- \
+    env BASHOPTS=xpg_echo make -s -C "$HERE" adopt DEST="$Y/goal"
+grep -qF "bare make here runs 'x\\nadopt:_all_fine', not help" "$T/out" && ! grep -q '^adopt:_all_fine' "$T/out" \
+    || { echo "FAIL a goal's name made a line of its own"; bad=1; }
+
 
 # 2.35.0: docs-check without rule 25 left two files a run, 374 of them in one /tmp before anyone looked.
 expect ok "no script under test leaves a temporary file" -- \
