@@ -89,7 +89,10 @@ for how in make just; do
     is "release.$how: the kit beside the project is used" "$say_ok" v9
     chmod 777 "$q/llm_slop_rules"
     is "  not one that everybody can write to" "$(by "$how" | grep -c "$not_used")" 1
-    chmod 755 "$q/llm_slop_rules"; mv "$q/llm_slop_rules" "$q/real"; ln -s real "$q/llm_slop_rules"
+    chmod 755 "$q/llm_slop_rules"; chmod 777 "$q"
+    is "  nor one that everybody can swap for another" "$(by "$how" | grep -c "$not_used")" 1
+    chmod 1777 "$q"; is "  a sticky folder above is fine" "$(by "$how" | cut -c1-2)" v9; chmod 755 "$q"
+    mv "$q/llm_slop_rules" "$q/real"; ln -s real "$q/llm_slop_rules"
     is "  nor a link" "$(by "$how" | grep -c "$not_used")" 1
     is "  and nothing of it ran" "$(by "$how" | grep -c v9)" 0
     is "  a link that was named is" "$(export PUBLIC_RELEASE_STANDARD=../llm_slop_rules/release; by "$how" | cut -c1-2)" v9

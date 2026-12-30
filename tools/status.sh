@@ -102,7 +102,7 @@ scr=$(mktemp)
 # /tmp/claude-<uid> is a name anybody can take first, and what is offered here is removed with this user's rights: a
 # folder of another user, or a link in place of one, is not read (2.39.0).
 if [ "$table" -eq 1 ] && [ -e "$SCR" ] \
-        && [ -z "$(find "$SCR" -prune -type d -user "$(id -u)" ! -perm -0020 ! -perm -0002)" ]; then
+        && ! sh "$HERE/release/scripts/own-folder" "$SCR"; then
     say "status: $SCR is not a folder of this user alone; its scratchpads are not read" >&2
 elif [ "$table" -eq 1 ]; then
     # id<TAB>encoded project<TAB>1 when a transcript naming it was written in the last hour; most mentions first.

@@ -787,10 +787,19 @@ const hasNoCap = async ($: Engine): Promise<boolean> => {
   }
 }
 
-// A folder beside the project is the standard's only when it is a real one of the user's that not everybody can write to:
+// A folder beside the project is the standard's only when it is a real one of the user's that nobody else can write to or swap:
 // beside a project in /tmp anybody can put one, and the session is told to follow its README (0.13.1). A link is asked for
 // itself and not for its end, which can be the user's own (0.13.2, auditer's review). An option was typed, so it stands.
-const MINE = '[ -n "$(find "$1" -prune -type d -user "$(id -u)" ! -perm -0002 2>/dev/null)" ]'
+// `ours` is that of the standard's release/scripts/own-folder, word for word (0.13.3).
+const MINE = `
+  ours() (
+  u=$(id -u); g=; [ "$(id -gn)" != "$(id -un)" ] || g="-o -group $(id -g)";
+  s="! -perm -0002 ( ! -perm -0020 $g )";
+  [ -n "$(find "$1" -prune -type d -user "$u" $s 2>/dev/null)" ] && a=$(cd "$1/.." && pwd -P) || exit 1;
+  while [ -n "$(find "$a" -prune '(' -user 0 -o -user "$u" ')' '(' -perm -1000 -o $s ')' 2>/dev/null)" ]; do
+  [ "$a" != / ] || exit 0; a=$(dirname "$a"); done; exit 1
+  )
+  ours "$1"`
 const isTheirs = async ($: Engine, dir: string, option: unknown): Promise<boolean> => {
   if (typeof option === 'string' && option.length > 0) return true
   try {

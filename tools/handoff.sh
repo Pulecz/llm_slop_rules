@@ -119,9 +119,10 @@ sh "$HERE/tools/status.sh" --due >> "$list"
 light=0; wrote=0; refreshed=0; kept=0; foreign=0; refused=0; adopt=0
 name_of() { sed -n 's/^Standard: \([a-z_]*\) v.*/\1/p' "$1" 2>/dev/null | head -n 1; }
 own=$(name_of "$HERE/templates/CLAUDE.md")
-# A folder that nobody named, only found beside this one, counts when it is a real one of the user's that not everybody can
-# write to: beside a checkout in a shared folder anybody can put one (2.43.2, auditer's review). A link is no folder here.
-ours() { [ -n "$(find "$1" -prune -type d -user "$(id -u)" ! -perm -0002 2>/dev/null)" ]; }
+# A folder that nobody named, only found beside this one, counts when it is a real one of the user's that nobody else
+# can write to or swap: beside a checkout in a shared folder anybody can put one (2.43.2, 2.43.3, auditer's review). A link is
+# no folder here, and one that is not there could be anybody's a moment later.
+ours() { sh "$HERE/release/scripts/own-folder" "$1"; }
 while IFS="$TAB" read -r d kind why; do
     [ -d "$d" ] || continue
     out="$d/standard_handoff.md"
@@ -135,10 +136,10 @@ while IFS="$TAB" read -r d kind why; do
             kit=${STANDARD_OTHER_KIT:-}
             if [ -z "$kit" ]; then
                 kit=$(dirname "$(realpath "$HERE")")/llm_slop_rules_public
-                if [ -e "$kit" ] && ! ours "$kit"; then
+                if ! ours "$kit"; then
                     refused=$((refused + 1))
-                    say "handoff: refused $out: $kit is a link, not yours, or open for everybody to write to: name the kit" \
-                        "in STANDARD_OTHER_KIT" >&2
+                    say "handoff: refused $out: $kit is a link, not yours, not there, or others can write to it or to" \
+                        "a folder above it: name the kit in STANDARD_OTHER_KIT" >&2
                     continue
                 fi
             fi

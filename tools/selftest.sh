@@ -2817,6 +2817,7 @@ grep -q '^adopt: refusing: docs is a link that leads to .*/out?all fine' "$T/out
 
 # A kit that nobody named, only found beside this one: a real folder of the user's that not everybody can write to.
 mkdir -p "$X/k/std" "$X/k/pg"; cp -R "$HERE/tools" "$HERE/templates" "$HERE/VERSION" "$HERE/CHANGELOG.md" "$X/k/std/"
+mkdir -p "$X/k/std/release/scripts"; cp "$HERE/release/scripts/own-folder" "$X/k/std/release/scripts/"
 cp -R "$M/other" "$X/k/llm_slop_rules_public"; cp "$HERE/VERSION" "$X/k/llm_slop_rules_public/"
 cp -R "$M/pg/theirs" "$X/k/pg/"
 beside() { expect "$1" "handoff: the kit beside this one, $2" -- env -u STANDARD_OTHER_KIT PLAYGROUND="$X/k/pg" \
@@ -2827,6 +2828,23 @@ beside ok 'a real folder'
 grep -q 'nothing to do in steps' "$T/out" && ! grep -q 'nothing to do in steps.* 10[ )]' "$T/out" \
     || { echo "FAIL handoff: a container build that .gitattributes hides"; bad=1; }
 chmod 777 "$X/k/llm_slop_rules_public"; beside fail 'open for everybody to write to'
+chmod 755 "$X/k/llm_slop_rules_public"; chmod 777 "$X/k"; beside fail 'under a folder where everybody can swap it'
+chmod 1777 "$X/k"; beside ok 'under a sticky folder'; chmod 755 "$X/k"
+# A group is somebody else, but for the one of the user's own name, which many systems give to each user.
+chmod 775 "$X/k/llm_slop_rules_public"; own=ok; [ "$(id -gn)" = "$(id -un)" ] || own=fail
+beside "$own" "open to the user's first group"
+for g in $(id -G); do [ "$g" = "$(id -g)" ] || break; done
+if [ "$g" != "$(id -g)" ] && chgrp "$g" "$X/k/llm_slop_rules_public" 2>/dev/null; then
+    beside fail 'open to another group'; chgrp "$(id -g)" "$X/k/llm_slop_rules_public"; fi
+chmod 755 "$X/k/llm_slop_rules_public"; mv "$X/k/llm_slop_rules_public" "$X/k/gone"
+beside fail 'one that is not there'; mv "$X/k/gone" "$X/k/llm_slop_rules_public"
+# `ours` stands in four files, since three of them ask before they may start the fourth: the same words in each.
+same() { sed 's/\$\$/$/g; s/\\$//' "$HERE/$1" | awk '/ours\(\) \(/ { on = 1; sub(/.*ours\(\) \(/, "ours() (") }
+    on { gsub(/^[ \t]+|[ \t;]+$/, ""); if ($0 != "") printf "%s ", $0 } on && /^\)/ { exit }'; }
+words=$(same release/scripts/own-folder); [ "${#words}" -gt 300 ] || { echo "FAIL own-folder has no ours()"; bad=1; }
+for f in release/templates/release.mk release/templates/release.just contrib/claude-code/plan-progress/hooks/register.tsx; do
+    [ "$(same "$f")" = "$words" ] || { echo "FAIL ours() in $f is not that of own-folder"; bad=1; }
+done
 grep -q 'name the kit in STANDARD_OTHER_KIT' "$T/out" || { echo "FAIL the way out is not named"; bad=1; }
 chmod 755 "$X/k/llm_slop_rules_public"; mv "$X/k/llm_slop_rules_public" "$X/k/real"
 ln -s real "$X/k/llm_slop_rules_public"; beside fail 'a link'

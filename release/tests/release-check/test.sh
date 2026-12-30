@@ -221,7 +221,7 @@ beside; hasnt "the folder beside the kit is found" "FAIL gate auditer stamp"
 chmod 777 "$dir/pg/auditer"; beside
 none="FAIL gate auditer stamp: no auditer checkout \(PUBLIC_RELEASE_AUDITER\)"
 has "  one that everybody can write to is not used" "$none"
-is "  and the run says why" "$(grep -c "/pg/auditer is not used: it is a link, not yours, or open" "$dir/err")" 1
+is "  and the run says why" "$(grep -c "/pg/auditer is not used: it is a link, not yours, or others" "$dir/err")" 1
 chmod 755 "$dir/pg/auditer"; mv "$dir/pg/auditer" "$dir/pg/real"; ln -s real "$dir/pg/auditer"; beside
 has "  nor a link" "$none"
 runwith PUBLIC_RELEASE_AUDITER="$dir/pg/auditer" "$r"; hasnt "  a link that was named is" "FAIL gate auditer stamp"
