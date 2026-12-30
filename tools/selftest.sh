@@ -2861,6 +2861,36 @@ chmod 777 "$Y/open"; door fail 'the real folder above is open'; door fail 'and a
 [ "$(cat "$T/out")" = "$(cd "$Y/open" && pwd -P)" ] || { echo "FAIL own-folder names another folder"; bad=1; }
 chmod 755 "$Y/open"
 
+# A group of the user's own name with somebody else in it, in one of the two places where members stand, and an access list.
+# The stand-ins say who I am, so that it holds where the first group is everybody's (`staff`).
+mkdir "$Y/fake" "$Y/who" "$Y/g" "$Y/acl" "$Y/acl/in"; chmod 775 "$Y/g" "$Y/acl"; me=$(id -u); mine=$(id -g)
+printf '%s\n' '#!/bin/sh' \
+    "case \$1 in -u) echo $me ;; -g) echo $mine ;; *) cat \"$Y/who/name\" ;; esac" > "$Y/fake/id"
+printf '%s\n' '#!/bin/sh' "exec cat \"$Y/who/\$1\" 2> /dev/null" > "$Y/fake/getent"
+printf '%s\n' '#!/bin/sh' \
+    "case \$2 in */acl) echo 'drwxrwxr-x+ 1 me me' ;; *) exec $(command -v ls) \"\$@\" ;; esac" > "$Y/fake/ls"
+chmod +x "$Y/fake/id" "$Y/fake/getent" "$Y/fake/ls"
+who() { # who <ok|fail> <what> <members> <a line of passwd> [<folder> [--build]]
+    printf 'me:x:%s:%s\n' "$mine" "$3" > "$Y/who/group"
+    printf '%s\n' root:x:0:0::/:/bin/sh "me:x:$me:$mine::/:/bin/sh" "$4" > "$Y/who/passwd"
+    expect "$1" "own-folder: $2" -- env PATH="$Y/fake:$PATH" sh "$HERE/release/scripts/own-folder" ${6:-} "$Y/${5:-g}"; }
+echo me > "$Y/who/name"
+who ok 'a group with nobody in it' '' ''; who ok 'a group with only me in it' me ''
+who fail 'somebody else in the group' www-data ''; who fail 'somebody else beside me' me,www-data ''
+who fail 'a user whose first group it is' '' "web:x:4242:$mine::/:/bin/sh"
+who ok 'a user with another first group' '' 'web:x:4242:4242::/:/bin/sh'
+who fail 'a build beside somebody else' www-data '' g --build
+[ "$(cat "$T/out")" = "$(cd "$Y/g" && pwd -P)" ] || { echo "FAIL own-folder --build names another folder"; bad=1; }
+who fail 'an access list' '' '' acl; who fail 'an access list on the folder above' '' '' acl/in
+who fail 'a build below an access list' '' '' acl/in --build
+mv "$Y/fake/getent" "$Y/fake/none"; printf '#!/bin/sh\nexit 127\n' > "$Y/fake/getent"; chmod +x "$Y/fake/getent"
+who ok 'nobody to ask who is in the group' www-data ''; mv "$Y/fake/none" "$Y/fake/getent"
+echo "$me" > "$Y/who/name"; who fail 'a user without a name' '' ''; echo me > "$Y/who/name"
+mv "$Y/fake/ls" "$Y/fake/aside"; mkdir "$Y/real"; chmod 775 "$Y/real"
+if command -v setfacl > /dev/null && setfacl -m u:0:rwx "$Y/real" 2> /dev/null; then
+    who fail 'a real access list' '' '' real
+fi
+
 
 # 2.35.0: docs-check without rule 25 left two files a run, 374 of them in one /tmp before anyone looked.
 expect ok "no script under test leaves a temporary file" -- \

@@ -15,13 +15,20 @@ release-standard-is-yours:
     [ -e ../llm_slop_rules ] || { echo "release: ../llm_slop_rules not found; name the release/ of llm_slop_rules in" \
         "PUBLIC_RELEASE_STANDARD" >&2; exit 1; }
     ours() (
-    u=$(id -u); g=; [ "$(id -gn)" != "$(id -un)" ] || g="-o -group $(id -g)";
-    s="! -perm -0002 ( ! -perm -0020 $g )";
-    [ -n "$(find "$1" -prune -type d -user "$u" $s 2>/dev/null)" ] && a=$(cd -P "$1/.." && pwd -P) || exit 1;
-    while [ -n "$(find "$a" -prune '(' -user 0 -o -user "$u" ')' '(' -perm -1000 -o $s ')' 2>/dev/null)" ]; do
-    [ "$a" != / ] || exit 0; a=$(dirname "$a"); done; exit 1
+    u=$(id -u); n=$(id -un); k=$(id -g); g=; t='-perm -1000 -o'; a=$1/..;
+    [ -n "$n" ] && [ "$n" != "$u" ] && [ "$(id -gn)" = "$n" ] && { getent group "$k"; getent passwd; :; } 2>/dev/null |
+    awk -F: -v k="$k" -v n="$n" 'NF == 4 && $3 == k && $4 != "" && $4 != n ||
+    NF == 7 && $4 == k && $1 != n && $3 { x = 1 } END { exit x }' && g="-o -group $k";
+    shut() { case $(ls -ld "$1" 2>/dev/null) in ?????w????+*) echo ! -type d ;;
+    *) echo "! -perm -0002 ( ! -perm -0020 $g )" ;; esac; };
+    if [ "$2" = build ]; then t=; a=$1;
+    elif [ -z "$(find "$1" -prune -type d -user "$u" $(shut "$1") 2>/dev/null)" ]; then exit 1; fi;
+    a=$(cd -P "$a" && pwd -P) || exit 1;
+    while [ -n "$(find "$a" -prune '(' -user 0 -o -user "$u" ')' '(' $t $(shut "$a") ')' 2>/dev/null)" ]; do
+    [ "$a" != / ] || exit 0; a=$(dirname "$a"); done;
+    [ -n "$t" ] || printf %s "$a"; exit 1
     )
-    ours ../llm_slop_rules && exit 0
+    ours ../llm_slop_rules '' && exit 0
     echo "release: ../llm_slop_rules is not used: it is a link, not yours, or others can write to it or to a folder above it;" \
         "name its release/ in PUBLIC_RELEASE_STANDARD" >&2
     exit 1

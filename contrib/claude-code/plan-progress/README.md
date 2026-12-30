@@ -61,7 +61,8 @@ gets `(early: <why>)` on its ticked line, which passes. The handoff asked to ref
 plan runs in one turn, so the call count stands for it. A tick by `sed -i` through Bash is seen only after it ran and is never
 refused: tick with Edit (rule 26).
 
-0.13.4. The question whose a folder beside the project is goes by the real path, as in the standard's other three places.
+0.13.4. The question whose a folder beside the project is goes by the real path, as in the standard's other three places. A
+group of your own name counts as somebody else when somebody else is in it, and so does an access list that lets others write.
 
 0.13.3. Two gaps in 0.13.2, found by the next review. A plan written over a link with another name had no guard; before each
 `Write` and `Edit` `test -ef` is asked now, whatever the name is. A folder beside the project is taken for the standard only

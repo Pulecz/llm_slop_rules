@@ -9,25 +9,28 @@
 #
 # A path is asked as find and the start of a program take it: `cd -P`, or a project entered over a link would have the folder
 # beside the link asked (2.43.4, auditer's review).
-# Exit 1: no. A group is somebody else, but for the one of your own name that many systems give to each user.
+# Exit 1: no. A group is somebody else, but for the one of your own name that many systems give to each user, when nobody else
+# is in it: not in its list, and nobody has it as the first group. Where there is no `getent` to ask (macOS), nobody is
+# seen. An access list can name anybody: then the group's bits show the most it gives, and `ls` a `+` (2.43.4).
 # release.mk, release.just and plan-progress ask before they start anything of this kit, so `ours` stands in them as well, word
 # for word; a self-test compares the four.
 set -u
-# shellcheck disable=SC2086 # split on purpose: the words of a question to find
+# shellcheck disable=SC2086,SC2046 # split on purpose: the words of a question to find
 ours() (
-    u=$(id -u); g=; [ "$(id -gn)" != "$(id -un)" ] || g="-o -group $(id -g)";
-    s="! -perm -0002 ( ! -perm -0020 $g )";
-    [ -n "$(find "$1" -prune -type d -user "$u" $s 2>/dev/null)" ] && a=$(cd -P "$1/.." && pwd -P) || exit 1;
-    while [ -n "$(find "$a" -prune '(' -user 0 -o -user "$u" ')' '(' -perm -1000 -o $s ')' 2>/dev/null)" ]; do
-    [ "$a" != / ] || exit 0; a=$(dirname "$a"); done; exit 1
+    u=$(id -u); n=$(id -un); k=$(id -g); g=; t='-perm -1000 -o'; a=$1/..;
+    [ -n "$n" ] && [ "$n" != "$u" ] && [ "$(id -gn)" = "$n" ] && { getent group "$k"; getent passwd; :; } 2>/dev/null |
+    awk -F: -v k="$k" -v n="$n" 'NF == 4 && $3 == k && $4 != "" && $4 != n ||
+    NF == 7 && $4 == k && $1 != n && $3 { x = 1 } END { exit x }' && g="-o -group $k";
+    shut() { case $(ls -ld "$1" 2>/dev/null) in ?????w????+*) echo ! -type d ;;
+    *) echo "! -perm -0002 ( ! -perm -0020 $g )" ;; esac; };
+    if [ "$2" = build ]; then t=; a=$1;
+    elif [ -z "$(find "$1" -prune -type d -user "$u" $(shut "$1") 2>/dev/null)" ]; then exit 1; fi;
+    a=$(cd -P "$a" && pwd -P) || exit 1;
+    while [ -n "$(find "$a" -prune '(' -user 0 -o -user "$u" ')' '(' $t $(shut "$a") ')' 2>/dev/null)" ]; do
+    [ "$a" != / ] || exit 0; a=$(dirname "$a"); done;
+    [ -n "$t" ] || printf %s "$a"; exit 1
 )
-if [ "${1:-}" != --build ]; then ours "${1:?own-folder: name a folder}"; exit; fi
-u=$(id -u); g=; [ "$(id -gn)" != "$(id -un)" ] || g="-o -group $(id -g)"
-a=$(cd -P "${2:?own-folder: name a folder}" && pwd -P) || exit 1
-# shellcheck disable=SC2086 # as above
-while [ -n "$(find "$a" -prune '(' -user 0 -o -user "$u" ')' ! -perm -0002 '(' ! -perm -0020 $g ')' 2>/dev/null)" ]; do
-    [ "$a" != / ] || exit 0
-    a=$(dirname "$a")
-done
-printf '%s\n' "$a"
-exit 1
+[ "${1:?own-folder: name a folder}" = --build ] || { ours "$1" ''; exit; }
+a=$(ours "${2:?own-folder: name a folder}" build); rc=$?
+[ -z "$a" ] || printf '%s\n' "$a"
+exit "$rc"
