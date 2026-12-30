@@ -1974,8 +1974,8 @@ for f in GNUmakefile makefile Makefile; do
             sub(/[ \t]*[?]?=.*/, "", line); sub(/.*[ \t]/, "", line); if (runs) later[line]; next
         }
         runs { seen = at }' "$f" > "$out"
-    read -r at which < "$out" && printf 'check: note: %s runs a command in line %s, above `include %s`: move the include\
- above it, or make works out what stands in FILE=, SHA= or TAG= there (rule 24)\n' "$f" "$at" "$which"
+    read -r at which < "$out" && printf 'check: note: %s runs a command in line %s, above `include %s`: %s (rule 24)\n' \
+        "$f" "$at" "$which" 'move the include above it, or make works out what stands in FILE=, SHA= or TAG= there'
     break
 done
 fi # check 24

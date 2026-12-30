@@ -2896,7 +2896,8 @@ fi
 mkdir -p "$Y/mk/scripts"; cp "$HERE/templates/check-standard.sh" "$Y/mk/scripts/"
 above() { # above <the line and the include, or nothing> <what> <the Makefile>
     printf "$3" > "$Y/mk/Makefile"; chk "$Y/mk" X=1 > "$T/out" 2>&1
-    got=$(sed -n 's/^check: note: Makefile runs a command in line \([0-9]*\), above `include \([a-z.]*\)`: .*/\1 \2/p' "$T/out")
+    got=$(sed -n 's/^check: note: Makefile runs a command in line \([0-9]*\), above `include \([a-z.]*\)`: move .*)$/\1 \2/p' \
+        "$T/out")
     n=$((n + 1))
     if [ "$got" = "$1" ]; then echo "OK   check 24: $2"; else echo "FAIL check 24: $2: '$got', not '$1'"; bad=1; fi; }
 above '2 standard.mk' 'above the include' 'A := 1\nV := $(shell date)\ninclude standard.mk\n'
