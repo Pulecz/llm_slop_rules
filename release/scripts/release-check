@@ -58,6 +58,7 @@
 # The program is ../release-check/, in Rust. This script builds it when it is missing or older than its
 # source, and starts it at the lowest priority: it may read a long history beside somebody's work.
 set -eu
+say() { printf '%s\n' "$*"; } # not echo, which can turn a `\n` in a value into a line break
 here=$(cd "$(dirname "$0")" && pwd)
 crate=$(dirname "$here")/release-check
 program=$crate/target/release/release-check
@@ -66,7 +67,7 @@ for source in "$crate"/Cargo.toml "$crate"/Cargo.lock "$crate"/src/*.rs "$crate"
     [ "$program" -nt "$source" ] || fresh=0
 done
 if [ "$fresh" -eq 0 ]; then
-    command -v cargo > /dev/null || { echo "release-check: cargo not found; it builds $crate once (Arch: rust)" >&2; exit 2; }
+    command -v cargo > /dev/null || { say "release-check: cargo not found; it builds $crate once (Arch: rust)" >&2; exit 2; }
     # Started in the crate's own folder: cargo reads the settings of the folder it is started in, and those of a
     # project that is checked could name a program to run in the compiler's place.
     (cd "$crate" && RUSTC_WRAPPER='' RUSTC_WORKSPACE_WRAPPER='' \

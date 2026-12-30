@@ -13,6 +13,7 @@
 # files are never edited: the session deletes the old lines (docs-check notes them until then).
 # Prints what it did; exit 0, 1 on a missing repo or template.
 set -u
+say() { printf '%s\n' "$*"; } # not echo, which can turn a `\n` in a value into a line break (2.43.1)
 DEST=$1; TPL=$2
 [ -d "$DEST" ] && [ -f "$TPL" ] || { echo "migrate-settings: usage: migrate-settings.sh <repo> <template>" >&2; exit 1; }
 # A build file counts once, under the name the directory lists: on a case-insensitive disk (macOS's APFS and HFS+
@@ -91,10 +92,10 @@ found=$( [ -n "$files" ] && cd "$DEST" && awk '
 set_n=$(printf '%s\n' "$found" | grep -c '^set	')
 moved=$(printf '%s\n' "$found" | awk -F '\t' '$1 == "set" { printf "%s%s (%s, %s)", s, $2, $4, $5; s = ", " }')
 if [ -L "$DEST/standard.toml" ] && [ ! -e "$DEST/standard.toml" ]; then
-    echo "upgrade: $DEST/standard.toml is a link to nothing; take it away first" >&2; exit 1
+    say "upgrade: $DEST/standard.toml is a link to nothing; take it away first" >&2; exit 1
 elif [ -e "$DEST/standard.toml" ]; then
     echo "upgrade: standard.toml exists, left as it is"
-    [ "$set_n" -gt 0 ] && echo "upgrade: the build files still set: $moved; move what standard.toml lacks, delete the lines"
+    [ "$set_n" -gt 0 ] && say "upgrade: the build files still set: $moved; move what standard.toml lacks, delete the lines"
 else
     printf '%s\n' "$found" | awk -F '\t' -v tpl="$TPL" '
         $1 == "set" { k = $2; sub(/^.*\./, "", k); V[k] = $3; F[k] = $4 }

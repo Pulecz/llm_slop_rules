@@ -61,6 +61,14 @@ gets `(early: <why>)` on its ticked line, which passes. The handoff asked to ref
 plan runs in one turn, so the call count stands for it. A tick by `sed -i` through Bash is seen only after it ran and is never
 refused: tick with Edit (rule 26).
 
+0.13.1. What somebody else writes into the plan is safe in every way the review of 0.13.0 found. After an `Edit` or a `Write`
+the mod remembers what the session wrote, not what the disk holds then: an owner's line counted as read after the next tick,
+and a later `Write` went over it. Only a `Read` of the whole file clears such a line; until then a `Write` is refused, in the
+mod's own words. The second try compares the disk with that text before the mod's `Read` and behind it. A shell command that
+only reads the plan (`cat`, `grep`, `sed -n`, and `>` into another file) is no change of the session's. Against it: a
+`Write` that would have gone through costs one `Read` now and then. Only the plan's own path is written a second time, not
+another file of that name, and a folder beside the project is taken for the standard only when it belongs to the user.
+
 0.13.0. A plan is written the first time, and an old one is not shown for approval. A session that changes its plan with a
 shell command makes Claude Code refuse the next `Write` of it about every second time ("File has been modified since read").
 Counted on one PC, that was 81 plans, and 20 times the approval was asked for in the same message, so the owner read the old

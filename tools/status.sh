@@ -43,13 +43,14 @@
 # back to the first commit that added code, so the count is short), seed. Prompts are counted by
 # tools/prompt-count.py from the first commit that added a code file (CODE below). Read-only.
 set -u
+say() { printf '%s\n' "$*"; } # not echo, which can turn a `\n` in a value into a line break (2.43.1)
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 PLAYGROUND=${PLAYGROUND:-$HOME/playground}
 # A leading ~/ is the home folder: zsh leaves `PLAYGROUND=~/x` unexpanded as a make argument (2.29.0, the owner's walk).
 case $PLAYGROUND in "~/"*) PLAYGROUND=$HOME/${PLAYGROUND#"~/"} ;; esac
 # Rule 8 (2.28.0, a stranger's run): a missing folder printed three fd errors and a table of 0 repos, exit 0.
 [ -d "$PLAYGROUND" ] || {
-    echo "status: PLAYGROUND $PLAYGROUND is not a directory; set PLAYGROUND=<the folder of your projects>" >&2; exit 1; }
+    say "status: PLAYGROUND $PLAYGROUND is not a directory; set PLAYGROUND=<the folder of your projects>" >&2; exit 1; }
 CUR=$(cat "$HERE/VERSION")
 only_behind=0; [ "${1:-}" = --behind ] && only_behind=1
 paths_only=0; [ "${1:-}" = --paths ] && paths_only=1
@@ -102,7 +103,7 @@ scr=$(mktemp)
 # folder of another user, or a link in place of one, is not read (2.39.0).
 if [ "$table" -eq 1 ] && [ -e "$SCR" ] \
         && [ -z "$(find "$SCR" -prune -type d -user "$(id -u)" ! -perm -0020 ! -perm -0002)" ]; then
-    echo "status: $SCR is not a folder of this user alone; its scratchpads are not read" >&2
+    say "status: $SCR is not a folder of this user alone; its scratchpads are not read" >&2
 elif [ "$table" -eq 1 ]; then
     # id<TAB>encoded project<TAB>1 when a transcript naming it was written in the last hour; most mentions first.
     ids=

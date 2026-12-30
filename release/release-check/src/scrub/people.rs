@@ -61,7 +61,7 @@ fn name(person: &[u8]) -> &[u8] {
 }
 
 /// What may not be left of these people in the new history: their addresses, and each name they signed with, unless it
-/// stands in their new one.
+/// stands in their new one. A commit in another encoding is refused: a name in it is written in other bytes.
 pub fn old_words(source: &Git, order: &[Id], people: &[Person]) -> Result<BTreeSet<Vec<u8>>, Fail> {
     let mut words: BTreeSet<Vec<u8>> = people.iter().map(|p| p.was.clone()).collect();
     if people.is_empty() {
@@ -76,8 +76,14 @@ pub fn old_words(source: &Git, order: &[Id], people: &[Person]) -> Result<BTreeS
         }
         Ok(())
     };
-    source.each(&order.iter().map(Vec::as_slice).collect::<Vec<_>>(), |_, object| {
+    source.each(&order.iter().map(Vec::as_slice).collect::<Vec<_>>(), |index, object| {
         let raw = Raw::new(&object.data);
+        let is_other = |name: &[u8]| !name.eq_ignore_ascii_case(b"utf-8") && !name.eq_ignore_ascii_case(b"utf8");
+        if raw.one("encoding").is_some_and(is_other) && !object.data.is_ascii() {
+            let id = order.get(index).map(|id| String::from_utf8_lossy(id).into_owned()).unwrap_or_default();
+            let what = "is not written in UTF-8, where the old name of a person row cannot be looked for: not supported";
+            return Err(Stop::refused(format!("commit {id} {what}")));
+        }
         ["author", "committer"].into_iter().filter_map(|key| raw.one(key)).try_for_each(&mut add)
     })?;
     lines(&source.read(&["for-each-ref", "--format=%(tagger)", "refs/tags"])?).try_for_each(add)?;
@@ -89,7 +95,8 @@ fn finds(text: &[u8], word: &[u8]) -> Result<bool, Fail> {
     Ok(pattern(&BTreeSet::from([word.to_vec()]))?.is_some_and(|p| p.is_match(text)))
 }
 
-/// Finds any of the words: an address in any case, a name as it was written, since many a name is a word too.
+/// Finds any of the words: an address in any case, a name as it was written, since many a name is a word too. A name of two
+/// words is found where a text was wrapped between them.
 pub fn pattern(words: &BTreeSet<Vec<u8>>) -> Result<Option<Regex>, Fail> {
     if words.is_empty() {
         return Ok(None);
@@ -98,7 +105,8 @@ pub fn pattern(words: &BTreeSet<Vec<u8>>) -> Result<Option<Regex>, Fail> {
         let before = if is_word(word.first()) { "(?:^|[^A-Za-z0-9_])" } else { "" };
         let after = if is_word(word.last()) { "(?:$|[^A-Za-z0-9_])" } else { "" };
         let any_case = if word.contains(&b'@') { "(?i)" } else { "" };
-        format!("(?:{any_case}{before}{}{after})", literal(word))
+        let word = word.split(|b| *b == b' ').map(literal).collect::<Vec<_>>().join(r"[\t\n\r ]+");
+        format!("(?:{any_case}{before}{word}{after})")
     };
     Ok(Some(compile(&format!("(?:{})", words.iter().map(one).collect::<Vec<_>>().join("|")))?))
 }
@@ -147,7 +155,12 @@ mod tests {
 
     #[test]
     fn a_name_is_found_as_it_was_written_and_an_address_in_any_case() {
-        let words = BTreeSet::from([b"Max".to_vec(), "J\u{f6}rg \u{d6}".as_bytes().to_vec(), b"max@example.org".to_vec()]);
+        let words = BTreeSet::from([
+            b"Max".to_vec(),
+            b"Ada L".to_vec(),
+            "J\u{f6}rg \u{d6}".as_bytes().to_vec(),
+            b"max@example.org".to_vec(),
+        ]);
         let find = pattern(&words).expect("a pattern").expect("words");
         for (text, found) in [
             ("by Max.", true),
@@ -157,6 +170,9 @@ mod tests {
             ("<MAX@Example.org>", true),
             ("climax@example.org", false),
             ("with J\u{f6}rg \u{d6}!", true),
+            ("with J\u{f6}rg\n\u{d6}!", true),
+            ("by Ada \r\n  L.", true),
+            ("by AdaL, Ada, L", false),
         ] {
             assert_eq!(find.is_match(text.as_bytes()), found, "{text}");
         }

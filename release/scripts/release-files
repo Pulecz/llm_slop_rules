@@ -14,7 +14,8 @@
 # gpg.ssh.allowedSignersFile where it is set, else against your own key, user.signingKey.
 # Uploads nothing. Exit 1 on a refusal, 2 on usage.
 set -eu
-die() { echo "release-files: $*" >&2; exit 1; }
+say() { printf '%s\n' "$*"; } # not echo, which can turn a `\n` in a value into a line break
+die() { say "release-files: $*" >&2; exit 1; }
 [ $# -ge 1 ] && [ $# -le 3 ] || { echo "usage: release-files <tag> [<repo>] [<output directory>]" >&2; exit 2; }
 tag=$1
 # From a hook git hands down which repo it is in, and that would win over -C.
@@ -61,5 +62,5 @@ SYFT_CHECK_FOR_APP_UPDATE=false syft scan "dir:$w/tree/$base" --quiet \
 (cd "$w" && sha256sum "$base.tar.gz" "$base.spdx.json" > SHA256SUMS)
 mkdir -p "$out"
 cp "$w/$base.tar.gz" "$w/$base.spdx.json" "$w/SHA256SUMS" "$out/"
-echo "release-files: $out"
+say "release-files: $out"
 cat "$out/SHA256SUMS"

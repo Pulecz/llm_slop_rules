@@ -16,15 +16,16 @@
 # PUBLIC_RELEASE_LABELS overrides the map and PUBLIC_RELEASE_STANDARD the checkout holding the matcher
 # (both for the self-test).
 set -eu
+say() { printf '%s\n' "$*"; } # not echo, which can turn a `\n` in a value into a line break (2.43.1)
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 map=${PUBLIC_RELEASE_LABELS:-${XDG_CONFIG_HOME:-$HOME/.config}/public_release_standard/labels.tsv}
 prs=${PUBLIC_RELEASE_STANDARD:-$HERE/release}
 matcher=$prs/scripts/release-check
-if [ ! -r "$map" ]; then echo "names-check: no label map at $map; names not checked" >&2; exit 3; fi
-if [ ! -r "$matcher" ]; then echo "names-check: no matcher at $matcher; names not checked" >&2; exit 3; fi
+if [ ! -r "$map" ]; then say "names-check: no label map at $map; names not checked" >&2; exit 3; fi
+if [ ! -r "$matcher" ]; then say "names-check: no matcher at $matcher; names not checked" >&2; exit 3; fi
 if [ $# -eq 0 ]; then
     cd "$HERE"
-    git rev-parse --git-dir > /dev/null 2>&1 || { echo "names-check: $HERE is no git repo; names not checked" >&2; exit 3; }
+    git rev-parse --git-dir > /dev/null 2>&1 || { say "names-check: $HERE is no git repo; names not checked" >&2; exit 3; }
 fi
 set +e
 hits=$(sh "$matcher" --names "$@")
@@ -33,8 +34,8 @@ set -e
 [ -z "$hits" ] || printf '%s\n' "$hits"
 if [ "$st" -eq 1 ]; then
     n=$(printf '%s\n' "$hits" | grep -c '')
-    echo "names-check: $n places name a relabelled project; write its label (map: $map)" >&2
+    say "names-check: $n places name a relabelled project; write its label (map: $map)" >&2
 elif [ "$st" -ne 0 ]; then
-    echo "names-check: $matcher broke off (exit $st); names not checked" >&2
+    say "names-check: $matcher broke off (exit $st); names not checked" >&2
 fi
 [ "$st" -eq 0 ]

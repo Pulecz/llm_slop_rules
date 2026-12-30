@@ -5,7 +5,7 @@ use super::lists::{Drops, covers};
 use super::tree::{Raw, Trees, address};
 use super::{Id, Ref, Scrub, git_does};
 use crate::git::{Fail, Git, lines};
-use crate::names::{Names, Sources};
+use crate::names::{Names, Sources, holds};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
@@ -166,6 +166,8 @@ pub fn all(run: &Scrub, repo: &Git, map: &[u8], home: &str, refs: &[Ref], order:
         let of = |data: &[u8]| Raw::new(data).one("tagger").unwrap_or_default().to_vec();
         taggers += usize::from(!run.as_ruled(&of(&was), &of(&is)));
         texts.signed(&of(&is));
+        // The name inside the tag, which its ref need not have.
+        texts.name(Raw::new(&is).one("tag").unwrap_or_default());
         // Here and not with the commits: a run that adds no commit can still add a tag.
         texts.text(Raw::new(&is).message);
     }
@@ -232,7 +234,7 @@ impl Left<'_> {
         let mut found = false;
         self.names.scan_file(data, |_, hits| found |= hits.iter().any(|class| class.starts_with("name:") || *class == "home"));
         self.binaries += usize::from(found);
-        self.people_binaries += self.gone(data);
+        self.people_binaries += usize::from(self.run.gone.as_ref().is_some_and(|gone| holds(gone, data)));
     }
 
     /// Every text of the new history but that of its tags, less what the commits of an earlier run reach, `known`: that

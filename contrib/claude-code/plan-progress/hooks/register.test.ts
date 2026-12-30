@@ -8,6 +8,7 @@ import {
   isGitCommit, gitRead, itemsOf, medianOf, nudgeText, numbersText, openStepsOf, parse, planKey, semverLt, shortHead, stampOf,
   standardDirOf,
   namesMachine, startsMachine, stepLines, tickedBy, tickNote, tickRefusal, timing,
+  writesPlan,
 } from './register'
 
 test('parse counts ticked and open steps and names the next one', async () => {
@@ -269,9 +270,13 @@ test('stamp, version order, median and the standard dir', async () => {
 test('a repo stamped behind the standard gets a system-prompt line at session start', async ($, on) => {
   const asked: string[] = []
   let cap = 'max\n'
+  let owned = '/pg/llm_slop_rules'
   on('process.run', async ($, e) => {
     const argv = (e as { argv: readonly string[] }).argv
     if (argv[0] === 'sh') return { value: { exitCode: 0, stdout: cap, stderr: '' } }
+    if (argv[0] === 'test') {
+      return { value: { exitCode: argv.join(' ') === `test -O ${owned}` ? 0 : 1, stdout: '', stderr: '' } }
+    }
     asked.push(argv.join(' '))
     return { value: { exitCode: 0, stdout: 'standard_handoff.md\n', stderr: '' } }
   })
@@ -308,6 +313,13 @@ test('a repo stamped behind the standard gets a system-prompt line at session st
   const again = await $.prompt.compose({ model: 'claude-test', promptModel: 'claude-test', surfaces: ['terminal'],
     tools: [], outputStyle: null, traits: [] })
   expect(again.sections.some(x => x.id === 'plan-progress:uncapped')).toBe(false)
+  expect(again.sections.some(x => x.id === 'plan-progress:behind')).toBe(true)
+  // A folder of that name that somebody else put beside the project is not the standard (0.13.1).
+  owned = 'nothing'
+  await $.session.start({ cwd: '/pg/repo', surface: 'terminal', isInteractive: true })
+  const foreign = await $.prompt.compose({ model: 'claude-test', promptModel: 'claude-test', surfaces: ['terminal'],
+    tools: [], outputStyle: null, traits: [] })
+  expect(foreign.sections.some(x => x.id === 'plan-progress:behind')).toBe(false)
 })
 
 // `git status` starts the clean filters a repo's settings name (0.11.0, auditer's review).
@@ -600,7 +612,15 @@ const STALE = '<tool_use_error>File has been modified since read, either by the 
 // 0.13.0. A disk with one plan, and Claude Code's own rule for it: a Write fails while the file is not what the session last
 // read or wrote. `run` is what a shell command does to the disk; `calls` lists what reached the tools.
 const desk = (on: On, disk: { text: string }) => {
-  const state = { known: disk.text as string | null, calls: [] as string[], answer: 'yes', status: '' as string | undefined }
+  const state = { known: disk.text as string | null, calls: [] as string[], answer: 'yes', status: '' as string | undefined,
+    // What somebody else does right behind a call of that kind.
+    behind: {} as Record<string, (() => void) | undefined> }
+  const behind = (call: string): void => {
+    const does = state.behind[call]
+    state.behind[call] = undefined
+    state.calls.push(call)
+    if (does !== undefined) does()
+  }
   let run: (() => void) | null = null
   const kept: Record<string, unknown> = { 'plan:/proj': { path: PLAN, session: 'S1' } }
   mock.clock(on, { now: 0 })
@@ -624,17 +644,28 @@ const desk = (on: On, disk: { text: string }) => {
     return BASH_OK
   })
   on('tool.call', { tool: 'Read' }, async () => {
-    state.known = disk.text
-    state.calls.push('Read')
-    return { result: { type: 'text', file: { filePath: PLAN, content: disk.text, numLines: 1, startLine: 1, totalLines: 1 } } }
+    const content = state.known = disk.text
+    behind('Read')
+    return { result: { type: 'text', file: { filePath: PLAN, content, numLines: 1, startLine: 1, totalLines: 1 } } }
+  })
+  // Claude Code lets an Edit through while the file is newer than what the session read, and knows the whole file then.
+  on('tool.call', { tool: 'Edit' }, async ($, e) => {
+    const { old_string: old, new_string: neu } = e as { old_string: string; new_string: string }
+    disk.text = state.known = disk.text.replace(old, neu)
+    behind('Edit')
+    return { result: { filePath: PLAN, oldString: old, newString: neu, originalFile: null, structuredPatch: [] } } as never
   })
   on('tool.call', { tool: 'Write' }, async ($, e) => {
+    if ((e as { file_path: string }).file_path !== PLAN) {
+      behind('Write elsewhere failed')
+      return { result: STALE, isError: true, text: STALE } as never
+    }
     if (state.known !== disk.text) {
-      state.calls.push('Write failed')
+      behind('Write failed')
       return { result: STALE, isError: true, text: STALE } as never
     }
     disk.text = state.known = (e as { content: string }).content
-    state.calls.push('Write')
+    behind('Write')
     return { result: { type: 'update', filePath: PLAN, content: disk.text, structuredPatch: [], originalFile: null } } as never
   })
   on('tool.call', { tool: 'ExitPlanMode' }, async () => {
@@ -672,7 +703,11 @@ test('words that somebody else put into the plan are never written over', async 
   const disk = { text: STEPS }
   const d = desk(on, disk)
   const mine = `${STEPS}the owner's own words\n`
-  // Changed between two calls, during a command that does not name the plan, and before one that does.
+  const edit = async (old: string, neu: string): Promise<void> => {
+    await $.tool.call({ tool: 'Edit', file_path: PLAN, old_string: old, new_string: neu, replace_all: false })
+  }
+  // Changed between two calls, during a command that does not name the plan, and before one that does. Then the ways of 0.13.1:
+  // before an Edit of the session and right behind one, during a command that only reads the plan, and with a part of it read.
   const ways: Array<() => Promise<void>> = [
     async () => { disk.text = mine },
     async () => { await d.shell($, 'make test', () => { disk.text = mine }) },
@@ -680,21 +715,77 @@ test('words that somebody else put into the plan are never written over', async 
       disk.text = mine
       await d.shell($, `sed -i 's/x/y/' ${PLAN}`, () => { disk.text = `${mine}ticked\n` })
     },
+    async () => {
+      disk.text = mine
+      await edit('2. two', '2. two, and more')
+      await d.shell($, `sed -i 's/x/y/' ${PLAN}`, () => { disk.text += 'ticked\n' })
+    },
+    async () => {
+      d.state.behind.Edit = () => { disk.text += "the owner's own words\n" }
+      await edit('2. two', '2. two, and more')
+    },
+    async () => { await d.shell($, `grep -c one ${PLAN}`, () => { disk.text = mine }) },
+    async () => {
+      disk.text = mine
+      await $.tool.call({ tool: 'Read', file_path: PLAN, offset: 1, limit: 1 })
+    },
   ]
   for (const way of ways) {
     d.state.known = disk.text
     await d.write($, STEPS)
     await way()
     d.state.calls = []
-    expect((await d.write($, '# new plan\n')).isError).toBe(true)
-    expect(disk.text.startsWith(mine)).toBe(true)
-    expect(d.state.calls).toEqual(['Write failed'])
+    expect(((await d.write($, '# new plan\n')).deny ?? '').includes('Somebody else changed it since you read it')).toBe(true)
+    expect(disk.text.includes("the owner's own words\n")).toBe(true)
+    expect(d.state.calls).toEqual([])
     // Once the session has read them, the plan is its own again.
     await $.tool.call({ tool: 'Read', file_path: PLAN })
     await d.shell($, `sed -i 's/x/y/' ${PLAN}`, () => { disk.text = DONE })
     await d.write($, '# new plan\n')
     expect(disk.text).toBe('# new plan\n')
   }
+})
+
+// 0.13.1. The second try stands on what the disk holds then: words from right behind the first one, or behind the mod's Read.
+test('words that come between the first try and the second are never written over', async ($, on) => {
+  const disk = { text: STEPS }
+  const d = desk(on, disk)
+  for (const call of ['Write failed', 'Read']) {
+    await $.tool.call({ tool: 'Read', file_path: PLAN })
+    await d.write($, STEPS)
+    await d.shell($, `sed -i 's/x/y/' ${PLAN}`, () => { disk.text = DONE })
+    d.state.behind[call] = () => { disk.text = `${DONE}the owner's own words\n` }
+    d.state.calls = []
+    const ran = await d.write($, '# new plan\n')
+    expect(ran.isError === true || ran.deny !== undefined).toBe(true)
+    // The session is told again, although Claude Code counts the mod's Read as the session's.
+    expect((await d.write($, '# new plan\n')).deny !== undefined).toBe(true)
+    expect(disk.text).toBe(`${DONE}the owner's own words\n`)
+    expect(d.state.calls).toEqual(call === 'Read' ? ['Write failed', 'Read'] : ['Write failed'])
+    expect(await d.ask($)).toContain('The last write of /plans/p.md failed')
+  }
+})
+
+test('another file with the name of the plan is not the plan', async ($, on) => {
+  const disk = { text: STEPS }
+  const d = desk(on, disk)
+  await d.write($, STEPS)
+  d.state.calls = []
+  const ran = await $.tool.call({ tool: 'Write', file_path: '/proj/docs/p.md', content: 'x' })
+  expect(ran.isError).toBe(true)
+  expect(d.state.calls).toEqual(['Write elsewhere failed'])
+  expect(await d.ask($)).toBe('')
+})
+
+test('writesPlan: a command that only reads the plan changes nothing in it', async () => {
+  const reads = ['cat /plans/p.md', 'grep -n "a|b > c" /plans/p.md | head -3', 'sed -n 1,5p /plans/p.md 2>/dev/null',
+    'cd /plans && wc -l p.md 2>&1', 'N=1 awk \'{ print }\' p.md > /tmp/x; echo ok', 'if grep -q x p.md; then echo yes; fi',
+    'for f in p.md; do head -1 $f; done', 'make test']
+  const writes = ["sed -i 's/a/b/' /plans/p.md", 'sed -Ei s/a/b/ p.md', 'python tick.py /plans/p.md', 'cat x > /plans/p.md',
+    'cat x >> "/plans/p.md"', 'cp x p.md', 'grep x p.md | tee p.md', 'cat p.md > "$X"', 'perl -pi -e s/a/b/ p.md',
+    'grep -q x p.md && sh tick.sh']
+  expect(reads.filter(command => writesPlan(command, PLAN))).toEqual([])
+  expect(writes.filter(command => !writesPlan(command, PLAN))).toEqual([])
 })
 
 // Both letters of 2026-12-30: a finished plan, a Write that failed and the approval in one message, and the owner said yes.

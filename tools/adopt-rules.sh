@@ -7,16 +7,17 @@
 # [rules] adopted lists them. Without (or `all`), every rule stays. The markers go either way. An empty
 # CLAUDE.md path (ONLY=tooling) leaves CLAUDE.md alone.
 set -eu
+say() { printf '%s\n' "$*"; } # not echo, which can turn a `\n` in a value into a line break (2.43.1)
 max=$(sed -n 's/^RULES_MAX=//p' "$(dirname "$0")/../templates/check-standard.sh")
 
 check() {
     for r in "$@"; do
         [ "$r" = all ] && continue
         case $r in
-            '' | *[!0-9]*) echo "adopt: RULES is rule numbers separated by spaces (RULES=\"2 4 16\"), not $r" >&2; exit 1 ;;
+            '' | *[!0-9]*) say "adopt: RULES is rule numbers separated by spaces (RULES=\"2 4 16\"), not $r" >&2; exit 1 ;;
         esac
         [ "$r" -ge 1 ] && [ "$r" -le "$max" ] \
-            || { echo "adopt: rule $r is not a rule of this standard (1 to $max)" >&2; exit 1; }
+            || { say "adopt: rule $r is not a rule of this standard (1 to $max)" >&2; exit 1; }
     done
 }
 
@@ -37,7 +38,7 @@ rules=
 if [ -n "$rules" ]; then
     while read -r a b why; do
         case " $rules" in *" $a "*) case " $rules" in *" $b "*) ;; *)
-            echo "adopt: note: rule $a leans on rule $b, which RULES leaves out: $why; add $b, or keep $a knowing it" ;;
+            say "adopt: note: rule $a leans on rule $b, which RULES leaves out: $why; add $b, or keep $a knowing it" ;;
         esac ;; esac
     done <<'EOF'
 5 15 its journal entry is for tier 2 and 3 changes, and the tiers are rule 15's
@@ -64,9 +65,9 @@ fi
 
 if [ -n "$rules" ]; then
     list=$(printf '%s' "$rules" | sed 's/ $//; s/ /, /g')
-    grep -q '^# adopted = "all"$' "$toml" || { echo "adopt: $toml has no '# adopted = \"all\"' line to set" >&2; exit 1; }
+    grep -q '^# adopted = "all"$' "$toml" || { say "adopt: $toml has no '# adopted = \"all\"' line to set" >&2; exit 1; }
     # No sed -i: BSD sed reads the script as a backup suffix (2.31.0, an adopter on macOS); cat keeps the inode.
     sed "s/^# adopted = \"all\"\$/adopted = [$list]/" "$toml" > "$n" && cat "$n" > "$toml"
-    grep -q '^adopted = \[' "$toml" || { echo "adopt: the adopted list was not written to $toml" >&2; exit 1; }
-    echo "adopt: rules $list adopted: CLAUDE.md keeps their lines, docs/rules.md their text, $toml lists them"
+    grep -q '^adopted = \[' "$toml" || { say "adopt: the adopted list was not written to $toml" >&2; exit 1; }
+    say "adopt: rules $list adopted: CLAUDE.md keeps their lines, docs/rules.md their text, $toml lists them"
 fi

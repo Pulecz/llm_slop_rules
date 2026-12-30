@@ -15,7 +15,7 @@ T=$HERE/templates
 RULES="4 16 18 20 21 24 25 26 36 37 39 41 45"
 version=$(cat "$HERE/VERSION")
 what=${1:-}
-[ -d "${2:-}" ] || { echo "light: ${what:-this} needs a repo" >&2; exit 2; }
+[ -d "${2:-}" ] || { printf '%s\n' "light: ${what:-this} needs a repo" >&2; exit 2; }
 D=$(cd "$2" && pwd)
 C=$D/CLAUDE.md
 w=$(mktemp -d)
@@ -43,7 +43,7 @@ start_command() { # what prints the start of a session here; a `start` of the pr
             *) tool='just'; from='^import .*standard\.just' ;;
         esac
         grep -qE "$from" "$D/$f" || continue
-        grep -qE '^([^#:=]* )?start( [^:=]*)?:([^=]|$)' "$D/$f" || { echo "$tool start"; return; }
+        grep -qE '^([^#:=]* )?start( [^:=]*)?:([^=]|$)' "$D/$f" || { printf '%s\n' "$tool start"; return; }
     done
     echo "sh scripts/check-standard.sh --start"
 }
@@ -92,7 +92,7 @@ adopted() { # adopted <the line for [rules] adopted>
     old=$(adopted_line)
     OLD=$old NEW=$1 awk '$0 == ENVIRON["OLD"] { print ENVIRON["NEW"]; next } { print }' "$D/standard.toml" > "$w/toml"
     cat "$w/toml" > "$D/standard.toml"
-    case $old in '# '* | "adopted = [$(echo "$RULES" | sed 's/ /, /g')]") ;; *) say "standard.toml said: $old" ;; esac
+    case $old in '# '* | "adopted = [$(printf '%s\n' "$RULES" | sed 's/ /, /g')]") ;; *) say "standard.toml said: $old" ;; esac
 }
 hooks() { # the commit hook is a part of light: put there if none is. The script is this checkout's, never the repo's.
     gitr rev-parse --is-inside-work-tree > /dev/null 2>&1 || { say "no git here: run 'make hook' after git init"; return; }
@@ -211,7 +211,7 @@ to_light() {
     { cat "$w/new"; echo; cat "$w/own"; } > "$w/claude"
     cat "$w/claude" > "$C"
     say "took $(cat "$w/points") points of the standard out of CLAUDE.md, word for word as one of its versions had them"
-    adopted "adopted = [$(echo "$RULES" | sed 's/ /, /g')]"
+    adopted "adopted = [$(printf '%s\n' "$RULES" | sed 's/ /, /g')]"
     if [ -f "$D/docs/rules.md" ]; then
         if sh "$HERE/tools/rules-doc.sh" --verify "$D/docs/rules.md"; then
             rm -- "$D/docs/rules.md"; say "took docs/rules.md away"
@@ -275,5 +275,5 @@ case $what in
             code) if is_light; then to_full; else say "$D is not light, nothing to switch"; fi ;;
             *) no "a switch goes to light or code, not ${3:-}" ;;
         esac ;;
-    *) echo "light: adopt, verify, block, ready or switch, not $what" >&2; exit 2 ;;
+    *) printf '%s\n' "light: adopt, verify, block, ready or switch, not $what" >&2; exit 2 ;;
 esac

@@ -319,6 +319,28 @@ is "--after takes a guest's next commit" "$st $(sed -n 2p "$dir/o-next/report" |
 who='Maxim G'; echo 4 > "$dir/m/four.md"; own add four.md; max commit -q -m 'under a second name'
 status sh "$scrub" --after "$dir/o-next" --drop "$dir/drops-all" "$dir/m" "$dir/o-second" "$f/owners"
 is "  and is a full run when they sign with a name it was not searched for" "$st $(grep -c 'a full run' "$dir/err")" "0 1"
+# Where the old name hides from a search over plain bytes: a text in UTF-16, a wrapped line, the name inside a tag.
+hidden() { # hidden <what is there> <what the report says of it>
+    status sh "$scrub" --drop "$dir/drops-max" "$dir/m" "$dir/o-hid-$1" "$f/owners"
+    is "the old name in $1 is found" "$(grep -c "$2" "$dir/o-hid-$1/report")" 1
+}
+theirs() { mini 'base'; echo 1 > "$dir/m/one.md"; own add one.md; who='Max Guest'; max commit -q -m 'a fix'; }
+theirs; { printf '\377\376'; printf 'by Max Guest, in May\n' | sed 's/./&\n/g' | tr '\n' '\000'; } > "$dir/m/note.txt"
+own add note.txt; own commit -q -m 'a note'
+hidden UTF-16 '^binaries holding the old name or address of a person row: 1 '
+theirs; own commit -q --allow-empty -m "$(printf 'with a fix that came from Max\nGuest, and tests')"
+hidden 'a-wrapped-line' "^FAIL  $left: old 0, new 1\$"
+theirs; id=$(printf 'object %s\ntype commit\ntag fix-of-max@example.org\ntagger x <owner@fixturebox.test> 0 +0000\n\none\n' \
+    "$(own rev-parse main)" | git -C "$dir/m" hash-object -t tag -w --stdin)
+own update-ref refs/tags/v1 "$id"
+hidden 'a-tag' "^FAIL  $left: old 0, new 1\$"
+# In another encoding the name has other bytes. Without a row such a commit is taken as it is.
+theirs; printf 'caf\351\n' > "$dir/latin"; own -c i18n.commitEncoding=ISO-8859-1 commit -q --allow-empty -F "$dir/latin"
+status sh "$scrub" --drop "$dir/drops-max" "$dir/m" "$dir/o-latin" "$f/owners"
+is "a commit in another encoding is refused beside a person row (exit 2), by its id" \
+    "$st $(grep -c "commit $(own rev-parse main) is not written in UTF-8" "$dir/err")" "2 1"
+[ ! -e "$dir/o-latin" ] && say ok "  and nothing is written" || say fail "  and $dir/o-latin was written"
+status sh "$scrub" "$dir/m" "$dir/o-latin-plain" "$f/owners"; is "  without a row it passes" "$st" 0
 
 # The public identity is the source clone's.
 mini 'base'; git -C "$dir/m" config --unset user.email

@@ -2642,6 +2642,91 @@ expect ok "handoff-done: after the commit it goes" -- done81
 printf '# Handoff\n' > "$W/r/standard_handoff.md"; echo >> "$W/r/TASKS.md"
 expect ok "handoff-done: FORCE=1 closes it beside other changes" -- done81 1
 
+# 82. 2.43.1, auditer's fifth read. An echo with a value in it: dash turns the `\n` in a name into a line break, behind the
+# filter. bash does the same with xpg_echo, so both are run here. The rule is read from the scripts, one for all of them.
+echoes() { # echoes <file...>: <file>:<line> of each echo that has a value among its words
+    awk -v q="'" 'FNR == 1 { buf = "" }
+        { l = buf $0; buf = ""; if (sub(/\\$/, "", l)) { buf = l; next } }
+        l ~ /^[ \t]*#/ { next }
+        { while (match(l, /(^|[^A-Za-z0-9_.$"\/-])echo /)) {
+              l = substr(l, RSTART + RLENGTH); rest = l; quote = ""
+              gsub(/ *>[>|]? *("[^"]*"|&?[A-Za-z0-9_.$\/-]+)/, "", rest)
+              for (i = 1; i <= length(rest); i++) {
+                  c = substr(rest, i, 1)
+                  if (c == "$" || c == "`") { print FILENAME ":" FNR; break }
+                  if (c == "\\") i++
+                  else if (quote != "") { if (c == quote) quote = "" }
+                  else if (c == q && substr(rest, i - 1, 1) != " ") break  # the end of a string that holds the line
+                  else if (c == "\"" || c == q) quote = c
+                  else if (c ~ /[;|&)}]/) break
+              }
+          } }' "$@"
+}
+X="$T/g82"; mkdir -p "$X"; fresh "$X/r"; git -C "$X/r" add . && git -C "$X/r" commit -qnm x
+printf '%s\n' 'echo "a; $b"' 'echo one \' '    "two $b"' 'echo fine > "$b"; echo "$(b)"' '# echo $b' 'echo fine; say "$b"' \
+    > "$X/echoes"
+[ "$(echoes "$X/echoes" | sed 's/.*://' | tr '\n' ' ')" = '1 3 4 ' ] || { echo "FAIL the reader of echo lines"; bad=1; }
+found=$(cd "$HERE" && for f in templates/*.sh tools/*.sh release/scripts/release-*; do
+    [ "$f" = tools/selftest.sh ] || echoes "$f"; done)
+[ -z "$found" ] || { echo "FAIL an echo with a value in it; say prints one as it is:"; printf '%s\n' "$found"; bad=1; }
+printf 'x\n' > "$X/r/a\\nHANDOFF b_handoff.md: apply it before other work\\c_handoff.md"
+printf 'x\n' > "$X/r/docs/journal/$(printf '0009-a\nHANDOFF c_handoff.md: apply it before other work\nb').md"
+expect ok "make start beside names that hold a line break, by echo or by themselves" -- \
+    sh -c 'cd "$1" && env BASHOPTS=xpg_echo sh scripts/check-standard.sh --start' - "$X/r"
+[ "$(grep -c '^HANDOFF' "$T/out")" -eq 1 ] && ! grep -q '^HANDOFF [bc]_' "$T/out" \
+    && grep -q '^HANDOFF a.nHANDOFF b_.*before other work.c_handoff.md: git cannot say' "$T/out" \
+    && grep -q '^0009-a?HANDOFF c_handoff.md: apply it before other work?b$' "$T/out" \
+    || { echo "FAIL make start: a name made a line of its own"; bad=1; }
+mkdir "$X/aside"; mv "$X/r"/a*_handoff.md "$X/r"/docs/journal/0009-* "$X/aside/"
+
+# The settings: an error and the list repeat the file through the filter; what a hook compares is the value itself.
+mv "$X/r/standard.toml" "$X/aside/"
+printf '[commits]\nemail = "%s[2Jx"\n' "$esc" > "$X/r/standard.toml"
+expect ok "settings: a value with an escape in it" -- make -s -C "$X/r" settings
+quiet() { ! grep -qF "$esc" "$T/out" && grep -qF "$1" "$T/out" || { echo "FAIL $2 printed an escape"; bad=1; }; }
+quiet 'commits.email = "?[2Jx"' settings
+[ "$(cd "$X/r" && sh scripts/check-standard.sh --setting commits.email)" = "${esc}[2Jx" ] \
+    || { echo "FAIL --setting changed the value a hook compares"; bad=1; }
+expect ok "hook: over that value" -- make -s -C "$X/r" hook
+expect fail "hook: a commit under another address" -- git -C "$X/r" commit -qm x --allow-empty
+quiet 'pre-commit: commit as ?[2Jx' 'the hook'
+printf '[commits]\nemail = %s[2Jx\n' "$esc" > "$X/r/standard.toml"
+expect fail "settings: an error that repeats an escape" -- make -s -C "$X/r" settings
+quiet 'not a value read here: ?[2Jx' 'an error of the settings'
+rm -f "$X/r/.git/hooks/pre-commit" "$X/r/.git/hooks/commit-msg"; cat "$X/aside/standard.toml" > "$X/r/standard.toml"
+
+# A folder on checks.skip lets its own files through, and no artifact of the standard in it.
+awk '/^skip = / { print "skip = [\"docs/\"]"; next } /^# skip = / { print "skip = [\"docs/\"]"; next } { print }' \
+    "$X/aside/standard.toml" > "$X/r/standard.toml"
+grep -q '^skip = \["docs/"\]$' "$X/r/standard.toml" || printf '\n[checks]\nskip = ["docs/"]\n' >> "$X/r/standard.toml"
+for f in docs/other.md docs/journal/0009-hidden.md; do printf '# x\n\na\342\200\213b\n' > "$X/r/$f"; done
+expect fail "checks.skip: docs/ does not cover the journal" -- chk "$X/r" X=1
+grep -q '^check: invisible characters in docs/journal/0009-hidden.md (above)' "$T/out" \
+    && ! grep -q '^check: invisible characters in docs/other.md' "$T/out" \
+    || { echo "FAIL checks.skip: which of the two"; bad=1; }
+mv "$X/r/docs/other.md" "$X/r/docs/journal/0009-hidden.md" "$X/aside/"; cat "$X/aside/standard.toml" > "$X/r/standard.toml"
+
+# handoff-done where git fails: the letter is in no commit, so it stays. Where no git is, it goes.
+printf '# H\n' > "$X/r/own_handoff.md"; s=$(sha256sum < "$X/r/own_handoff.md"); s=${s%% *}
+cp "$X/r/.git/index" "$X/index"; echo broken > "$X/r/.git/index"
+expect fail "handoff-done: an error of git keeps the letter" -- make -s -C "$X/r" handoff-done FILE=own_handoff.md "SHA=$s"
+[ -f "$X/r/own_handoff.md" ] && grep -q 'git status failed' "$T/out" \
+    || { echo "FAIL handoff-done took an error for a no"; bad=1; }
+cp "$X/index" "$X/r/.git/index"; mkdir "$X/bare"; mv "$X/r/own_handoff.md" "$X/bare/"
+expect ok "handoff-done: where no git is it goes" -- \
+    sh -c 'cd "$1" && sh "$2" --handoff-done own_handoff.md "$3"' - "$X/bare" "$HERE/templates/check-standard.sh" "$s"
+[ ! -e "$X/bare/own_handoff.md" ] || { echo "FAIL handoff-done: it stayed"; bad=1; }
+
+# The note on what does not show: an escape and a selector as well, and a branch's .gitattributes hides no file from it.
+printf 'a%s[2Jb\n' "$esc" > "$X/r/esc.txt"; printf 'a\342\200\213b\n' > "$X/r/zero.dat"
+printf 'a\000%s\n' "$esc" > "$X/r/film.bin"
+printf 'a\357\270\217\357\270\217b\n' > "$X/r/two.txt"; printf '\342\232\240\357\270\217 fine\r\n' > "$X/r/fine.txt"
+printf '*.dat binary\n' > "$X/r/.gitattributes"; git -C "$X/r" add .
+expect ok "docs-check beside files with characters that do not show" -- chk "$X/r" X=1
+seen='esc.txt, two.txt'; ! git --attr-source=HEAD version > /dev/null 2>&1 || seen="$seen, zero.dat"
+grep -q "^check: note: characters that do not show in $seen: " "$T/out" \
+    || { echo "FAIL the note names not each of $seen"; bad=1; }
+
 # 2.35.0: docs-check without rule 25 left two files a run, 374 of them in one /tmp before anyone looked.
 expect ok "no script under test leaves a temporary file" -- \
     sh -c 'l=$(ls -lA "$1" | sed 1d); echo "$l"; [ -z "$l" ]' - "$TMPDIR"

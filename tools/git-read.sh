@@ -7,6 +7,7 @@
 # off here. A fifth cannot be: a filter or a diff driver has a name of the repo's choice. So only commands that start
 # none are let through (2.40.0), and `status` and `diff` are not among them.
 # Every tool that looks into the repos under PLAYGROUND calls git through this file alone.
+say() { printf '%s\n' "$*"; } # not echo, which can turn a `\n` in a value into a line break (2.43.1)
 state=option
 for a in "$@"; do
     shift; set -- "$@" "$a"
@@ -14,7 +15,7 @@ for a in "$@"; do
         option-C) state=value ;;
         optionlog) state=past; set -- "$@" --no-ext-diff --no-textconv ;;
         optionrev-parse | optionrev-list | optionls-files | optiongrep) state=past ;;
-        option*) echo "git-read: $a: only rev-parse, rev-list, log, ls-files and grep are let through" >&2; exit 2 ;;
+        option*) say "git-read: $a: only rev-parse, rev-list, log, ls-files and grep are let through" >&2; exit 2 ;;
         value*) state=option ;;
     esac
 done

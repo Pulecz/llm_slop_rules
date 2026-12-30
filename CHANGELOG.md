@@ -3,6 +3,24 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.43.1] - 2026-12-30
+### Security
+Found by auditer (published as fuguhiki) in its fifth look, eleven causes, each with a test. Nothing else is in this version.
+- The plan-progress mod: a line that you write into the plan while an agent works on it is never written over. After a tick of
+  the agent it counted as read. Now the agent has to read the whole plan before it can write it again.
+- `make start`: a line break in a file's name could begin a line that looks like ours, also when Debian's `sh` made it out of
+  the characters `\n`. No script here has an `echo` with a value in it any more, and the self-test looks for the next one.
+- `make settings` and the git hook print what a `standard.toml` holds without the characters that steer a terminal.
+- A folder on `[checks] skip` no longer hides the journal, a spike or another file of the standard in it.
+- `make handoff-done` keeps the letter when git gives no answer.
+- The note on characters that do not show knows more of them, and a branch cannot keep a file from it with `.gitattributes`.
+- `scrub-history`: the old name of a `person` row is found in UTF-16, over a wrapped line and inside a tag, and a commit in
+  another encoding than UTF-8 stops the run.
+### Asked of adopters
+- A git hook written by hand: take the lines of `hook_text` in `scripts/check-standard.sh` again. `make upgrade` renews its own.
+- With a folder on `[checks] skip`: docs-check may name lines in the journal there now.
+- With the plan-progress mod: start Claude Code again after the upgrade.
+
 ## [2.43.0] - 2026-12-30
 The first version that somebody else set up on a fresh computer, and what they met is repaired.
 ### Security

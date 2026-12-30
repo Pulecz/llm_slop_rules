@@ -8,6 +8,7 @@
 # standard.toml's `adopted = [..]` does not list dropped (none listed: every rule), and a last line
 # `<!-- sum: <sha256 of the lines above> -->` that `make upgrade` checks before it rewrites the file.
 set -eu
+say() { printf '%s\n' "$*"; } # not echo, which can turn a `\n` in a value into a line break (2.43.1)
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 sumof() { sha256sum | cut -d' ' -f1; }
 
@@ -24,7 +25,7 @@ fi
 out=$1
 profile=$2
 toml=$3
-case $profile in code | research) ;; *) echo "rules-doc: profile is code or research, not $profile" >&2; exit 2 ;; esac
+case $profile in code | research) ;; *) say "rules-doc: profile is code or research, not $profile" >&2; exit 2 ;; esac
 rules=
 [ ! -f "$toml" ] || rules=$(sed -n 's/^adopted *= *\[\(.*\)\].*/\1/p' "$toml" | tr ',' ' ' | tr -s ' ')
 # An opt-in rule (2.33.0, D-025: its block inside `<!-- optin -->`) is written only when `[rules] opt_in` lists it,
@@ -34,7 +35,7 @@ optin=
     | tr ',' ' ' | tr -s ' ')
 keep=1
 [ "$profile" = code ] || keep=0
-[ ! -L "$out" ] || { echo "rules-doc: $out is a link; the file is written there, never through one" >&2; exit 1; }
+[ ! -L "$out" ] || { say "rules-doc: $out is a link; the file is written there, never through one" >&2; exit 1; }
 mkdir -p "$(dirname "$out")"
 n=$(mktemp) # never a fixed name beside the file: a link can stand at one (2.39.0)
 trap 'rm -f "$n"' EXIT

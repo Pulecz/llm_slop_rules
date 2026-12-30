@@ -8,6 +8,7 @@
 # belongs, and a file where its folder belongs: `cp` wrote into such a folder and the upgrade said all was well (2.41.0,
 # auditer's review). Exit 1 when there is one.
 set -eu
+say() { printf '%s\n' "$*"; } # not echo, which can turn a `\n` in a value into a line break (2.43.1)
 who=$1
 root=$(cd "$2" && pwd -P)
 shift 2
@@ -26,7 +27,7 @@ for p in "$@"; do
             if [ "$f" = "$root/$p" ]; then [ ! -f "$f" ] || continue; why='is no file, and one belongs there'
             else [ ! -d "$f" ] || continue; why='is no folder, and one belongs there'; fi ;;
     esac
-    echo "$who: refusing: ${f#"$root"/} $why; look at it, and take it away first" | sh "$(dirname "$0")/plain.sh" >&2
+    say "$who: refusing: ${f#"$root"/} $why; look at it, and take it away first" | sh "$(dirname "$0")/plain.sh" >&2
     bad=1
 done
 exit "$bad"

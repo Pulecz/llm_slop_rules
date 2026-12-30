@@ -82,6 +82,26 @@ fn utf16(data: &[u8], unit: fn([u8; 2]) -> u16) -> Vec<u8> {
     char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect::<String>().into_bytes()
 }
 
+/// Texts in UTF-16 inside a file that is none: from an even byte or an odd one, in either order. Nothing where none are.
+fn parts(data: &[u8]) -> impl Iterator<Item = Vec<u8>> {
+    let from_bytes: [fn([u8; 2]) -> u16; 2] = [u16::from_le_bytes, u16::from_be_bytes];
+    let ways = if re!(r"(?:[\t\n\r -~]\x00){3}").is_match(data) { &from_bytes[..] } else { &[] };
+    let ways: Vec<_> = ways.iter().flat_map(|unit| [(*unit, 0), (*unit, 1)]).collect();
+    ways.into_iter().map(|(unit, from)| utf16(data.get(from..).unwrap_or_default(), unit))
+}
+
+/// Does a file hold what the pattern finds, in any of the readings `Names::scan_file` has?
+pub fn holds(pattern: &Regex, data: &[u8]) -> bool {
+    if pattern.is_match(data) {
+        return true;
+    }
+    match readable(data) {
+        _ if !data.contains(&0) => false,
+        Some(text) => pattern.is_match(&text),
+        None => parts(data).any(|text| pattern.is_match(&text)),
+    }
+}
+
 pub fn is_word(byte: Option<&u8>) -> bool {
     byte.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
 }
@@ -279,22 +299,18 @@ impl Names {
             return;
         }
         self.scan_runs(data, &mut take);
-        // A program or a database keeps its texts in UTF-16, from an even byte or an odd one. The four readings overlap
-        // and count their lines apart, so each class counts once, where it was seen first.
-        if re!(r"(?:[\t\n\r -~]\x00){3}").is_match(data) {
-            let mut seen: BTreeMap<String, usize> = BTreeMap::new();
-            for unit in [u16::from_le_bytes, u16::from_be_bytes] {
-                for from in [0, 1] {
-                    self.scan_runs(&utf16(data.get(from..).unwrap_or_default(), unit), &mut |number, hits: Vec<&str>| {
-                        for class in hits {
-                            let first = seen.entry(class.to_string()).or_insert(number);
-                            *first = number.min(*first);
-                        }
-                    });
+        // A program or a database keeps its texts in UTF-16. The four readings overlap and count their lines apart, so each
+        // class counts once, where it was seen first.
+        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+        for text in parts(data) {
+            self.scan_runs(&text, &mut |number, hits: Vec<&str>| {
+                for class in hits {
+                    let first = seen.entry(class.to_string()).or_insert(number);
+                    *first = number.min(*first);
                 }
-            }
-            seen.iter().for_each(|(class, number)| take(*number, vec![class]));
+            });
         }
+        seen.iter().for_each(|(class, number)| take(*number, vec![class]));
     }
 
     /// Each run of readable characters that holds a hit, with the number of its line.
@@ -504,6 +520,8 @@ mod tests {
         ] {
             let mut found = Vec::new();
             names().scan_file(&data, |_, hits| found.push(format!("1 {}", hits.join(" "))));
+            let pattern = compile("secret plan").expect("a pattern");
+            assert_eq!(super::holds(&pattern, &data), data.len() < 100 || seen.contains("token:1"), "holds: {what}");
             let at = |number: &str| seen.replacen(number, "1", 1);
             assert_eq!(found.join(", "), if seen.starts_with('2') { at("2") } else { seen.to_string() }, "{what}");
         }

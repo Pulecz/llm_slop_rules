@@ -6,6 +6,7 @@ is in the private standard; this journal starts with the public cut.
 ## Index (newest first)
 | #    | date       | title | commits | decisions |
 |------|------------|-------|---------|-----------|
+| 0018 | 2026-12-30 | The nineteenth cut, 2.43.1: eleven causes from a fifth look, before the first push | this | - |
 | 0017 | 2026-12-30 | The eighteenth cut, 2.43.0: what a first user met on a fresh computer, plans written the first time, a contributor under another name | this | D-045 |
 | 0016 | 2026-12-25 | The seventeenth cut, 2.42.0: a fourth review's 12 points, quotes and checks nobody asked for, the way to light | this | D-042 |
 | 0015 | 2026-12-25 | The sixteenth cut, 2.41.0: a third review's 15 findings closed, one place for issues, a row for each contributor | this | D-039, D-040 |

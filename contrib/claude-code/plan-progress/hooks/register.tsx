@@ -369,8 +369,32 @@ export const failed = (ran: Answer): boolean => ran.deny !== undefined || ran.is
 export const isStale = (ran: Answer): boolean =>
   failed(ran) && `${ran.deny ?? ''}${ran.text ?? ''}`.includes('modified since read')
 
-// The command names the plan's file, so a change that comes with it is the session's.
-export const namesPlan = (command: string, plan: string): boolean => command.includes(plan.split('/').pop() ?? plan)
+// Commands that read. One that is not in the list may write: a change that comes with it is taken for the session's.
+const READERS = new Set(('[ awk basename cat cd cksum cmp column cut date diff dirname du echo egrep false fgrep file fold ' +
+  'for git grep head jq less ls md5sum more nl od printf pwd realpath rg sed sha256sum shasum sleep sort stat tail test tr ' +
+  'true uniq wc xxd').split(' '))
+const SHELL_WORD = /^(?:\w+=.*|\$|!|if|then|elif|else|fi|while|until|do|done|time|command)$/
+
+// The command names the plan's file and can write it, so a change that comes with it is the session's. One that only reads it
+// changed nothing: what is new on the disk after it somebody else wrote (0.13.1, auditer's review). A `sed -i`, a `>` into the
+// plan or into what cannot be read from here, and every program the list does not hold can write.
+export const writesPlan = (command: string, plan: string): boolean => {
+  const base = plan.split('/').pop() ?? plan
+  if (!command.includes(base)) return false
+  const bare = command.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, 'Q').replace(/\d*>&\d/g, ' ')
+  if ([...bare.matchAll(/>+\|?\s*(\S*)/g)].some(m => m[1].includes(base) || /[Q$]|^$/.test(m[1]))) return true
+  return bare.split(/[;|&\n(){}`]+/).some(part => {
+    const words = part.trim().split(/\s+/).filter(w => !SHELL_WORD.test(w))
+    const name = (words[0] ?? '').split('/').pop() ?? ''
+    if (name === '') return false
+    return !READERS.has(name) || (name === 'sed' && words.some(w => /^(?:-[a-zA-Z]*i|--in-place)/.test(w)))
+  })
+}
+
+// What a session is told whose Write would go over somebody else's words.
+export const foreignText = (path: string): string =>
+  `plan-progress: ${path} was not written. Somebody else changed it since you read it, the owner most likely. Read the whole ` +
+  'file, keep what they wrote, then write it again.'
 
 // Why the owner is not asked to approve what lies on the disk, or null. The third reason is given once: a plan may be meant
 // as it is.
@@ -557,6 +581,7 @@ const refresh = async ($: Engine): Promise<string | null> => {
   }
 }
 
+// Whose tick is counted: any file of the plan's name, for the path can be written in more than one way.
 const isPlanPath = (filePath: string | undefined, target: string | null): boolean =>
   !!filePath && !!target && (filePath === target || filePath.endsWith(`/${target.split('/').pop()}`))
 
@@ -574,10 +599,10 @@ const textOf = async ($: Engine, path: string): Promise<string | null> => {
   }
 }
 
-// The plan's path when this file is the plan, else null.
+// The plan's path when this file is the plan itself, else null: another file of that name is none of it (0.13.1).
 const asPlan = async ($: Engine, filePath: string | undefined): Promise<string | null> => {
   const plan = await planFile($)
-  return isPlanPath(filePath, plan) ? plan : null
+  return filePath === plan ? plan : null
 }
 
 // Before a call: a text that is not the one the session left there is somebody else's.
@@ -588,25 +613,31 @@ const lookForOthers = async ($: Engine, plan: string): Promise<void> => {
   if (text !== null && text !== last) await update($, isForeign, () => true)
 }
 
-// After a good Read, Edit or Write: the session knows what stands there.
-const markSeen = async ($: Engine, plan: string): Promise<void> => {
+// After a good Read of the whole file: the session knows what stands there. Only this clears somebody else's words.
+const markRead = async ($: Engine, plan: string): Promise<void> => {
   const text = await textOf($, plan)
   await update($, seen, () => text)
   await update($, isForeign, () => false)
 }
 
-// The session's own change of the plan by another way than Edit and Write: a shell command, the Checkpoint block.
+// After a shell command of the session that can write the plan: what it left there is the session's.
 const markOwn = async ($: Engine, plan: string): Promise<void> => {
   if ((await read($, seen)) === null) return
   const text = await textOf($, plan)
   await update($, seen, () => text)
 }
 
-const afterPlanWrite = async ($: Engine, plan: string, ran: Answer): Promise<void> => {
+// After an Edit or a Write. What the session knows is what it wrote itself, never what the disk holds then: a line of the
+// owner's counted as read after the next Edit, and a Write went over it (0.13.1, auditer's review).
+const afterPlanWrite = async ($: Engine, ran: Answer, wrote: (known: string | null) => string | null): Promise<void> => {
   const isBad = failed(ran)
   await update($, hasFailed, () => isBad)
-  if (!isBad) await markSeen($, plan)
+  if (isBad) return
+  const now = wrote(await read($, seen))
+  if (now !== null) await update($, seen, () => now)
 }
+
+const isWhole = (e: { offset?: number; limit?: number }): boolean => e.offset === undefined && e.limit === undefined
 
 // Before a plan-file Edit or Write: the refusal when it ticks unearned, else null. Counts the
 // call: a tick resets the count, any other call adds one.
@@ -645,12 +676,6 @@ export const gitRead = (...args: string[]): string[] =>
 const writeCheckpoint = async ($: Engine, compact: boolean): Promise<string> => {
   const path = await planFile($)
   if (!path) return 'plan-checkpoint: no plan file known (no plan-mode exit seen in this project yet)'
-  let text: string
-  try {
-    text = await $.fs.read(path)
-  } catch {
-    return `plan-checkpoint: cannot read ${path}`
-  }
   const date = new Date(await $.clock.now()).toISOString().slice(0, 16).replace('T', ' ')
   let commit: string | null = null
   try {
@@ -659,10 +684,13 @@ const writeCheckpoint = async ($: Engine, compact: boolean): Promise<string> => 
   } catch {
     commit = null
   }
-  const block = checkpointBlock(text, { date, commit })
   await lookForOthers($, path)
-  await $.fs.write(path, applyCheckpoint(text, block))
-  await markOwn($, path)
+  const text = await textOf($, path)
+  if (text === null) return `plan-checkpoint: cannot read ${path}`
+  const block = checkpointBlock(text, { date, commit })
+  const whole = applyCheckpoint(text, block)
+  await $.fs.write(path, whole)
+  if ((await read($, seen)) !== null) await update($, seen, () => whole)
   await update($, checkpointAt, () => date)
   await refresh($)
   let tail = ''
@@ -723,6 +751,17 @@ const hasNoCap = async ($: Engine): Promise<boolean> => {
   }
 }
 
+// A folder beside the project is the standard's only when it belongs to the user: beside a project in /tmp anybody can put one,
+// and the session is told to follow its README (0.13.1, auditer's review). `test -O` asks for the owner; an option was typed.
+const isTheirs = async ($: Engine, dir: string, option: unknown): Promise<boolean> => {
+  if (typeof option === 'string' && option.length > 0) return true
+  try {
+    return (await $.process.run(['test', '-O', dir])).exitCode === 0
+  } catch {
+    return false
+  }
+}
+
 // Read once per session start: the repo's stamp against the standard's VERSION, and the fleet
 // median from the template. Any read that fails leaves the line out (median: says so).
 const loadStandard = async ($: Engine, option: unknown): Promise<void> => {
@@ -733,8 +772,10 @@ const loadStandard = async ($: Engine, option: unknown): Promise<void> => {
     return
   }
   const dir = standardDirOf(root, option)
+  const isKnown = await isTheirs($, dir, option)
   try {
     await update($, median, () => null)
+    if (!isKnown) throw new Error('no folder of the user')
     const tpl = await $.fs.read(`${dir}/templates/CLAUDE.md`)
     const med = medianOf(tpl)
     await update($, median, () => med)
@@ -748,7 +789,7 @@ const loadStandard = async ($: Engine, option: unknown): Promise<void> => {
     if (stamp === null) return
     const none = await hasNoCap($)
     await update($, uncapped, () => none)
-    if (root.replace(/\/+$/, '') === dir) return
+    if (root.replace(/\/+$/, '') === dir || !isKnown) return
     const cur = (await $.fs.read(`${dir}/VERSION`)).trim()
     if (/^\d+\.\d+\.\d+$/.test(cur) && semverLt(stamp, cur)) {
       const text = behindText(stamp, cur, dir)
@@ -860,9 +901,13 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
     const refusal = await checkTick($, e.file_path, text => afterEdit(text, e.old_string, e.new_string, e.replace_all === true))
     if (refusal !== null) return { deny: refusal }
-    const ran = await next(e)
     const plan = await asPlan($, e.file_path)
-    if (plan !== null) await afterPlanWrite($, plan, ran)
+    if (plan !== null) await lookForOthers($, plan)
+    const ran = await next(e)
+    if (plan !== null) {
+      await afterPlanWrite($, ran, known =>
+        known === null ? null : afterEdit(known, e.old_string, e.new_string, e.replace_all === true))
+    }
     const note = await onWrite($, e.file_path)
     if (note === null || 'deny' in ran || ran.isError) return ran
     return { ...ran, context: [...(ran.context ?? []), note] }
@@ -872,11 +917,26 @@ export const register: Register = (on, options) => {
     if (refusal !== null) return { deny: refusal }
     const plan = await asPlan($, e.file_path)
     if (plan !== null) await lookForOthers($, plan)
-    let ran = await next(e)
-    if (plan !== null && isStale(ran) && (await read($, seen)) !== null && !(await read($, isForeign))) {
-      if (!failed(await $.tool.call({ tool: 'Read', file_path: e.file_path }))) ran = await next(e)
+    if (plan !== null && (await read($, isForeign))) {
+      await update($, hasFailed, () => true)
+      return { deny: foreignText(plan) }
     }
-    if (plan !== null) await afterPlanWrite($, plan, ran)
+    const known = plan === null ? null : await read($, seen)
+    let ran = await next(e)
+    // The second try, while the plan is what the session knows. The Read counts as the session's own with Claude Code, which
+    // then lets a Write through: so the disk is asked again behind it, and words that came in between are somebody else's.
+    if (plan !== null && known !== null && isStale(ran)) {
+      const isSame = async (): Promise<boolean> => (await textOf($, plan)) === known
+      if (!(await isSame())) await update($, isForeign, () => true)
+      else if (!failed(await $.tool.call({ tool: 'Read', file_path: plan }))) {
+        if (await isSame()) ran = await next(e)
+        else {
+          await update($, isForeign, () => true)
+          ran = { deny: foreignText(plan) }
+        }
+      }
+    }
+    if (plan !== null) await afterPlanWrite($, ran, () => e.content)
     const note = await onWrite($, e.file_path)
     if (note === null || 'deny' in ran || ran.isError) return ran
     return { ...ran, context: [...(ran.context ?? []), note] }
@@ -884,7 +944,7 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
     const ran = await next(e)
     const plan = await asPlan($, e.file_path)
-    if (plan !== null && !failed(ran)) await markSeen($, plan)
+    if (plan !== null && !failed(ran) && isWhole(e)) await markRead($, plan)
     await showStatus($)
     return ran
   }).catch(($, e, next) => next(e))
@@ -895,7 +955,7 @@ export const register: Register = (on, options) => {
     await update($, callsSinceTick, v => (v === null ? null : v + 1))
     const plan = await planFile($)
     if (plan !== null) await lookForOthers($, plan)
-    const isOwn = plan !== null && namesPlan(e.command, plan)
+    const isOwn = plan !== null && writesPlan(e.command, plan)
     const t0 = await nowMs($)
     let ran: Awaited<ReturnType<typeof next>>
     if (isOwn) await update($, touching, v => v + 1)

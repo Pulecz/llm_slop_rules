@@ -33,11 +33,12 @@
 # --out DIR (2.33.0): every listed repo's handoff rendered into DIR, named by its path, no repo
 # touched and no existing file consulted; prints the count, the median and the largest size.
 set -u
+say() { printf '%s\n' "$*"; } # not echo, which can turn a `\n` in a value into a line break (2.43.1)
 set -C
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 if [ "${1:-}" != --printed ]; then
     ended=$(mktemp) || exit 1
-    { sh "$0" --printed "$@" 2>&1; echo $? >| "$ended"; } | sh "$HERE/tools/plain.sh"
+    { sh "$0" --printed "$@" 2>&1; say $? >| "$ended"; } | sh "$HERE/tools/plain.sh"
     e=$(cat "$ended"); rm -f -- "$ended"; exit "${e:-1}"
 fi
 shift
@@ -131,7 +132,7 @@ while IFS="$TAB" read -r d kind why; do
             if [ "$(name_of "$kit/templates/CLAUDE.md")" != "$stamp" ] \
                     || [ "$(cat "$kit/VERSION" 2>/dev/null)" != "$CUR" ]; then
                 refused=$((refused + 1))
-                echo "handoff: refused $out: $d is stamped $stamp, and $kit is no copy of it at $CUR (STANDARD_OTHER_KIT)" >&2
+                say "handoff: refused $out: $d is stamped $stamp, and $kit is no copy of it at $CUR (STANDARD_OTHER_KIT)" >&2
                 continue
             fi
         fi
@@ -139,9 +140,9 @@ while IFS="$TAB" read -r d kind why; do
             light=$((light + 1))
             # `make` reads a `$` in it once more, and a double quote ends the recipe's (2.41.0, auditer's review).
             case $d in *[\$\`\"\\]*)
-                echo "handoff: light, no letter and no command for $d: \$, a backtick, \" or \\ in a folder's name; rename it"
+                say "handoff: light, no letter and no command for $d: \$, a backtick, \" or \\ in a folder's name; rename it"
                 continue ;; esac
-            echo "handoff: light, no letter; one command: make -C '$(realpath "$kit" | sed "s/'/'\\\\''/g")'" \
+            say "handoff: light, no letter; one command: make -C '$(realpath "$kit" | sed "s/'/'\\\\''/g")'" \
                 "upgrade DEST='$(printf '%s' "$d" | sed "s/'/'\\\\''/g")'"
             continue
         fi
@@ -149,7 +150,7 @@ while IFS="$TAB" read -r d kind why; do
     else kit=$HERE; v=adoption; tpl="$HERE/templates/handoff-adopt.md"; step=6; fi
     was=
     if [ -L "$out" ]; then
-        foreign=$((foreign + 1)); echo "handoff: $out is a link, left alone: a handoff is never written through one" >&2
+        foreign=$((foreign + 1)); say "handoff: $out is a link, left alone: a handoff is never written through one" >&2
         continue
     fi
     if [ -z "$outdir" ] && [ -e "$out" ]; then
@@ -158,19 +159,19 @@ while IFS="$TAB" read -r d kind why; do
             no) ;;
             yes)
                 foreign=$((foreign + 1))
-                echo "handoff: $out is tracked by git there, so it came with a commit: left alone, and not to be followed" >&2
+                say "handoff: $out is tracked by git there, so it came with a commit: left alone, and not to be followed" >&2
                 continue ;;
             *)
-                foreign=$((foreign + 1)); echo "handoff: git cannot say whether $out came with a commit: left alone" >&2
+                foreign=$((foreign + 1)); say "handoff: git cannot say whether $out came with a commit: left alone" >&2
                 continue ;;
         esac
         h=$(head -n 1 "$out")
         case "$h" in
-            "$HEAD1$v -> $CUR ("*) kept=$((kept + 1)); echo "handoff: $out is current, kept"; continue ;;
+            "$HEAD1$v -> $CUR ("*) kept=$((kept + 1)); say "handoff: $out is current, kept"; continue ;;
             "$HEAD1"*" -> "*)
                 if grep -q 'Written by `make handoff`' "$out"; then was=${h#"$HEAD1"}; was=${was% (*}
-                else foreign=$((foreign + 1)); echo "handoff: $out not written by this tool, left alone"; continue; fi ;;
-            *) foreign=$((foreign + 1)); echo "handoff: $out not written by this tool, left alone"; continue ;;
+                else foreign=$((foreign + 1)); say "handoff: $out not written by this tool, left alone"; continue; fi ;;
+            *) foreign=$((foreign + 1)); say "handoff: $out not written by this tool, left alone"; continue ;;
         esac
     fi
     class=pick
@@ -238,7 +239,7 @@ $asks" || changes="$changes nothing; the steps above are the whole upgrade."
         /^<CHANGES>$/ { print ENVIRON["CHANGES"]; next }
         { gsub(/<FROM>/, from); gsub(/<TO>/, to); gsub(/<STANDARD>/, here); gsub(/<DATE>/, date)
           gsub(/<BASE>/, base); gsub(/<LABEL>/, label); print }' \
-        "$tpl" >| "$new" || { echo "handoff: could not render for $d" >&2; continue; }
+        "$tpl" >| "$new" || { say "handoff: could not render for $d" >&2; continue; }
     what="$v -> $CUR; step $step: $class"; [ "$v" = adoption ] && what="adoption ($kind) -> $CUR; step $step: $class"
     if [ -n "$skip" ]; then
         sn=$(printf '%s\n' "$skip" | cut -f1 | tr '\n' ' ' | sed 's/ $//')
@@ -249,26 +250,26 @@ $asks" || changes="$changes nothing; the steps above are the whole upgrade."
     elif [ "$nrc" -ne 0 ]; then
         cat "$nerr" >&2
         refused=$((refused + 1))
-        echo "handoff: refused $out: the text names a relabelled project, label map line(s)" \
+        say "handoff: refused $out: the text names a relabelled project, label map line(s)" \
             "$(sed -n 's/^FAIL name:\([0-9]*\) .*/\1/p' "$hits" | sort -un | tr '\n' ' ')- write the label in CHANGELOG.md" >&2
         continue
     fi
     if [ -n "$outdir" ]; then
-        cat "$new" >| "$out" && wrote=$((wrote + 1)) && echo "handoff: rendered $out ($what)"
+        cat "$new" >| "$out" && wrote=$((wrote + 1)) && say "handoff: rendered $out ($what)"
         continue
     fi
     if [ "$dry" -eq 1 ]; then
         if [ -n "$was" ]; then refreshed=$((refreshed + 1))
-            echo "handoff: would rewrite $out (was $was, now $what)"
-        else wrote=$((wrote + 1)); echo "handoff: would write $out ($what)"; fi
+            say "handoff: would rewrite $out (was $was, now $what)"
+        else wrote=$((wrote + 1)); say "handoff: would write $out ($what)"; fi
         [ "$v" = adoption ] && adopt=$((adopt + 1))
         continue
     fi
     if [ -n "$was" ]; then
         cat "$new" >| "$out" && refreshed=$((refreshed + 1)) \
-            && echo "handoff: rewrote $out (was $was, now $what)" || continue
+            && say "handoff: rewrote $out (was $was, now $what)" || continue
     else
-        cat "$new" > "$out" && wrote=$((wrote + 1)) && echo "handoff: wrote $out ($what)" || continue
+        cat "$new" > "$out" && wrote=$((wrote + 1)) && say "handoff: wrote $out ($what)" || continue
     fi
     [ "$v" = adoption ] && adopt=$((adopt + 1))
 done < "$list"
@@ -280,7 +281,7 @@ if [ -n "$outdir" ]; then
             printf "handoff: rendered %d files into %s; median %d bytes, largest %d\n", n, d, m, s[NR] }'
 elif [ "$dry" -eq 1 ]; then verb="would write"
 else verb=wrote; fi
-[ -n "$outdir" ] || echo "handoff: $verb $wrote new, $refreshed rewritten (stale); kept $kept current, left $foreign alone;" \
+[ -n "$outdir" ] || say "handoff: $verb $wrote new, $refreshed rewritten (stale); kept $kept current, left $foreign alone;" \
     "$adopt of the written ones ask to adopt; $light light ones need the one command above"
-[ "$unread" -eq 0 ] || echo "handoff: names were not checked in $unread of them: $(tail -n 1 "$nerr")" >&2
-[ "$refused" -eq 0 ] || { echo "handoff: refused $refused (a relabelled name in the text)" >&2; exit 1; }
+[ "$unread" -eq 0 ] || say "handoff: names were not checked in $unread of them: $(tail -n 1 "$nerr")" >&2
+[ "$refused" -eq 0 ] || { say "handoff: refused $refused (a relabelled name in the text)" >&2; exit 1; }
