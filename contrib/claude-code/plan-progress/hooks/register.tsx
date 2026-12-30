@@ -597,11 +597,8 @@ const refresh = async ($: Engine): Promise<string | null> => {
 }
 
 // Whose tick is counted: any file of the plan's name, for the path can be written in more than one way.
-const isPlanPath = (filePath: string | undefined, target: string | null): boolean =>
-  !!filePath && !!target && (filePath === target || filePath.endsWith(`/${target.split('/').pop()}`))
-
 const onWrite = async ($: Engine, filePath: string | undefined): Promise<string | null> => {
-  if (isPlanPath(filePath, await planFile($))) return refresh($)
+  if ((await asPlan($, filePath)) !== null) return refresh($)
   await showStatus($)
   return null
 }
@@ -615,11 +612,13 @@ const textOf = async ($: Engine, path: string): Promise<string | null> => {
 }
 
 // The plan's path when this file is the plan itself, else null: another file of that name is none of it (0.13.1). The same
-// file can be written in another way, over a link or with `..` in it, and then no guard ran: `test` is asked (0.13.2).
-const asPlan = async ($: Engine, filePath: string | undefined): Promise<string | null> => {
+// file can be written in another way, over a link or with `..` in it, and then no guard ran: `test` is asked (0.13.2), and
+// before a change whatever the name is, since a link can have any. A Read is asked by the name first: it changes nothing, and
+// there are many (0.13.3, auditer's review).
+const asPlan = async ($: Engine, filePath: string | undefined, isRead = false): Promise<string | null> => {
   const plan = await planFile($)
   if (filePath === undefined || plan === null || filePath === plan) return filePath === plan ? plan : null
-  if (filePath.split('/').pop() !== plan.split('/').pop()) return null
+  if (isRead && filePath.split('/').pop() !== plan.split('/').pop()) return null
   try {
     return (await $.process.run(['test', filePath, '-ef', plan])).exitCode === 0 ? plan : null
   } catch {
@@ -677,10 +676,9 @@ const afterPlanWrite = async ($: Engine, ran: Answer, wrote: (known: string | nu
 
 // Before a plan-file Edit or Write: the refusal when it ticks unearned, else null. Counts the
 // call: a tick resets the count, any other call adds one.
-const checkTick = async ($: Engine, filePath: string | undefined, next: (text: string) => string | null):
+const checkTick = async ($: Engine, target: string | null, next: (text: string) => string | null):
   Promise<string | null> => {
-  const target = await planFile($)
-  if (!isPlanPath(filePath, target) || target === null) {
+  if (target === null) {
     await update($, callsSinceTick, v => (v === null ? null : v + 1))
     return null
   }
@@ -946,9 +944,9 @@ export const register: Register = (on, options) => {
   // Never in the way of an edit: a failure in the bookkeeping passes the call through. An
   // unearned tick is refused before it runs (0.8.0).
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
-    const refusal = await checkTick($, e.file_path, text => afterEdit(text, e.old_string, e.new_string, e.replace_all === true))
-    if (refusal !== null) return { deny: refusal }
     const plan = await asPlan($, e.file_path)
+    const refusal = await checkTick($, plan, text => afterEdit(text, e.old_string, e.new_string, e.replace_all === true))
+    if (refusal !== null) return { deny: refusal }
     if (plan !== null) await lookForOthers($, plan)
     const ran = await next(e)
     if (plan !== null) {
@@ -960,9 +958,9 @@ export const register: Register = (on, options) => {
     return { ...ran, context: [...(ran.context ?? []), note] }
   }).catch(($, e, next) => next(e))
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
-    const refusal = await checkTick($, e.file_path, () => e.content)
-    if (refusal !== null) return { deny: refusal }
     const plan = await asPlan($, e.file_path)
+    const refusal = await checkTick($, plan, () => e.content)
+    if (refusal !== null) return { deny: refusal }
     if (plan !== null) await lookForOthers($, plan)
     if (plan !== null && (await read($, isForeign))) {
       await update($, hasFailed, () => true)
@@ -989,7 +987,7 @@ export const register: Register = (on, options) => {
     return { ...ran, context: [...(ran.context ?? []), note] }
   }).catch(($, e, next) => next(e))
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
-    const plan = await asPlan($, e.file_path)
+    const plan = await asPlan($, e.file_path, true)
     const before = plan === null ? null : await textOf($, plan)
     if (plan !== null) await lookForOthers($, plan)
     const ran = await next(e)

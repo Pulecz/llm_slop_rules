@@ -844,6 +844,18 @@ test('the plan under another spelling of its path is the plan', async ($, on) =>
   expect(disk.text).toBe('# new plan\n')
 })
 
+test('a link to the plan has the guard of the plan, whatever its name is', async ($, on) => {
+  const disk = { text: STEPS }
+  const d = desk(on, disk)
+  const other = '/link/to/notes.txt'
+  d.state.spelled.push(other)
+  await d.write($, STEPS)
+  disk.text = `${STEPS}the owner's own words\n`
+  const ran = await $.tool.call({ tool: 'Write', file_path: other, content: '# new plan\n' })
+  expect((ran.deny ?? '').includes('Somebody else changed it')).toBe(true)
+  expect(disk.text.includes('the owner')).toBe(true)
+})
+
 test('another file with the name of the plan is not the plan', async ($, on) => {
   const disk = { text: STEPS }
   const d = desk(on, disk)

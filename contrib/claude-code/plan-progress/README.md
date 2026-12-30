@@ -61,6 +61,10 @@ gets `(early: <why>)` on its ticked line, which passes. The handoff asked to ref
 plan runs in one turn, so the call count stands for it. A tick by `sed -i` through Bash is seen only after it ran and is never
 refused: tick with Edit (rule 26).
 
+0.13.3. Two gaps in 0.13.2, found by the next review. A plan written over a link with another name had no guard; before each
+`Write` and `Edit` `test -ef` is asked now, whatever the name is. A folder beside the project is taken for the standard only
+when nobody else can write to it, a group included, or put another in its place from a folder above.
+
 0.13.2. Three gaps in 0.13.1, found by the next review. A `Read` counts by what came back: Claude Code gives the first page of a
 long file, and the rest counted as read. Pages read one after the other count together, and a session with a part missing is
 told where to go on. A plan whose path was written in another way (over a link, with `..`) had no guard; `test -ef` is asked
