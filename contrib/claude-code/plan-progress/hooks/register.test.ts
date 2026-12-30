@@ -273,10 +273,11 @@ test('a repo stamped behind the standard gets a system-prompt line at session st
   let owned = '/pg/llm_slop_rules'
   on('process.run', async ($, e) => {
     const argv = (e as { argv: readonly string[] }).argv
-    if (argv[0] === 'sh') return { value: { exitCode: 0, stdout: cap, stderr: '' } }
-    if (argv[0] === 'test') {
-      return { value: { exitCode: argv.join(' ') === `test -O ${owned}` ? 0 : 1, stdout: '', stderr: '' } }
+    // The folder is a word of its own to the shell, never a part of the script (0.13.2).
+    if (argv[0] === 'sh' && argv.length === 5 && argv[2].includes('-prune -type d -user')) {
+      return { value: { exitCode: argv[4] === owned && !argv[2].includes(owned) ? 0 : 1, stdout: '', stderr: '' } }
     }
+    if (argv[0] === 'sh') return { value: { exitCode: 0, stdout: cap, stderr: '' } }
     asked.push(argv.join(' '))
     return { value: { exitCode: 0, stdout: 'standard_handoff.md\n', stderr: '' } }
   })
@@ -614,7 +615,12 @@ const STALE = '<tool_use_error>File has been modified since read, either by the 
 const desk = (on: On, disk: { text: string }) => {
   const state = { known: disk.text as string | null, calls: [] as string[], answer: 'yes', status: '' as string | undefined,
     // What somebody else does right behind a call of that kind.
-    behind: {} as Record<string, (() => void) | undefined> }
+    behind: {} as Record<string, (() => void) | undefined>,
+    // The lines Claude Code gives of a file at once; 0 for an answer without text, "unchanged since the last read".
+    page: 1000,
+    // Other ways to write the plan's path.
+    spelled: [PLAN] }
+  const lines = (text: string): string[] => text.replace(/\n$/, '').split('\n')
   const behind = (call: string): void => {
     const does = state.behind[call]
     state.behind[call] = undefined
@@ -643,10 +649,20 @@ const desk = (on: On, disk: { text: string }) => {
     if (run !== null) run()
     return BASH_OK
   })
-  on('tool.call', { tool: 'Read' }, async () => {
-    const content = state.known = disk.text
+  on('tool.call', { tool: 'Read' }, async ($, e) => {
+    const { offset = 1, limit = state.page } = e as { offset?: number; limit?: number }
+    const all = lines(disk.text)
+    const part = all.slice(offset - 1, offset - 1 + Math.min(limit, state.page))
+    state.known = disk.text
     behind('Read')
-    return { result: { type: 'text', file: { filePath: PLAN, content, numLines: 1, startLine: 1, totalLines: 1 } } }
+    if (state.page === 0) return { result: { type: 'file_unchanged', file: { filePath: PLAN } } } as never
+    return { result: { type: 'text', file: { filePath: PLAN, content: part.join('\n'), numLines: part.length, startLine: offset,
+      totalLines: all.length } } }
+  })
+  on('process.run', async ($, e) => {
+    const [name, path, how] = (e as { argv: string[] }).argv
+    const isSame = name === 'test' && how === '-ef' && state.spelled.includes(path)
+    return { value: { exitCode: isSame ? 0 : 1, stdout: '', stderr: '' } } as never
   })
   // Claude Code lets an Edit through while the file is newer than what the session read, and knows the whole file then.
   on('tool.call', { tool: 'Edit' }, async ($, e) => {
@@ -656,7 +672,7 @@ const desk = (on: On, disk: { text: string }) => {
     return { result: { filePath: PLAN, oldString: old, newString: neu, originalFile: null, structuredPatch: [] } } as never
   })
   on('tool.call', { tool: 'Write' }, async ($, e) => {
-    if ((e as { file_path: string }).file_path !== PLAN) {
+    if (!state.spelled.includes((e as { file_path: string }).file_path)) {
       behind('Write elsewhere failed')
       return { result: STALE, isError: true, text: STALE } as never
     }
@@ -764,6 +780,68 @@ test('words that come between the first try and the second are never written ove
     expect(d.state.calls).toEqual(call === 'Read' ? ['Write failed', 'Read'] : ['Write failed'])
     expect(await d.ask($)).toContain('The last write of /plans/p.md failed')
   }
+})
+
+// 0.13.2, auditer's review: what came back counts, not what was asked for.
+test('a page of the plan is not the plan, and all its pages are', async ($, on) => {
+  const disk = { text: STEPS }
+  const d = desk(on, disk)
+  const mine = `${STEPS}one\ntwo\nthe owner's own words\n`
+  const see = async (more: { offset?: number; limit?: number } = {}): Promise<string> =>
+    ((await $.tool.call({ tool: 'Read', file_path: PLAN, ...more })).context ?? []).join(' ')
+  const isRefused = async (): Promise<boolean> => (await d.write($, '# new plan\n')).deny !== undefined
+  const begin = async (): Promise<void> => {
+    d.state.page = 1000
+    await see()
+    await d.write($, STEPS)
+    disk.text = mine
+  }
+  // A long file: its first page, a gap, then the rest in order.
+  await begin()
+  d.state.page = 2
+  expect(await see()).toContain('offset 3 and a limit')
+  expect(await isRefused()).toBe(true)
+  expect(await see({ offset: 5 })).toContain('offset 3 and a limit')
+  expect(await see({ offset: 3 })).toContain('offset 5 and a limit')
+  expect(await isRefused()).toBe(true)
+  expect(await see({ offset: 5 })).toBe('')
+  expect(await isRefused()).toBe(false)
+  // Pages of two texts are no whole.
+  await begin()
+  d.state.page = 3
+  await see()
+  disk.text = `another line\n${mine}`
+  expect(await see({ offset: 4 })).toContain('offset 1 and a limit')
+  expect(await isRefused()).toBe(true)
+  // An answer without text shows nothing, and says how to get at it.
+  await begin()
+  d.state.page = 0
+  expect(await see()).toContain('offset 1 and a limit')
+  expect(await isRefused()).toBe(true)
+  // The whole asked for by a limit is the whole.
+  await begin()
+  expect(await see({ offset: 1, limit: 500 })).toBe('')
+  expect(await isRefused()).toBe(false)
+  // Words that come while the Read runs: it gave the text from before them.
+  await begin()
+  d.state.behind.Read = () => { disk.text += 'and some more of them\n' }
+  await see()
+  expect(await isRefused()).toBe(true)
+  expect(disk.text).toBe(`${mine}and some more of them\n`)
+})
+
+test('the plan under another spelling of its path is the plan', async ($, on) => {
+  const disk = { text: STEPS }
+  const d = desk(on, disk)
+  const other = '/link/to/p.md'
+  d.state.spelled.push(other)
+  await d.write($, STEPS)
+  disk.text = `${STEPS}the owner's own words\n`
+  const ran = await $.tool.call({ tool: 'Write', file_path: other, content: '# new plan\n' })
+  expect((ran.deny ?? '').includes('Somebody else changed it')).toBe(true)
+  await $.tool.call({ tool: 'Read', file_path: other })
+  await $.tool.call({ tool: 'Write', file_path: other, content: '# new plan\n' })
+  expect(disk.text).toBe('# new plan\n')
 })
 
 test('another file with the name of the plan is not the plan', async ($, on) => {

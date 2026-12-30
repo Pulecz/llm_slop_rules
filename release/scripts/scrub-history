@@ -11,8 +11,8 @@
 #   report      counts per map row (labels, never names), then the checks
 #   rules       a hash of what the ids depend on, for --after
 # The same commits and the same lists always give the same new ids. --after names the out dir of an earlier run: when its
-# checks passed and the lists are the same, only the commits since are written and read back; else the run is a full one and
-# says why.
+# checks passed, the lists are the same and the same version of the kit made it (the file VERSION beside release/), only the
+# commits since are written and read back; else the run is a full one and says why.
 # The label map is PUBLIC_RELEASE_LABELS, or
 # ${XDG_CONFIG_HOME:-$HOME/.config}/public_release_standard/labels.tsv: `name<TAB>label<TAB>flag`
 # rows, `#` comments; a flag is empty, `ruled` or `stamp`, anything else refuses the run;
@@ -38,7 +38,10 @@
 #                             the new identity at the same instant in +0000. <new address> ends in .invalid, which is
 #                             nobody's, or is a GitHub noreply one with its number. The checks then look for the address
 #                             and each name it signed with in every text, path and signature: where one is left, a `line`
-#                             or `message` row takes it out. Which row belongs to whom is for you to keep, in private
+#                             or `message` row takes it out. Which row belongs to whom is for you to keep, in private.
+#                             The name is looked for as it was signed, in files in UTF-8, UTF-16 and Latin-1. A file in
+#                             another encoding, or with another spelling of the name, is yours to look at. A commit or tag
+#                             in another encoding, where the name cannot be looked for, refuses the run
 # There is no row for a tag's message: delete the tag in the source repo, and make it again with other words.
 # Every commit is kept, one left with no change too; a row that matches nothing fails a check.
 # Exit: 0 rewritten and every check ok; 1 a check failed (repo.git kept for a look); 2 input

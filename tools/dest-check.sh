@@ -20,7 +20,8 @@ for p in "$@"; do
     if [ ! -e "$f" ]; then real=nothing
     elif [ -d "$f" ]; then real=$(cd "$f" && pwd -P)
     else real=$(realpath "$f"); fi
-    why="is a link that leads to $real"
+    # The end of a link is a name from that repo: a line break in it began a line of its own here (2.43.2, auditer's review).
+    why="is a link that leads to $(printf '%s' "$real" | tr '\n' '?')"
     case $real in
         "$root"/.git | "$root"/.git/*) ;;
         "$root" | "$root"/*)

@@ -168,6 +168,17 @@ status sh "$scrub" --after "$dir/out" "$f/source" "$dir/o-owner" "$dir/one-owner
 is "  other owner addresses are other lists" "$st $(grep -c 'the lists, the identity' "$dir/err")" "0 1"
 status env HOME="$dir" sh "$scrub" --after "$dir/out" "$f/source" "$dir/o-home" "$f/owners" "$f/foreign"
 is "  another home directory too" "$st $(grep -c 'the lists, the identity' "$dir/err")" "0 1"
+# A PASS belongs to the version of the checks that gave it: another version of the kit, or none that says so, begins again.
+mkdir "$dir/kit"; ln -s "$(cd "$here/../.." && pwd)" "$dir/kit/release"; echo 1.0.0 > "$dir/kit/VERSION"
+kit() { status sh "$dir/kit/release/scripts/scrub-history" "$@" "$f/owners" "$f/foreign"; }
+kit "$f/source" "$dir/o-kit"; is "a run of version 1.0.0 of the kit" "$st" 0
+kit --after "$dir/o-kit" "$f/source" "$dir/o-kit-same"
+is "  the same version adds to it" "$st $(grep -c 'a full run' "$dir/err")" "0 0"
+echo 1.0.1 > "$dir/kit/VERSION"; kit --after "$dir/o-kit" "$f/source" "$dir/o-kit-next"
+is "  the next one does not" "$st $(grep -c 'a full run.*this program changed since' "$dir/err")" "0 1"
+mv "$dir/kit/VERSION" "$dir/kit/aside"; kit --after "$dir/o-kit" "$f/source" "$dir/o-kit-none"
+is "  nor one that does not say its version" "$st $(grep -c 'a full run.*no VERSION file' "$dir/err")" "0 1"
+cmp -s "$dir/o-kit-next/commit-map" "$dir/o-kit/commit-map" && say ok "  the ids are the same" || say fail "  the ids differ"
 status sh "$scrub" --after "$dir/o-miss" --drop "$dir/drops-miss" "$f/source" "$dir/o-bad" "$f/owners" "$f/foreign"
 is "an earlier result with a failed check: a full run, said" "$st $(cut -d: -f3 "$dir/err")" "1  a check of it failed"
 status sh "$scrub" --after "$dir/nowhere" "$f/source" "$dir/o-nowhere" "$f/owners"
@@ -341,6 +352,32 @@ is "a commit in another encoding is refused beside a person row (exit 2), by its
     "$st $(grep -c "commit $(own rev-parse main) is not written in UTF-8" "$dir/err")" "2 1"
 [ ! -e "$dir/o-latin" ] && say ok "  and nothing is written" || say fail "  and $dir/o-latin was written"
 status sh "$scrub" "$dir/m" "$dir/o-latin-plain" "$f/owners"; is "  without a row it passes" "$st" 0
+# An encoding that writes any name in ASCII bytes; bytes that are no UTF-8 and no header that says so; and both in a tag.
+refused() { # refused <commit|tag> <ref> <what it is>
+    status sh "$scrub" --drop "$dir/drops-max" "$dir/m" "$dir/o-ref" "$f/owners"
+    is "$3 is refused beside a person row (exit 2), by its id" "$st $(grep -c "$1 $(own rev-parse "$2") is not written in UTF-8" "$dir/err")" "2 1"
+    [ ! -e "$dir/o-ref" ] || say fail "  and $dir/o-ref was written"
+}
+made() { # made <commit|tag> <ref>: the object on stdin, under that ref
+    own update-ref "$2" "$(git -C "$dir/m" hash-object -t "$1" -w --literally --stdin)"
+}
+head_with() { own cat-file commit main | sed "/^\$/q" | sed "s/^\$/$1/"; }
+theirs; { head_with 'encoding ISO-2022-JP\n'; printf 'by \033$B%%^%%C%%/%%9\033(B\n'; } | made commit refs/heads/other
+refused commit refs/heads/other "a commit in ISO-2022-JP"
+theirs; { head_with ''; printf '\nby J\366rg\n'; } | made commit refs/heads/other
+refused commit refs/heads/other "a commit in Latin-1 that does not say so"
+for how in 'encoding UTF-7:J+APY-rg' ':J\366rg'; do
+    theirs; { printf 'object %s\ntype commit\ntag v1\ntagger x <owner@fixturebox.test> 0 +0000\n' "$(own rev-parse main)"
+        [ -z "${how%%:*}" ] || printf '%s\n' "${how%%:*}"; printf "\n${how#*:}\n"; } | made tag refs/tags/v1
+    refused tag refs/tags/v1 "a tag with ${how%%:*}${how%%[!:]*} in it"
+done
+theirs; { head_with 'encoding ISO-8859-1\n'; printf 'plain words\n'; } | made commit refs/heads/other
+status sh "$scrub" --drop "$dir/drops-max" "$dir/m" "$dir/o-plain-latin" "$f/owners"
+is "a commit that names Latin-1 and holds ASCII alone passes" "$st" 0
+# A file in Latin-1 is searched for the name in its bytes.
+who="$(printf 'J\303\266rg')"; mini 'base'; echo 1 > "$dir/m/one.md"; own add one.md; max commit -q -m 'a fix'
+printf 'by J\366rg\n' > "$dir/m/note.txt"; own add note.txt; own commit -q -m 'a note'
+hidden 'a-file-in-Latin-1' "^FAIL  $left: old 0, new 1\$"
 
 # The public identity is the source clone's.
 mini 'base'; git -C "$dir/m" config --unset user.email

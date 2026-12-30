@@ -27,8 +27,10 @@ pub type Id = Vec<u8>;
 
 const USAGE: &str = "usage: scrub-history [--drop <drop list>] [--after <earlier out dir>] <source repo> <out dir> <owner addresses> [<foreign commit map>]";
 
-/// Raised whenever the same commits and lists would get other ids than before: an earlier result is then not added to.
-const VERSION: &str = "scrub-history rules 1";
+/// Raised whenever the same commits and lists would get other ids than before, or a check here finds more than it did: a PASS
+/// belongs to the checks that gave it, and an earlier result of others is not added to. The version of the kit stands beside
+/// it in the rules, for the time when this one is forgotten.
+const VERSION: &str = "scrub-history rules 2";
 
 /// The end of a run before its result, with its exit code: 2 for an input that is refused, 3 for a hash cited in a text
 /// that cannot be followed.
@@ -529,8 +531,11 @@ fn config(git: &Git, key: &str) -> Result<String, Fail> {
 }
 
 /// The commits an earlier run rewrote, when it ended well and was told the same; otherwise why it is not added to.
-fn earlier(dir: &Path, rules: &[u8], order: &[Id]) -> Result<Result<HashMap<Id, Id>, &'static str>, Fail> {
+fn earlier(dir: &Path, rules: &[u8], kit: &str, order: &[Id]) -> Result<Result<HashMap<Id, Id>, &'static str>, Fail> {
     let map = lists::read("the earlier commit-map", &dir.join("commit-map"))?;
+    if kit.is_empty() {
+        return Ok(Err("no VERSION file beside release/ says which version this is, and so whether it made that one"));
+    }
     if std::fs::read(dir.join("rules")).ok().as_deref() != Some(rules) {
         return Ok(Err("the lists, the identity or this program changed since"));
     }
@@ -581,7 +586,8 @@ pub fn start(args: &[OsString]) -> Result<ExitCode, Fail> {
     let public = format!("{public_name} <{public_mail}>");
     let gone = people::old_words(&source, &order, &drops.people)?;
     let drop_text = drop_text.as_deref().unwrap_or_default();
-    let rules = lists::rules_text(VERSION, &labels.rows, drop_text, &owners, &foreign, &public, &gone);
+    let kit = std::env::var("RELEASE_CHECK_KIT").unwrap_or_default();
+    let rules = lists::rules_text(&format!("{VERSION}\n{kit}"), &labels.rows, drop_text, &owners, &foreign, &public, &gone);
     let rules = git_does(&source, &["hash-object", "--stdin"], &rules)?;
     let mut run = Scrub {
         counts: Counts(vec![Count::default(); labels.rows.len()]),
@@ -599,7 +605,7 @@ pub fn start(args: &[OsString]) -> Result<ExitCode, Fail> {
         signed_tags: 0,
     };
     let mut refs = run.refs()?;
-    let known = match given.after.as_ref().map(|dir| earlier(dir, &rules, &order)).transpose()? {
+    let known = match given.after.as_ref().map(|dir| earlier(dir, &rules, &kit, &order)).transpose()? {
         Some(Ok(known)) => known,
         Some(Err(why)) => {
             eprintln!("scrub-history: a full run, the earlier result is not added to: {why}");

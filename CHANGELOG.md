@@ -3,6 +3,24 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.43.2] - 2026-12-30
+### Security
+Found by auditer (published as fuguhiki) in its sixth look, eleven causes, each with a test. Nothing else is in this version.
+- docs-check: no `.gitattributes` of a branch and no zero byte hides a text from a check. A zero byte in code or in a markdown
+  file fails, in a letter that git does not track and in a text with another ending it is a note. A `.ts` file that goes for a
+  video is named. An escape written raw into a script is a note.
+- A folder beside your checkout that you did not name has to be a real one of yours: for `release-check`, `make handoff`,
+  `release.mk`, `release.just` and the plan-progress mod.
+- The plan-progress mod: an agent writes over your plan only after it has read all of it, in one piece or page after page.
+  Another spelling of the plan's path has the same guard.
+- `scrub-history`: an earlier result counts only when the same version made it, and with a `person` row a tag or commit in an
+  encoding that could hide a name stops the run.
+- `make handoff-done` over a link into the repo keeps the letter when git gives no answer.
+### Asked of adopters
+- docs-check may name a file with a zero byte in it. Take the byte out, or put a fixture on `[checks] skip`.
+- `release.mk` with a link at `../llm_slop_rules`: name the folder in `PUBLIC_RELEASE_STANDARD`.
+- With the plan-progress mod: start Claude Code again after the upgrade.
+
 ## [2.43.1] - 2026-12-30
 ### Security
 Found by auditer (published as fuguhiki) in its fifth look, eleven causes, each with a test. Nothing else is in this version.

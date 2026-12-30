@@ -7,11 +7,11 @@ read-through	f660a8e	2026-12-23
 accept	mail	release/tests/release-check/fixture.sh	16	made-up strings the tests look for
 accept	path	release/tests/release-check/fixture.sh	4	made-up strings the tests look for
 accept	wording	release/tests/release-check/fixture.sh	2	made-up strings the tests look for
-accept	mail	release/tests/release-check/test.sh	15	made-up strings the tests look for
+accept	mail	release/tests/release-check/test.sh	18	made-up strings the tests look for
 accept	mail	release/tests/release-check/credit.sh	4	made-up strings the tests look for
 accept	mail	release/tests/scrub-history/fixture.sh	16	made-up strings the tests look for
 accept	path	release/tests/scrub-history/fixture.sh	8	made-up strings the tests look for
-accept	mail	release/tests/scrub-history/test.sh	87	made-up strings the tests look for
+accept	mail	release/tests/scrub-history/test.sh	106	made-up strings the tests look for
 accept	mail	release/release-check/src/names.rs	33	made-up strings its unit tests look for
 accept	path	release/release-check/src/names.rs	24	made-up strings its unit tests look for
 accept	mail	release/release-check/src/rulings.rs	5	made-up strings its unit tests look for

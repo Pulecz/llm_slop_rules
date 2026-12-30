@@ -131,8 +131,8 @@ PKGBUILD, and Python 3.11 or newer as `python` for auditer's stamp. `scrub-histo
   one. `PUBLIC_RELEASE_LABELS` names another place.
 
 Then:
-1. Keep llm_slop_rules beside the project, or set `PUBLIC_RELEASE_STANDARD` to this folder. Copy `templates/release.mk`
-   (Makefile) or `templates/release.just` (justfile) into the project and include it.
+1. Keep llm_slop_rules beside the project, as a real folder of yours and not a link, or set `PUBLIC_RELEASE_STANDARD` to
+   this folder. Copy `templates/release.mk` (Makefile) or `templates/release.just` (justfile) into the project and include it.
 2. Run `make release-check` or `just release-check`. `PUBLIC_RELEASE_PKGBUILD=<file>` names the PKGBUILD.
 3. It reads the last commit, never uncommitted files: commit first. Fix each FAIL in the files. What only the history holds
    waits for part 4, step 2.
@@ -158,8 +158,8 @@ tells it from one of yours.
 
 **A contributor who does not want their name in public** gets another one before the first push: a `person` row in the drop
 list of `scrub-history` gives their address a new name and a new address, one that ends in `.invalid`. The usage text of
-`scripts/scrub-history` has the form. Their commits then need the `contributor` row like anybody's. After the first push it
-is too late: whoever cloned the project has the old name.
+`scripts/scrub-history` has the form, and says in which files the old name is not found. Their commits then need the
+`contributor` row like anybody's. After the first push it is too late: whoever cloned the project has the old name.
 
 **What two options leave out.** `--names` knows the label map alone, neither the tokens nor the host name; `--staged` knows all
 three. `scrub-history --drop` has no row for the message of a tag: delete the tag first, and make it again with other words.

@@ -60,8 +60,17 @@ fn name(person: &[u8]) -> &[u8] {
     person.split(|b| *b == b'<').next().unwrap_or_default().trim_ascii()
 }
 
+/// Whether an old name can be looked for in this commit or tag. Its bytes are UTF-8 without a zero, and where its header names
+/// another encoding they are ASCII and mean the same in that one: ISO-2022, HZ and UTF-7 write any name in ASCII bytes.
+fn is_readable(data: &[u8]) -> bool {
+    let utf8 = re!(r"(?i)^utf-?8$");
+    let like_ascii = re!(r"(?i)^(?:us-ascii|latin1|iso-8859-[0-9]{1,2}|windows-125[0-9])$");
+    let fits = |name: &[u8]| utf8.is_match(name) || data.is_ascii() && like_ascii.is_match(name);
+    std::str::from_utf8(data).is_ok() && !data.contains(&0) && Raw::new(data).all("encoding").all(fits)
+}
+
 /// What may not be left of these people in the new history: their addresses, and each name they signed with, unless it
-/// stands in their new one. A commit in another encoding is refused: a name in it is written in other bytes.
+/// stands in their new one. A commit or tag in which that cannot be looked for is refused.
 pub fn old_words(source: &Git, order: &[Id], people: &[Person]) -> Result<BTreeSet<Vec<u8>>, Fail> {
     let mut words: BTreeSet<Vec<u8>> = people.iter().map(|p| p.was.clone()).collect();
     if people.is_empty() {
@@ -76,17 +85,19 @@ pub fn old_words(source: &Git, order: &[Id], people: &[Person]) -> Result<BTreeS
         }
         Ok(())
     };
-    source.each(&order.iter().map(Vec::as_slice).collect::<Vec<_>>(), |index, object| {
-        let raw = Raw::new(&object.data);
-        let is_other = |name: &[u8]| !name.eq_ignore_ascii_case(b"utf-8") && !name.eq_ignore_ascii_case(b"utf8");
-        if raw.one("encoding").is_some_and(is_other) && !object.data.is_ascii() {
-            let id = order.get(index).map(|id| String::from_utf8_lossy(id).into_owned()).unwrap_or_default();
-            let what = "is not written in UTF-8, where the old name of a person row cannot be looked for: not supported";
-            return Err(Stop::refused(format!("commit {id} {what}")));
-        }
-        ["author", "committer"].into_iter().filter_map(|key| raw.one(key)).try_for_each(&mut add)
-    })?;
-    lines(&source.read(&["for-each-ref", "--format=%(tagger)", "refs/tags"])?).try_for_each(add)?;
+    let refs = source.read(&["for-each-ref", "--format=%(objecttype) %(objectname)"])?;
+    let tags = lines(&refs).filter_map(|line| line.strip_prefix(b"tag ")).map(<[u8]>::to_vec).collect::<Vec<_>>();
+    for (what, ids) in [("commit", order), ("tag", tags.as_slice())] {
+        source.each(&ids.iter().map(Vec::as_slice).collect::<Vec<_>>(), |index, object| {
+            if !is_readable(&object.data) {
+                let id = ids.get(index).map(|id| String::from_utf8_lossy(id).into_owned()).unwrap_or_default();
+                let why = "is not written in UTF-8, where the old name of a person row cannot be looked for: not supported";
+                return Err(Stop::refused(format!("{what} {id} {why}")));
+            }
+            let raw = Raw::new(&object.data);
+            ["author", "committer", "tagger"].into_iter().filter_map(|key| raw.one(key)).try_for_each(&mut add)
+        })?;
+    }
     Ok(words)
 }
 
@@ -95,12 +106,19 @@ fn finds(text: &[u8], word: &[u8]) -> Result<bool, Fail> {
     Ok(pattern(&BTreeSet::from([word.to_vec()]))?.is_some_and(|p| p.is_match(text)))
 }
 
+/// The same word in the bytes of Latin-1, when they are others and it can be written so.
+fn latin1(word: &[u8]) -> Option<Vec<u8>> {
+    let word = std::str::from_utf8(word).ok().filter(|word| !word.is_ascii())?;
+    word.chars().map(|c| u8::try_from(u32::from(c)).ok()).collect()
+}
+
 /// Finds any of the words: an address in any case, a name as it was written, since many a name is a word too. A name of two
-/// words is found where a text was wrapped between them.
+/// words is found where a text was wrapped between them, and one that is not ASCII in a file in Latin-1 as well.
 pub fn pattern(words: &BTreeSet<Vec<u8>>) -> Result<Option<Regex>, Fail> {
     if words.is_empty() {
         return Ok(None);
     }
+    let old: Vec<Vec<u8>> = words.iter().filter_map(|word| latin1(word)).collect();
     let one = |word: &Vec<u8>| {
         let before = if is_word(word.first()) { "(?:^|[^A-Za-z0-9_])" } else { "" };
         let after = if is_word(word.last()) { "(?:$|[^A-Za-z0-9_])" } else { "" };
@@ -108,12 +126,12 @@ pub fn pattern(words: &BTreeSet<Vec<u8>>) -> Result<Option<Regex>, Fail> {
         let word = word.split(|b| *b == b' ').map(literal).collect::<Vec<_>>().join(r"[\t\n\r ]+");
         format!("(?:{any_case}{before}{word}{after})")
     };
-    Ok(Some(compile(&format!("(?:{})", words.iter().map(one).collect::<Vec<_>>().join("|")))?))
+    Ok(Some(compile(&format!("(?:{})", words.iter().chain(&old).map(one).collect::<Vec<_>>().join("|")))?))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Person, check, name, pattern, read};
+    use super::{Person, check, is_readable, latin1, name, pattern, read};
     use std::collections::BTreeSet;
 
     fn row(was: &str, name: &str, mail: &str) -> Person {
@@ -151,6 +169,41 @@ mod tests {
         }
         let twice = [row("ada@example.org", "a", "a@b.invalid"), row("Ada@example.org", "b", "a@b.invalid")];
         assert!(says(&twice).is_some_and(|said| said.contains("an earlier row")));
+    }
+
+    #[test]
+    fn a_commit_is_read_when_its_bytes_say_what_they_say() {
+        let made = |header: &str, body: &[u8]| [b"tree 1\nauthor A <a@b> 1 +0000\n", header.as_bytes(), b"\n", body].concat();
+        for (header, body, reads) in [
+            ("", b"fine".as_slice(), true),
+            ("", "caf\u{e9}".as_bytes(), true),
+            ("", b"caf\xE9", false),
+            ("", b"b\0y\0 \0M\0a\0x\0", false),
+            ("encoding UTF-8\n", "caf\u{e9}".as_bytes(), true),
+            ("encoding ISO-8859-15\n", b"fine", true),
+            ("encoding ISO-8859-1\n", "caf\u{e9}".as_bytes(), false),
+            ("encoding windows-1250\n", b"fine", true),
+            ("encoding latin1\n", b"fine", true),
+            ("encoding US-ASCII\n", b"fine", true),
+            ("encoding ISO-2022-JP\n", b"\x1B$B%^\x1B(B", false),
+            ("encoding UTF-7\n", b"J+APY-rg", false),
+            ("encoding HZ-GB-2312\n", b"~{VPND~}", false),
+            ("encoding UTF-8\nencoding UTF-7\n", b"J+APY-rg", false),
+            // The word in a message, or in the lines of a signature, is no header.
+            ("", b"encoding UTF-7\n", true),
+        ] {
+            assert_eq!(is_readable(&made(header, body)), reads, "{header:?} {body:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_in_latin1_is_found_and_no_other_word() {
+        assert_eq!(latin1("J\u{f6}rg".as_bytes()).as_deref(), Some(b"J\xF6rg".as_slice()));
+        assert_eq!(latin1(b"Max"), None);
+        assert_eq!(latin1("\u{17d}ofie".as_bytes()), None);
+        let find = pattern(&BTreeSet::from(["J\u{f6}rg \u{d6}".as_bytes().to_vec()])).expect("a pattern").expect("words");
+        assert!(find.is_match(b"by J\xF6rg\n\xD6."));
+        assert!(!find.is_match(b"by J\xF6rn \xD6."));
     }
 
     #[test]

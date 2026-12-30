@@ -74,6 +74,27 @@ done
 make -s -C "$p" release-files PUBLIC_RELEASE_STANDARD=std TAG='$(shell touch ran)' > "$dir/out"
 is "release.mk: a tag make could work out is not worked out" "$(cat "$dir/out")" '$(shell touch ran)'
 is "  and nothing ran" "$(ls "$p" | tr '\n' ' ')" "Makefile justfile release.just release.mk std "
+# The kit that nobody named, only found beside the project: a real folder of the user's, no link, not open to everybody.
+q=$dir/beside; mkdir -p "$q/llm_slop_rules/release/scripts"; cp -R "$p" "$q/project"
+cp "$p/std/scripts/release-files" "$q/llm_slop_rules/release/scripts/"
+cp "$p/std/scripts/release-files" "$q/llm_slop_rules/release/scripts/release-check"
+by() { # by <make|just>: what the two targets say, on one line
+    set +e
+    if [ "$1" = make ]; then env -u MAKEFLAGS -u MFLAGS make -s -C "$q/project" release-files release-check TAG=v9 PUBLIC_RELEASE_PKGBUILD=x
+    else (cd "$q/project" && just release-files v9 && just release-check); fi 2>&1 | grep -v -e '^error:' -e 'scripts/release-files' | tr '\n' ' '; set -e
+}
+not_used='llm_slop_rules is not used: it is a link'
+for how in make just; do
+    has_run=$(by "$how"); case $has_run in 'v9 '*) say_ok=v9 ;; *) say_ok=$has_run ;; esac
+    is "release.$how: the kit beside the project is used" "$say_ok" v9
+    chmod 777 "$q/llm_slop_rules"
+    is "  not one that everybody can write to" "$(by "$how" | grep -c "$not_used")" 1
+    chmod 755 "$q/llm_slop_rules"; mv "$q/llm_slop_rules" "$q/real"; ln -s real "$q/llm_slop_rules"
+    is "  nor a link" "$(by "$how" | grep -c "$not_used")" 1
+    is "  and nothing of it ran" "$(by "$how" | grep -c v9)" 0
+    is "  a link that was named is" "$(export PUBLIC_RELEASE_STANDARD=../llm_slop_rules/release; by "$how" | cut -c1-2)" v9
+    unlink "$q/llm_slop_rules"; mv "$q/real" "$q/llm_slop_rules"
+done
 run v1.0.0 "$r"; is "an existing output is never overwritten" "$st" 1
 is "nothing is left in TMPDIR" "$(ls -A "$TMPDIR" | wc -l)" 0
 [ "$rc" -eq 0 ] && echo "test: PASS" || echo "test: FAIL"

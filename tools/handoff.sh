@@ -82,7 +82,7 @@ skips() {
         *) grep -qiE '^[|] *D-[0-9]+ *[|].*[^a-z]class[^a-z]' "$sd/DESIGN.md" 2>/dev/null \
             && printf '7\tDESIGN holds a class D-row already\n' ;; esac
     if [ "$git" -eq 1 ]; then
-        if gitr -C "$sd" grep -q -I 'Benchmarks by id' -- '*.md' 2>/dev/null; then
+        if gitr -C "$sd" grep -q -a 'Benchmarks by id' -- '*.md' 2>/dev/null; then
             printf '8\tthe "Benchmarks by id" table is here already\n'
         elif ! gitr -C "$sd" ls-files | grep -qiE 'bench|(^|/)RESULTS\.md$'; then
             printf '8\tno benchmark file is tracked here\n'
@@ -101,7 +101,8 @@ skips() {
             = "$(awk "$HOOK_AWK" "$HERE/templates/check-standard.sh")" ]
         then printf '9\tthe text of the hooks is unchanged\n'; fi
     fi
-    [ "$git" -eq 1 ] && ! gitr -C "$sd" grep -q -I -E 'podman (build|run)|docker (build|run)|--userns|virt-install' \
+    # -a: what a branch calls binary is searched like the rest (2.43.2).
+    [ "$git" -eq 1 ] && ! gitr -C "$sd" grep -q -a -E 'podman (build|run)|docker (build|run)|--userns|virt-install' \
         -- . ':!*.md' 2>/dev/null && printf '10\tno container or VM build in the tracked files\n'
     [ -f "$sd/TASKS.md" ] || printf '11\tno TASKS.md\n'
     vge "$sv" 2.22.0 && [ "$stv" -eq 0 ] && printf '13\tthe settings moved to standard.toml in an earlier upgrade\n'
@@ -118,6 +119,9 @@ sh "$HERE/tools/status.sh" --due >> "$list"
 light=0; wrote=0; refreshed=0; kept=0; foreign=0; refused=0; adopt=0
 name_of() { sed -n 's/^Standard: \([a-z_]*\) v.*/\1/p' "$1" 2>/dev/null | head -n 1; }
 own=$(name_of "$HERE/templates/CLAUDE.md")
+# A folder that nobody named, only found beside this one, counts when it is a real one of the user's that not everybody can
+# write to: beside a checkout in a shared folder anybody can put one (2.43.2, auditer's review). A link is no folder here.
+ours() { [ -n "$(find "$1" -prune -type d -user "$(id -u)" ! -perm -0002 2>/dev/null)" ]; }
 while IFS="$TAB" read -r d kind why; do
     [ -d "$d" ] || continue
     out="$d/standard_handoff.md"
@@ -128,7 +132,16 @@ while IFS="$TAB" read -r d kind why; do
         [ -n "$v" ] || v=pre-1.0
         kit=$HERE; stamp=$(name_of "$d/CLAUDE.md")
         if [ -n "$stamp" ] && [ -n "$own" ] && [ "$stamp" != "$own" ]; then
-            kit=${STANDARD_OTHER_KIT:-$(dirname "$(realpath "$HERE")")/llm_slop_rules_public}
+            kit=${STANDARD_OTHER_KIT:-}
+            if [ -z "$kit" ]; then
+                kit=$(dirname "$(realpath "$HERE")")/llm_slop_rules_public
+                if [ -e "$kit" ] && ! ours "$kit"; then
+                    refused=$((refused + 1))
+                    say "handoff: refused $out: $kit is a link, not yours, or open for everybody to write to: name the kit" \
+                        "in STANDARD_OTHER_KIT" >&2
+                    continue
+                fi
+            fi
             if [ "$(name_of "$kit/templates/CLAUDE.md")" != "$stamp" ] \
                     || [ "$(cat "$kit/VERSION" 2>/dev/null)" != "$CUR" ]; then
                 refused=$((refused + 1))

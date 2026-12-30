@@ -61,6 +61,11 @@ gets `(early: <why>)` on its ticked line, which passes. The handoff asked to ref
 plan runs in one turn, so the call count stands for it. A tick by `sed -i` through Bash is seen only after it ran and is never
 refused: tick with Edit (rule 26).
 
+0.13.2. Three gaps in 0.13.1, found by the next review. A `Read` counts by what came back: Claude Code gives the first page of a
+long file, and the rest counted as read. Pages read one after the other count together, and a session with a part missing is
+told where to go on. A plan whose path was written in another way (over a link, with `..`) had no guard; `test -ef` is asked
+now. A folder beside the project that is a link, or that everybody can write to, is not taken for the standard.
+
 0.13.1. What somebody else writes into the plan is safe in every way the review of 0.13.0 found. After an `Edit` or a `Write`
 the mod remembers what the session wrote, not what the disk holds then: an owner's line counted as read after the next tick,
 and a later `Write` went over it. Only a `Read` of the whole file clears such a line; until then a `Write` is refused, in the

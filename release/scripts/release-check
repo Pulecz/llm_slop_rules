@@ -51,7 +51,7 @@
 # --rev is a WARN and rules nothing); its rows are described in ../release-check/src/rulings.rs.
 # Outside the repo: the tokens file (PUBLIC_RELEASE_TOKENS), the label map
 # (PUBLIC_RELEASE_LABELS), the AUR PKGBUILD (PUBLIC_RELEASE_PKGBUILD) and auditer's
-# checkout (PUBLIC_RELEASE_AUDITER; the default is the directory auditer beside llm_slop_rules);
+# checkout (PUBLIC_RELEASE_AUDITER; the default is the directory auditer beside llm_slop_rules, a real one of yours);
 # a missing one is a check that could not run, a FAIL.
 # RELEASE_CHECK_HOST overrides `uname -n` (for tests).
 #
@@ -75,9 +75,21 @@ if [ "$fresh" -eq 0 ]; then
     # cargo leaves a program alone that a change did not touch: its date then says it was looked at.
     touch "$program"
 fi
-PUBLIC_RELEASE_AUDITER=${PUBLIC_RELEASE_AUDITER:-$(dirname "$(dirname "$(dirname "$here")")")/auditer}
+# A program is started out of auditer's folder. One that nobody named, only found beside this one, counts when it is a real
+# folder of the user's that not everybody can write to: beside a checkout in a shared folder anybody can put one.
+if [ -z "${PUBLIC_RELEASE_AUDITER:-}" ]; then
+    PUBLIC_RELEASE_AUDITER=
+    beside=$(dirname "$(dirname "$(dirname "$here")")")/auditer
+    if [ -n "$(find "$beside" -prune -type d -user "$(id -u)" ! -perm -0002 2> /dev/null)" ]; then PUBLIC_RELEASE_AUDITER=$beside
+    elif [ -e "$beside" ]; then
+        say "release-check: $beside is not used: it is a link, not yours, or open for everybody to write to; name auditer's" \
+            "folder in PUBLIC_RELEASE_AUDITER" >&2
+    fi
+fi
 RELEASE_CHECK_STANDARD=$(dirname "$(dirname "$here")")/templates/check-standard.sh
-export PUBLIC_RELEASE_AUDITER RELEASE_CHECK_STANDARD
+# The version of the kit this program came with: scrub-history adds to an earlier result of the same one alone.
+RELEASE_CHECK_KIT=$(head -n 1 "$(dirname "$(dirname "$here")")/VERSION" 2> /dev/null) || RELEASE_CHECK_KIT=
+export PUBLIC_RELEASE_AUDITER RELEASE_CHECK_STANDARD RELEASE_CHECK_KIT
 # What it writes for exiftool and cargo-deny goes with it, on an interrupt too. In the cache, not in /tmp: that is
 # memory on many systems, and cargo reads the settings of every folder above, where anybody may write.
 cache=${XDG_CACHE_HOME:-${HOME:-}/.cache}

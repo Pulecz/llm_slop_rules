@@ -344,8 +344,10 @@ expect fail "handoff --out refuses a folder that does not exist" -- ht --out "$T
 git -C "$T/a" rm -q --cached bad.py && rm "$T/a/bad.py"   # left staged by the hook case above
 expect ok "a narrower width never fails on the standard's own helpers" -- sh -c \
     "! (cd '$T/a' && STANDARD_WIDTH=92 sh scripts/check-standard.sh 2>&1 | grep -qE 'standard\.mk|check-standard\.sh')"
-printf 'G\000\000\303\251\n' > "$T/a/fixture.ts" && git -C "$T/a" add fixture.ts
-expect ok "binary files (NUL byte) are skipped by the code-ASCII pass" -- chk "$T/a" X=1
+{ printf 'G\000\000\303\251'; head -c 183 /dev/zero; printf 'G\000\303\n'; } > "$T/a/fixture.ts" && git -C "$T/a" add fixture.ts
+expect ok "a video that ends in .ts is no code: packets of 188 bytes, a G before each" -- chk "$T/a" X=1
+grep -q '^check: note: fixture.ts is taken for a video, not read as code' "$T/out" \
+    || { echo "FAIL nothing says that a file is left out as a video"; bad=1; }
 printf 'const a = "\303\251"\n' > "$T/a/fixture.ts" && git -C "$T/a" add fixture.ts
 expect fail "text .ts with non-ASCII still fails" -- chk "$T/a" X=1
 # 2.31.0 (an outside macOS series, patch 3 of 8): the NUL test counts bytes in any locale. BSD tr in a UTF-8 locale
@@ -2726,6 +2728,101 @@ expect ok "docs-check beside files with characters that do not show" -- chk "$X/
 seen='esc.txt, two.txt'; ! git --attr-source=HEAD version > /dev/null 2>&1 || seen="$seen, zero.dat"
 grep -q "^check: note: characters that do not show in $seen: " "$T/out" \
     || { echo "FAIL the note names not each of $seen"; bad=1; }
+
+# 83. 2.43.2, auditer's sixth read. What a branch says of its own files decides nothing: a script with a deleting copy in it
+# is found though .gitattributes calls it binary, and though a zero byte stands in it, early or late.
+X="$T/g83"; mkdir -p "$X/aside"; fresh "$X/r"; git -C "$X/r" add . && git -C "$X/r" commit -qnm x
+printf '#!/bin/sh\nrsync -a --delete a/ b/\n' > "$X/r/attr.sh"
+{ printf '#!/bin/sh\n# \000\n'; sed 1d "$X/r/attr.sh"; } > "$X/r/early.sh"
+{ cat "$X/r/attr.sh"; head -c 1200 /dev/zero | tr '\000' '#'; printf '\000\n'; } > "$X/r/late.sh"
+printf '# \000\nx = "\342\202\254"\n' > "$X/r/listed.py"
+printf '*.sh binary\n' > "$X/r/.gitattributes"; git -C "$X/r" add .
+expect fail "docs-check: scripts with a zero byte in them, and one that .gitattributes calls binary" -- chk "$X/r" X=1
+for f in attr.sh:2 early.sh:3 late.sh:2; do
+    grep -q "^check: $f: rsync with a deleting flag" "$T/out" || { echo "FAIL check 22 passed over $f"; bad=1; }
+done
+[ "$(grep -c 'is code and holds a zero byte' "$T/out")" -eq 3 ] && ! grep -q '^check: attr.sh is code and holds' "$T/out" \
+    && grep -q '^check: listed.py is code and holds a zero byte' "$T/out" && grep -q '^listed.py:2: non-ASCII' "$T/out" \
+    || { echo "FAIL which files hold a zero byte"; bad=1; }
+grep -qE 'signal|cat:' "$T/out" && { echo "FAIL the search for a zero byte complains"; bad=1; }
+mv "$X/r/standard.toml" "$X/aside/"; mv "$X/r/attr.sh" "$X/r/early.sh" "$X/aside/"
+printf '[checks]\nskip = ["late.sh", "listed.py"]\n' > "$X/r/standard.toml"; git -C "$X/r" add -A
+expect ok "checks.skip lets a fixture with a zero byte through" -- chk "$X/r" X=1
+mv "$X/r/late.sh" "$X/r/listed.py" "$X/aside/"; cat "$X/aside/standard.toml" > "$X/r/standard.toml"; git -C "$X/r" add -A
+
+# A script with a G where the first two packets of a video begin: the third is asked too, when the file is that long.
+{ printf 'G = 1 // \000 \303\251'; head -c 175 /dev/zero | tr '\000' ' '; printf 'G\n'; } > "$X/r/two.ts"
+{ cat "$X/r/two.ts"; head -c 400 /dev/zero | tr '\000' '/'; printf '\nx = "\303\251"\n'; } > "$X/r/three.ts"
+git -C "$X/r" add -A
+expect fail "docs-check: a script that has two packets of a video and not the third" -- chk "$X/r" X=1
+grep -q '^three.ts:3: non-ASCII' "$T/out" && grep -q '^check: three.ts is code and holds a zero byte' "$T/out" \
+    && grep -q '^check: note: two.ts is taken for a video, not read as code' "$T/out" \
+    || { echo "FAIL which .ts file is a video"; bad=1; }
+mv "$X/r/two.ts" "$X/r/three.ts" "$X/aside/"; git -C "$X/r" add -A
+
+# A zero byte in a text: git shows no change of the file, and a session reads it all the same.
+printf '# A\n\nread \000 this\n' > "$X/r/docs/zero.md"; cp "$X/r/docs/zero.md" "$X/r/notes.txt"; git -C "$X/r" add -A
+cp "$X/r/docs/zero.md" "$X/r/other_handoff.md"
+expect fail "docs-check: a zero byte in a markdown file" -- chk "$X/r" X=1
+grep -q '^check: docs/zero.md holds a zero byte: git shows no change' "$T/out" \
+    && grep -q '^check: note: other_handoff.md holds a zero byte' "$T/out" \
+    && grep -q '^check: note: notes.txt holds a zero byte' "$T/out" \
+    && [ "$(grep -c 'zero byte' "$T/out")" -eq 3 ] || { echo "FAIL which texts hold a zero byte"; bad=1; }
+printf '[checks]\nskip = ["docs/zero.md"]\n' > "$X/r/standard.toml"; git -C "$X/r" add docs/zero.md standard.toml
+expect ok "a letter with a zero byte blocks nothing, and checks.skip lets a document through" -- chk "$X/r" X=1
+grep -q '^check: note: docs/zero.md: a zero byte, let through by checks.skip' "$T/out" \
+    || { echo "FAIL a document let through is not named"; bad=1; }
+mv "$X/r/docs/zero.md" "$X/r/notes.txt" "$X/r/other_handoff.md" "$X/aside/"
+cat "$X/aside/standard.toml" > "$X/r/standard.toml"; git -C "$X/r" add -A
+
+# An escape in a script is ASCII, so check 9 has nothing against it: the note names it.
+printf '#!/bin/sh\necho "%s[2J"\n' "$esc" > "$X/r/esc.sh"; git -C "$X/r" add -A
+expect ok "docs-check beside a script with an escape in it" -- chk "$X/r" X=1
+grep -q '^check: note: characters that do not show in esc.sh: ' "$T/out" \
+    || { echo "FAIL the note passes over a script"; bad=1; }
+mv "$X/r/esc.sh" "$X/aside/"; git -C "$X/r" add -A
+
+# commit-msg counts the lines of a script that the commit's own .gitattributes calls binary.
+i=0; while [ "$i" -lt 60 ]; do i=$((i + 1)); echo "echo $i"; done > "$X/r/long.sh"; git -C "$X/r" add long.sh
+printf 'feat: x\n\nTier: 1\n' > "$X/msg"
+if git --attr-source=HEAD version > /dev/null 2>&1; then
+    expect fail "commit-msg: 60 lines are 60, whatever .gitattributes says" -- \
+        sh -c 'cd "$1" && sh scripts/commit-msg.sh "$2"' - "$X/r" "$X/msg"
+    grep -q ' / 6[0-9] changed lines outside' "$T/out" || { echo "FAIL the lines counted"; bad=1; }
+fi
+
+# The way up is the folder's own: entered by a link, `..` led past the .git, and an error of git passed for no repo.
+printf '# H\n' > "$X/r/docs/own_handoff.md"; s=$(sha256sum < "$X/r/docs/own_handoff.md"); s=${s%% *}
+ln -s "$X/r/docs" "$X/door"; cp "$X/r/.git/index" "$X/index"; echo broken > "$X/r/.git/index"
+expect fail "handoff-done over a link into the repo: an error of git keeps the letter" -- \
+    sh -c 'cd "$1" && sh "$2" --handoff-done own_handoff.md "$3"' - "$X/door" "$HERE/templates/check-standard.sh" "$s"
+[ -f "$X/r/docs/own_handoff.md" ] && grep -q 'git status failed' "$T/out" \
+    || { echo "FAIL handoff-done went up by the link"; bad=1; }
+cp "$X/index" "$X/r/.git/index"
+
+# The end of a link is a name that the repo chose: a line break in it begins no line of its own.
+br=$(printf '\nx'); br=${br%x}; mkdir -p "$X/dest" "$X/out${br}all fine"; ln -s "$X/out${br}all fine" "$X/dest/docs"
+expect fail "adopt: a link whose end holds a line break" -- make -s -C "$HERE" adopt DEST="$X/dest"
+grep -q '^adopt: refusing: docs is a link that leads to .*/out?all fine' "$T/out" && ! grep -q '^all fine' "$T/out" \
+    || { echo "FAIL the end of a link made a line of its own"; bad=1; }
+
+# A kit that nobody named, only found beside this one: a real folder of the user's that not everybody can write to.
+mkdir -p "$X/k/std" "$X/k/pg"; cp -R "$HERE/tools" "$HERE/templates" "$HERE/VERSION" "$HERE/CHANGELOG.md" "$X/k/std/"
+cp -R "$M/other" "$X/k/llm_slop_rules_public"; cp "$HERE/VERSION" "$X/k/llm_slop_rules_public/"
+cp -R "$M/pg/theirs" "$X/k/pg/"
+beside() { expect "$1" "handoff: the kit beside this one, $2" -- env -u STANDARD_OTHER_KIT PLAYGROUND="$X/k/pg" \
+    sh "$X/k/std/tools/handoff.sh" --dry; }
+printf 'podman build .\n' > "$X/k/pg/theirs/box.sh"; printf '*.sh binary\n' > "$X/k/pg/theirs/.gitattributes"
+git -C "$X/k/pg/theirs" add . && git -C "$X/k/pg/theirs" commit -qm x
+beside ok 'a real folder'
+grep -q 'nothing to do in steps' "$T/out" && ! grep -q 'nothing to do in steps.* 10[ )]' "$T/out" \
+    || { echo "FAIL handoff: a container build that .gitattributes hides"; bad=1; }
+chmod 777 "$X/k/llm_slop_rules_public"; beside fail 'open for everybody to write to'
+grep -q 'name the kit in STANDARD_OTHER_KIT' "$T/out" || { echo "FAIL the way out is not named"; bad=1; }
+chmod 755 "$X/k/llm_slop_rules_public"; mv "$X/k/llm_slop_rules_public" "$X/k/real"
+ln -s real "$X/k/llm_slop_rules_public"; beside fail 'a link'
+expect ok "handoff: a kit that was named may be a link" -- env STANDARD_OTHER_KIT="$X/k/llm_slop_rules_public" \
+    PLAYGROUND="$X/k/pg" sh "$X/k/std/tools/handoff.sh" --dry
 
 # 2.35.0: docs-check without rule 25 left two files a run, 374 of them in one /tmp before anyone looked.
 expect ok "no script under test leaves a temporary file" -- \

@@ -48,6 +48,8 @@ declare module 'claude-code' {
       seen: string | null
       // Somebody else changed it since, so the session has to read it itself (0.13.0).
       isForeign: boolean
+      // How far the session has read this text, page after page; null when nothing is half read (0.13.2).
+      pages: { text: string; upTo: number } | null
       // The session's commands that name the plan and still run (0.13.0).
       touching: number
       // The last write of the plan failed (0.13.0).

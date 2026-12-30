@@ -30,8 +30,12 @@ want() { [ "$adopted" = all ] || case " $adopted " in *" $1 "*) ;; *) return 1 ;
 # record, and for a rename or copy an empty path followed by the source and the destination records; the
 # destination is the one counted. Plain --numstat wrote a rename as `docs/{a.md => b.md}` and awk cut a path at
 # its first space, so a renamed or spaced *.md counted as code. Bytes, not characters: LC_ALL=C (BSD tr). A newline
-# inside a path becomes \001, or it would end the record and hide the lines after it (2.39.0, auditer's review).
-stat=$(git diff --cached --numstat -z | LC_ALL=C tr '\n\000' '\001\n' \
+# inside a path becomes \001, or it would end the record and hide the lines after it (2.39.0, auditer's review). The
+# attributes are those of an empty tree: a file that the commit's own .gitattributes calls binary had no lines to count
+# (2.43.2, auditer's review; git before 2.41 has no --attr-source and believes them).
+bare=--attr-source=$(git hash-object -t tree /dev/null)
+git "$bare" rev-parse --git-dir > /dev/null 2>&1 || bare=--no-pager
+stat=$(git "$bare" diff --cached --numstat -z | LC_ALL=C tr '\n\000' '\001\n' \
     | LC_ALL=C awk 'BEGIN { FS = "\t" }
            function tally(p) {
                if (p ~ /\.md$/) return

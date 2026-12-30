@@ -3,9 +3,22 @@
 # holds the tools' scripts/; set it if it is not the one below. GPL-3.0-or-later.
 
 PUBLIC_RELEASE_STANDARD := env("PUBLIC_RELEASE_STANDARD", "../llm_slop_rules/release")
+PUBLIC_RELEASE_NAMED := env("PUBLIC_RELEASE_STANDARD", "")
+
+# A folder that nobody named, only found: its programs are started when it is a real folder of yours that not everybody can
+# write to. A link has to be named.
+[private]
+release-standard-is-yours:
+    #!/bin/sh
+    [ -z {{quote(PUBLIC_RELEASE_NAMED)}} ] || exit 0
+    [ {{quote(PUBLIC_RELEASE_STANDARD)}} = ../llm_slop_rules/release ] && [ -e ../llm_slop_rules ] || exit 0
+    [ -z "$(find ../llm_slop_rules -prune -type d -user "$(id -u)" ! -perm -0002 2>/dev/null)" ] || exit 0
+    echo "release: ../llm_slop_rules is not used: it is a link, not yours, or open for everybody to write to;" \
+        "name its release/ in PUBLIC_RELEASE_STANDARD" >&2
+    exit 1
 
 # what must not go out or is missing before a release; lists every failure, exit 1 on any
-release-check:
+release-check: release-standard-is-yours
     #!/bin/sh
     rc={{quote(PUBLIC_RELEASE_STANDARD)}}/scripts/release-check
     if [ -x "$rc" ]; then exec "$rc"; fi
@@ -13,5 +26,5 @@ release-check:
     exit 1
 
 # the signed tag's source archive, SBOM and SHA256SUMS, into dist/
-release-files tag:
+release-files tag: release-standard-is-yours
     {{quote(PUBLIC_RELEASE_STANDARD)}}/scripts/release-files {{quote(tag)}} .

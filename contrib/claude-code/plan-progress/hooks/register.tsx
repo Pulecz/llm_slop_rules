@@ -42,6 +42,7 @@ const callsSinceTick = atom({ plugin: 'plan-progress', key: 'callsSinceTick' } a
 const said = atom({ plugin: 'plan-progress', key: 'said' } as const, null)
 const seen = atom({ plugin: 'plan-progress', key: 'seen' } as const, null)
 const isForeign = atom({ plugin: 'plan-progress', key: 'isForeign' } as const, false)
+const pages = atom({ plugin: 'plan-progress', key: 'pages' } as const, null)
 const touching = atom({ plugin: 'plan-progress', key: 'touching' } as const, 0)
 const hasFailed = atom({ plugin: 'plan-progress', key: 'hasFailed' } as const, false)
 const isPlanning = atom({ plugin: 'plan-progress', key: 'isPlanning' } as const, false)
@@ -364,7 +365,7 @@ export const bar = (done: number, total: number, cells = CELLS): string => {
 // the old plan. An Edit never failed this way, and about half of the Writes were forgiven, by a rule that cannot be seen from
 // here. So the mod acts on the failure itself: it reads the file, which counts as the session's read, and sends the same
 // Write again. Only while nobody else has changed the plan: words the owner put there are for the session to read.
-type Answer = Pick<ToolCallResult, 'deny' | 'isError' | 'text'>
+type Answer = Pick<ToolCallResult, 'deny' | 'isError' | 'text'> & { result?: unknown }
 export const failed = (ran: Answer): boolean => ran.deny !== undefined || ran.isError === true
 export const isStale = (ran: Answer): boolean =>
   failed(ran) && `${ran.deny ?? ''}${ran.text ?? ''}`.includes('modified since read')
@@ -395,6 +396,20 @@ export const writesPlan = (command: string, plan: string): boolean => {
 export const foreignText = (path: string): string =>
   `plan-progress: ${path} was not written. Somebody else changed it since you read it, the owner most likely. Read the whole ` +
   'file, keep what they wrote, then write it again.'
+
+// The lines that a Read brought, by what it says itself, or null when it brought no text ("unchanged since the last read").
+type Lines = { from: number; to: number; total: number }
+export const linesOf = (ran: Answer): Lines | null => {
+  const file = (ran.result as { file?: { startLine?: unknown; numLines?: unknown; totalLines?: unknown } } | undefined)?.file
+  const { startLine: from, numLines: count, totalLines: total } = file ?? {}
+  if (typeof from !== 'number' || typeof count !== 'number' || typeof total !== 'number') return null
+  return { from, to: from + count - 1, total }
+}
+
+// What a session is told that read a part of a plan with somebody else's words in it.
+export const unreadText = (path: string, line: number): string =>
+  `plan-progress: somebody else changed ${path}, and this Read has not shown you all of it. Read it with offset ${line} and ` +
+  'a limit, page after page to its end; until then a Write of it is refused.'
 
 // Why the owner is not asked to approve what lies on the disk, or null. The third reason is given once: a plan may be meant
 // as it is.
@@ -599,10 +614,17 @@ const textOf = async ($: Engine, path: string): Promise<string | null> => {
   }
 }
 
-// The plan's path when this file is the plan itself, else null: another file of that name is none of it (0.13.1).
+// The plan's path when this file is the plan itself, else null: another file of that name is none of it (0.13.1). The same
+// file can be written in another way, over a link or with `..` in it, and then no guard ran: `test` is asked (0.13.2).
 const asPlan = async ($: Engine, filePath: string | undefined): Promise<string | null> => {
   const plan = await planFile($)
-  return filePath === plan ? plan : null
+  if (filePath === undefined || plan === null || filePath === plan) return filePath === plan ? plan : null
+  if (filePath.split('/').pop() !== plan.split('/').pop()) return null
+  try {
+    return (await $.process.run(['test', filePath, '-ef', plan])).exitCode === 0 ? plan : null
+  } catch {
+    return null
+  }
 }
 
 // Before a call: a text that is not the one the session left there is somebody else's.
@@ -613,11 +635,27 @@ const lookForOthers = async ($: Engine, plan: string): Promise<void> => {
   if (text !== null && text !== last) await update($, isForeign, () => true)
 }
 
-// After a good Read of the whole file: the session knows what stands there. Only this clears somebody else's words.
-const markRead = async ($: Engine, plan: string): Promise<void> => {
+// After a good Read: does the session know now what stands there? Only this clears somebody else's words. It counts what came
+// back and not what was asked for, since Claude Code gives the first page of a long file; pages read one after the other count
+// together while the file stays as it is, and a text that changed during the Read counts as not read (0.13.2, auditer's
+// review). Answers what the session has to be told, or null.
+const markRead = async ($: Engine, plan: string, before: string | null, ran: Answer): Promise<string | null> => {
   const text = await textOf($, plan)
+  const lines = linesOf(ran)
+  const old = await read($, pages)
+  const upTo = old !== null && old.text === text ? old.upTo : 0
+  if (text === null || text !== before || lines === null) {
+    return (await read($, isForeign)) ? unreadText(plan, upTo + 1) : null
+  }
+  const now = lines.from <= upTo + 1 ? Math.max(upTo, lines.to) : upTo
+  if (now < lines.total) {
+    await update($, pages, () => ({ text, upTo: now }))
+    return (await read($, isForeign)) ? unreadText(plan, now + 1) : null
+  }
+  await update($, pages, () => null)
   await update($, seen, () => text)
   await update($, isForeign, () => false)
+  return null
 }
 
 // After a shell command of the session that can write the plan: what it left there is the session's.
@@ -636,8 +674,6 @@ const afterPlanWrite = async ($: Engine, ran: Answer, wrote: (known: string | nu
   const now = wrote(await read($, seen))
   if (now !== null) await update($, seen, () => now)
 }
-
-const isWhole = (e: { offset?: number; limit?: number }): boolean => e.offset === undefined && e.limit === undefined
 
 // Before a plan-file Edit or Write: the refusal when it ticks unearned, else null. Counts the
 // call: a tick resets the count, any other call adds one.
@@ -751,12 +787,14 @@ const hasNoCap = async ($: Engine): Promise<boolean> => {
   }
 }
 
-// A folder beside the project is the standard's only when it belongs to the user: beside a project in /tmp anybody can put one,
-// and the session is told to follow its README (0.13.1, auditer's review). `test -O` asks for the owner; an option was typed.
+// A folder beside the project is the standard's only when it is a real one of the user's that not everybody can write to:
+// beside a project in /tmp anybody can put one, and the session is told to follow its README (0.13.1). A link is asked for
+// itself and not for its end, which can be the user's own (0.13.2, auditer's review). An option was typed, so it stands.
+const MINE = '[ -n "$(find "$1" -prune -type d -user "$(id -u)" ! -perm -0002 2>/dev/null)" ]'
 const isTheirs = async ($: Engine, dir: string, option: unknown): Promise<boolean> => {
   if (typeof option === 'string' && option.length > 0) return true
   try {
-    return (await $.process.run(['test', '-O', dir])).exitCode === 0
+    return (await $.process.run(['sh', '-c', MINE, 'sh', dir])).exitCode === 0
   } catch {
     return false
   }
@@ -928,7 +966,7 @@ export const register: Register = (on, options) => {
     if (plan !== null && known !== null && isStale(ran)) {
       const isSame = async (): Promise<boolean> => (await textOf($, plan)) === known
       if (!(await isSame())) await update($, isForeign, () => true)
-      else if (!failed(await $.tool.call({ tool: 'Read', file_path: plan }))) {
+      else if (!failed(await $.tool.call({ tool: 'Read', file_path: e.file_path }))) {
         if (await isSame()) ran = await next(e)
         else {
           await update($, isForeign, () => true)
@@ -942,11 +980,13 @@ export const register: Register = (on, options) => {
     return { ...ran, context: [...(ran.context ?? []), note] }
   }).catch(($, e, next) => next(e))
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
-    const ran = await next(e)
     const plan = await asPlan($, e.file_path)
-    if (plan !== null && !failed(ran) && isWhole(e)) await markRead($, plan)
+    const before = plan === null ? null : await textOf($, plan)
+    if (plan !== null) await lookForOthers($, plan)
+    const ran = await next(e)
+    const note = plan === null || failed(ran) ? null : await markRead($, plan, before, ran)
     await showStatus($)
-    return ran
+    return note === null ? ran : { ...ran, context: [...(ran.context ?? []), note] }
   }).catch(($, e, next) => next(e))
   // A tick made from Bash (`sed -i` on the plan file) is seen only here: five repos reported a
   // band stuck at its start count for a whole turn (2026-10-07). One read of a small file.

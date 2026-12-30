@@ -213,6 +213,18 @@ runwith STUB_STAMP=1 "$r"
 has "exit 1 with no reason still fails" "FAIL gate auditer stamp: does not hold, no reason given"
 runwith PUBLIC_RELEASE_AUDITER="$dir/noaud" "$r"
 has "no auditer checkout fails" "FAIL gate auditer stamp: no auditer checkout \(PUBLIC_RELEASE_AUDITER\)"
+# The folder auditer that nobody named, only found beside the kit: a real one of the user's, no link, not open to everybody.
+mkdir -p "$dir/pg/kit"; ln -s "$(cd "$here/../.." && pwd)" "$dir/pg/kit/release"; cp -R "$dir/aud" "$dir/pg/auditer"
+beside() { set +e; env -u PUBLIC_RELEASE_AUDITER sh "$dir/pg/kit/release/scripts/release-check" "$r" > "$dir/out" 2> "$dir/err"
+    st=$?; set -e; }
+beside; hasnt "the folder beside the kit is found" "FAIL gate auditer stamp"
+chmod 777 "$dir/pg/auditer"; beside
+none="FAIL gate auditer stamp: no auditer checkout \(PUBLIC_RELEASE_AUDITER\)"
+has "  one that everybody can write to is not used" "$none"
+is "  and the run says why" "$(grep -c "/pg/auditer is not used: it is a link, not yours, or open" "$dir/err")" 1
+chmod 755 "$dir/pg/auditer"; mv "$dir/pg/auditer" "$dir/pg/real"; ln -s real "$dir/pg/auditer"; beside
+has "  nor a link" "$none"
+runwith PUBLIC_RELEASE_AUDITER="$dir/pg/auditer" "$r"; hasnt "  a link that was named is" "FAIL gate auditer stamp"
 run --counts "$r"
 hasnt "--counts prints no place" "^(FAIL|WARN|LIST) [a-z:0-9-]+ (tree|history|message|binary)"
 has "--counts prints the class counts" "count mail [0-9]+"

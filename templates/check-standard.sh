@@ -380,10 +380,12 @@ ram_kb() {
 # `*_handoff.md` or `*_request.md` in this directory; a missing SHA, another name or a changed file is refused,
 # exit 1, and the file kept; a match prints the file's first line and removes it.
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d ' ' -f 1; }
-# in_repo: does this folder or one above it hold a .git? Asked of the disk, for git gives no answer when it fails.
+# in_repo: does this folder or one above it hold a .git? Asked of the disk, for git gives no answer when it fails. The way
+# up is the folder's own (-P), never the one it was entered by: through a link that led past the .git (2.43.2, auditer's
+# review).
 in_repo() (
     while [ ! -e .git ]; do
-        [ "$PWD" != / ] && cd .. || exit 1
+        [ "$PWD" != / ] && cd -P .. || exit 1
     done
 )
 handoff_done() {
@@ -1380,13 +1382,36 @@ while IFS= read -r f; do
             *) [ "$(head -c 2 "$f" 2>/dev/null | LC_ALL=C tr -d '\000')" = '#!' ] || continue ;;
         esac ;;
     esac
-    # Binary files are not code: a NUL byte in the first KiB skips the file (an adopter's MPEG-TS
-    # fixtures end in .ts and read as TypeScript, 1,258 "non-ASCII lines"). Bytes, never characters: in a
-    # UTF-8 locale BSD tr stops at a byte that is not UTF-8, and a Latin-1 text file read as binary (2.31.0).
-    [ -z "$(head -c 1024 "$f" | LC_ALL=C tr -cd '\000' | LC_ALL=C tr '\000' x)" ] || continue
     printf '%s\n' "$f"
 done < "$tmpd/tracked" > "$list"
-ascii=0
+# A zero byte in code: git, grep and an awk take the file for a binary one, or the line for ended there, and pass over what a
+# shell runs all the same. Until 2.43.1 one in the first KiB took the file off this list, and so out of every check that
+# reads it; now it stays, and check 20 fails it (2.43.2, auditer's review). A video is no code: an adopter's MPEG-TS
+# fixtures end in .ts and read as TypeScript, 1,258 "non-ASCII lines"; its packets of 188 bytes begin with a G each. A
+# script can be written so that it has them too, so what goes for a video is named. Bytes, never characters: in a UTF-8
+# locale BSD tr stops at a byte that is not UTF-8 (2.31.0).
+zeros() { LC_ALL=C tr -cd '\000' | head -c 1 | LC_ALL=C tr '\000' x; } # says x when a zero byte comes in
+with_zero() { # with_zero <list>: its files that hold one; all are asked at once first, for there is hardly ever one
+    [ -s "$1" ] && [ -n "$(tr '\n' '\0' < "$1" | xargs -0 cat 2>/dev/null | zeros)" ] || return 0
+    while IFS= read -r f; do [ -z "$({ zeros < "$f"; } 2>/dev/null)" ] || printf '%s\n' "$f"; done < "$1"
+}
+packet() { head -c "$2" "$1" | tail -c 1 | LC_ALL=C tr -d '\000'; } # the byte at that place
+is_video() { # the first two packets, and the third in a file that is long enough for it
+    size=$(($(wc -c < "$1")))
+    [ "$size" -ge 189 ] && [ "$(packet "$1" 1)$(packet "$1" 189)" = GG ] || return 1
+    [ "$size" -lt 377 ] || [ "$(packet "$1" 377)" = G ]
+}
+: > "$tmpd/zero"; : > "$tmpd/video"
+{ cat "$list"; sed 's|^|./|' "$umatched"; } > "$out"
+with_zero "$out" > "$tmpd/holds"
+while IFS= read -r f; do
+    to=zero; case $f in *.ts) ! is_video "$f" || to=video ;; esac
+    printf '%s\n' "$f" >> "$tmpd/$to"
+done < "$tmpd/holds"
+if [ -s "$tmpd/video" ]; then
+    LC_ALL=C grep -vxF -f "$tmpd/video" "$list" > "$out"; cat "$out" > "$list"
+    sed 's|^\./|check: note: |; s|$| is taken for a video, not read as code: look that it is one|' "$tmpd/video"
+fi
 if want 9 11; then
 BASE=$S_code_fork_base
 if [ -n "$BASE" ] && [ "$in_git" -ne 1 ]; then
@@ -1419,7 +1444,6 @@ while IFS= read -r u; do
     n=$(LC_ALL=C awk '/[\200-\377]/ { n++ } END { print n + 0 }' "$u")
     printf 'check: note: %s: %s non-ASCII lines allowed by code.unicode_files (a D-nnn backs the entry)\n' "$u" "$n"
 done < "$umatched"
-ascii=1
 fi # check 9
 
 # 11. Never kill a process by name or pattern (rule 25). Check 9's file list, comments
@@ -1768,15 +1792,24 @@ fi # check 19
 # tracked or new (ignored files aside), fenced blocks included: they hide text from the
 # owner's eye that a session still reads. Code already fails on any non-ASCII byte. In a pending handoff, ignored by
 # git or not, they are a note: it never blocks a commit (rule 24), and the session asks before it applies one (2.39.0).
+# A zero byte hides more than a line: git takes the file for a binary one and shows no change of it (2.43.2, auditer's review).
 if want 20 37; then
-{ LC_ALL=C grep '[.]md$' "$tmpd/all"; for f in ./*_handoff.md; do printf '%s\n' "$f"; done; } | sort -u \
-| while IFS= read -r f; do
+{ LC_ALL=C grep '[.]md$' "$tmpd/all"; for f in ./*_handoff.md; do printf '%s\n' "$f"; done; } | sort -u > "$tmpd/docs"
+with_zero "$tmpd/docs" > "$tmpd/holds"
+while IFS= read -r f; do
     [ -f "$f" ] || continue
     pend=; case "${f#./}" in */*) ;; *_handoff.md) LC_ALL=C grep -qxF -- "$f" "$tmpd/tracked" || pend=1 ;; esac
+    zero=; [ ! -s "$tmpd/holds" ] || ! LC_ALL=C grep -qxF -- "$f" "$tmpd/holds" || zero=1
     # A fixture that holds them on purpose goes on checks.skip; the entry counts as used, and the file is named below.
     if skipped "$f"; then skip_entry "$f" >> "$matched"; { echo; printf '%s\0' "$f" >> "$tmpd/kept"; } >> "$matched"
+        [ -z "$zero" ] || printf 'check: note: %s: a zero byte, let through by checks.skip (rule 37)\n' "${f#./}" >&2
         continue; fi
     [ -r "$f" ] || { printf '%s\n' "$f" >> "$unread"; continue; }
+    if [ -n "$zero" ] && [ -n "$pend" ]; then
+        printf 'check: note: %s holds a zero byte: tools pass over a text behind one; show the owner %s\n' "${f#./}" \
+            'the whole letter before applying it (rule 37)' >&2
+    elif [ -n "$zero" ]; then say "${f#./} holds a zero byte: git shows no change of such a file, and tools pass over a text" \
+        "behind one (rule 37); take it out, or name the file in checks.skip"; fi
     F="${f#./}" P="$pend" LC_ALL=C awk "$HIDES"'
         BEGIN { f = ENVIRON["F"]; p = ENVIRON["P"] ? "check: note: " : "check: " }
         /\330\234/ || /\342\200[\216\217]/ || /\342\200[\252-\256]/ || /\342\201[\246-\251]/ { k = "a bidi control" }
@@ -1789,7 +1822,7 @@ if want 20 37; then
     if [ -n "$pend" ]; then printf 'check: note: invisible characters in %s (above): show the owner that text before %s\n' \
         "${f#./}" 'applying it (rule 37)' >&2
     else say "invisible characters in ${f#./} (above): they hide text a session reads; delete them (rule 37)"; fi
-done > "$out"
+done < "$tmpd/docs" > "$out"
 while IFS= read -r line; do fail "$line"; done < "$out"
 # The list comes with a branch, so what it lets through is named (2.40.0, auditer's review); one awk for a vendored tree.
 [ ! -s "$tmpd/kept" ] || xargs -0 env LC_ALL=C awk "$HIDES"'
@@ -1797,10 +1830,15 @@ while IFS= read -r line; do fail "$line"; done < "$out"
     END { for (f in n) printf "check: note: %s: invisible characters in %d lines, let through by checks.skip (rule 37)\n", \
         f, n[f] }' \
     < "$tmpd/kept" | sort
-# Such a character in any other file that check 9 does not refuse is a note (2.42.0). git looks for them and leaves binary
-# files out, so the many files without one cost nothing; what is binary, the file says and not the .gitattributes of a
-# branch (2.43.1, auditer's review; git before 2.41 has no --attr-source and believes them). hides() has the last word: a
-# selector behind an emoji and the end of a Windows line are fine.
+while IFS= read -r f; do
+    fail "${f#./} is code and holds a zero byte: tools pass over a text behind one (rule 37); take it out, or name the" \
+        "file in checks.skip"
+done < "$tmpd/zero"
+# Such a character in any other file is a note (2.42.0), in code too, where check 9 refuses no more than what is not ASCII
+# (2.43.2, auditer's review: an escape in a script was neither). git looks for them and leaves binary files out, so the many
+# files without one cost nothing; what is binary, the file says and not the .gitattributes of a branch (2.43.1, auditer's
+# review; git before 2.41 has no --attr-source and believes them). hides() has the last word: a selector behind an emoji and
+# the end of a Windows line are fine.
 if [ "$in_git" -eq 1 ]; then
     # shellcheck disable=SC2059 # the list is written as printf reads it too, and holds no percent sign
     raw=$(printf "[\\001-\\010\\013\\014\\016-\\037\\177]|\\015.|$SELECTOR|$UNSEEN")
@@ -1809,7 +1847,6 @@ if [ "$in_git" -eq 1 ]; then
     LC_ALL=C git "$bare" -c core.quotePath=false grep -I -l -z -E -e "$raw" 2>/dev/null | names "$tmpd/hidden"
     while IFS= read -r f; do
         case $f in *.md) continue ;; esac
-        [ "$ascii" -eq 0 ] || ! LC_ALL=C grep -qxF -- "$f" "$list" || continue
         ! skipped "$f" || continue
         printf './%s\0' "${f#./}"
     done < "$tmpd/hidden" > "$tmpd/odd"
@@ -1817,6 +1854,12 @@ if [ "$in_git" -eq 1 ]; then
         FILENAME != said && hides($0) { said = FILENAME; printf "%s, ", substr(said, 3) }' < "$tmpd/odd")
     [ -z "$odd" ] || printf 'check: note: characters that do not show in %s: look what they hide (rule 37)\n' "${odd%, }"
 fi
+# A text with another ending can be a fixture in UTF-16, so a zero byte in one is a note.
+LC_ALL=C grep -E '[.](txt|text|rst|adoc|org|mdc|markdown|mdx)$' "$tmpd/all" > "$tmpd/docs"
+with_zero "$tmpd/docs" > "$tmpd/holds"
+while IFS= read -r f; do
+    skipped "$f" || printf 'check: note: %s holds a zero byte: git shows no change of such a file (rule 37)\n' "${f#./}"
+done < "$tmpd/holds"
 fi # check 20
 
 # 21. Every W-n (a walkthrough, rule 38) cited in DESIGN.md, TASKS.md, TODO_human.md, POSTMORTEM.md or
@@ -1846,8 +1889,9 @@ fi # check 21
 # so the rule's own `rsync --delete` passes. History is exempt: POSTMORTEM.md, CHANGELOG.md, JOURNAL.md,
 # RESEARCH_*.md, docs/journal/, handoffs and requests, and this checker.
 if want 22 39; then
-if [ "$in_git" -eq 1 ]; then git grep -zlIF --untracked rsync 2>/dev/null | LC_ALL=C tr '\n\000' '\001\n' | sed 's|^|./|'
-else grep -rlIF --exclude-dir=.git rsync . 2>/dev/null; fi | while IFS= read -r f; do
+# -a: a file that a branch calls binary, or one with a zero byte in it, is searched like any other (2.43.2, auditer's review).
+if [ "$in_git" -eq 1 ]; then git grep -zlaF --untracked rsync 2>/dev/null | LC_ALL=C tr '\n\000' '\001\n' | sed 's|^|./|'
+else grep -rlaF --exclude-dir=.git rsync . 2>/dev/null; fi | while IFS= read -r f; do
     [ -f "$f" ] || continue
     case "$f" in ./scripts/check-standard.sh|*_handoff.md|*_request.md|*/docs/journal/*) continue ;; esac
     case "${f##*/}" in POSTMORTEM.md|CHANGELOG.md|JOURNAL.md|RESEARCH_*.md) continue ;; esac
