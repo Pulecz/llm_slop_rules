@@ -297,13 +297,14 @@ The closest tools, each by its own goals (the survey of 2026-09-10, DESIGN D-011
 - caveman (https://github.com/JuliusBrussee/caveman), terse replies for the agent. We use it for
   the narration between tool calls and keep what the human reads in plain sentences (rule 33).
   Without Node.js it installs, shows as enabled and does nothing (seen 2026-12-30).
-  Measured in the owner's sessions (2026-10-06): prose was 3% of output tokens, a controlled run
-  cut visible text by 5%, and the saving was 1 to 2% of total spend, so it is a reading preference
-  more than a saving. Keep the `caveman` skill at its default level, the reminder its hook adds to
+  Measured with this plugin on a fresh PC (2026-12-30, Claude Opus 5.6, 24 calls on four small
+  writing tasks): what a person reads was 9% shorter, output tokens and price were the same, since
+  the model thought more. So it is a reading preference and no saving.
+  Keep the `caveman` skill at its default level, the reminder its hook adds to
   every prompt (without it the style drifts after long tool output) and its "When to break the
   rules", with rule 33 on top. Leave off `/caveman ultra` and `/caveman wenyan` (harder to read),
   `/caveman-compress` on files the checks read (it rewrites them and sends them to the model
-  provider), the add-on skills (the plugin already rides on every request, about 1,260 input
+  provider), the add-on skills (the plugin already rides on every request, about 1,850 input
   tokens), the proxy and the CLI, and the savings figures, which nothing measures (D-010).
 
 ## Licence

@@ -35,7 +35,7 @@ say after part 4 that Claude Code has to be started again.
   estimate. Against: its code runs in every session, and it refuses a tick that comes too early. To set it up, put
   `"CLAUDE_CODE_PLUGIN_DIRS": "<this clone>/contrib/claude-code/plan-progress"` into `env` in `~/.claude/settings.json`, with
   the real path, and change nothing else there; where the variable is set already, show its value and ask.
-- **caveman.** Short replies between the steps. Against: it saves little, since what a session costs is mostly not its replies.
+- **caveman.** Shorter replies, about a tenth less to read. Against: it saves no money (measured, see the README).
   Look for `node` first: without Node.js it installs and does nothing, without a word. Say so and let the human install that.
   Then `claude plugin marketplace add JuliusBrussee/caveman && claude plugin install caveman@caveman`.
 
