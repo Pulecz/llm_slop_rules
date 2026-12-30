@@ -3,6 +3,25 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.43.4] - 2026-12-30
+### Security
+Found by auditer (published as fuguhiki) in a read of 2.43.3 by hand: five LOW causes. Each has a test and a commit of its own.
+- A project entered over a link: the folder above the real one is asked, as find and the start of a program take it.
+- The group of your own name counts as somebody else when somebody else is in it, by its list or as a first group. So does an
+  access list that lets others write.
+- `include standard.mk` and `include release.mk` go above the first `$(shell ...)`. The pages and `make adopt` say so now, and
+  docs-check has a note (check 24) that names the line.
+- `make adopt` prints the default goal of the project's Makefile as it stands there.
+- `make hook` writes no file through a link that came with a project's `.git` folder.
+### Fixed
+- `.tooling-sums` has the lines of 2.43.2 again: an upgrade from it took untouched files for edited ones and stopped.
+### Asked of adopters
+- A note "runs a command in line N, above `include standard.mk`": move the include above that line. Your first target stays
+  the default.
+- "is not used: ... others can write to it", and you are alone on the PC: somebody else is in your group (`getent group`), or
+  the folder has an access list (`getfacl`). `chmod g-w` on the folder ends both.
+- With the plan-progress mod: start Claude Code again after the upgrade.
+
 ## [2.43.3] - 2026-12-30
 ### Security
 Found by auditer (published as fuguhiki) in its seventh look: seven causes, and an eighth place that a new test found. Each has
