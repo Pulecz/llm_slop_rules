@@ -1386,32 +1386,16 @@ while IFS= read -r f; do
 done < "$tmpd/tracked" > "$list"
 # A zero byte in code: git, grep and an awk take the file for a binary one, or the line for ended there, and pass over what a
 # shell runs all the same. Until 2.43.1 one in the first KiB took the file off this list, and so out of every check that
-# reads it; now it stays, and check 20 fails it (2.43.2, auditer's review). A video is no code: an adopter's MPEG-TS
-# fixtures end in .ts and read as TypeScript, 1,258 "non-ASCII lines"; its packets of 188 bytes begin with a G each. A
-# script can be written so that it has them too, so what goes for a video is named. Bytes, never characters: in a UTF-8
-# locale BSD tr stops at a byte that is not UTF-8 (2.31.0).
+# reads it; now it stays, and check 20 fails it (2.43.2, auditer's review). A video that ends in .ts is no exception: a
+# script can be written so that it looks like one, so the fixtures are named in [checks] skip, where a diff shows it
+# (2.43.3, auditer's review). Bytes, never characters: in a UTF-8 locale BSD tr stops at a byte that is not UTF-8 (2.31.0).
 zeros() { LC_ALL=C tr -cd '\000' | head -c 1 | LC_ALL=C tr '\000' x; } # says x when a zero byte comes in
 with_zero() { # with_zero <list>: its files that hold one; all are asked at once first, for there is hardly ever one
     [ -s "$1" ] && [ -n "$(tr '\n' '\0' < "$1" | xargs -0 cat 2>/dev/null | zeros)" ] || return 0
     while IFS= read -r f; do [ -z "$({ zeros < "$f"; } 2>/dev/null)" ] || printf '%s\n' "$f"; done < "$1"
 }
-packet() { head -c "$2" "$1" | tail -c 1 | LC_ALL=C tr -d '\000'; } # the byte at that place
-is_video() { # the first two packets, and the third in a file that is long enough for it
-    size=$(($(wc -c < "$1")))
-    [ "$size" -ge 189 ] && [ "$(packet "$1" 1)$(packet "$1" 189)" = GG ] || return 1
-    [ "$size" -lt 377 ] || [ "$(packet "$1" 377)" = G ]
-}
-: > "$tmpd/zero"; : > "$tmpd/video"
 { cat "$list"; sed 's|^|./|' "$umatched"; } > "$out"
-with_zero "$out" > "$tmpd/holds"
-while IFS= read -r f; do
-    to=zero; case $f in *.ts) ! is_video "$f" || to=video ;; esac
-    printf '%s\n' "$f" >> "$tmpd/$to"
-done < "$tmpd/holds"
-if [ -s "$tmpd/video" ]; then
-    LC_ALL=C grep -vxF -f "$tmpd/video" "$list" > "$out"; cat "$out" > "$list"
-    sed 's|^\./|check: note: |; s|$| is taken for a video, not read as code: look that it is one|' "$tmpd/video"
-fi
+with_zero "$out" > "$tmpd/zero"
 if want 9 11; then
 BASE=$S_code_fork_base
 if [ -n "$BASE" ] && [ "$in_git" -ne 1 ]; then
@@ -1831,8 +1815,9 @@ while IFS= read -r line; do fail "$line"; done < "$out"
         f, n[f] }' \
     < "$tmpd/kept" | sort
 while IFS= read -r f; do
+    film=; case $f in *.ts) film=", as a video that ends in .ts" ;; esac
     fail "${f#./} is code and holds a zero byte: tools pass over a text behind one (rule 37); take it out, or name the" \
-        "file in checks.skip"
+        "file in [checks] skip$film"
 done < "$tmpd/zero"
 # Such a character in any other file is a note (2.42.0), in code too, where check 9 refuses no more than what is not ASCII
 # (2.43.2, auditer's review: an escape in a script was neither). git looks for them and leaves binary files out, so the many

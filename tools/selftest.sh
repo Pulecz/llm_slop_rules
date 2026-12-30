@@ -345,9 +345,9 @@ git -C "$T/a" rm -q --cached bad.py && rm "$T/a/bad.py"   # left staged by the h
 expect ok "a narrower width never fails on the standard's own helpers" -- sh -c \
     "! (cd '$T/a' && STANDARD_WIDTH=92 sh scripts/check-standard.sh 2>&1 | grep -qE 'standard\.mk|check-standard\.sh')"
 { printf 'G\000\000\303\251'; head -c 183 /dev/zero; printf 'G\000\303\n'; } > "$T/a/fixture.ts" && git -C "$T/a" add fixture.ts
-expect ok "a video that ends in .ts is no code: packets of 188 bytes, a G before each" -- chk "$T/a" X=1
-grep -q '^check: note: fixture.ts is taken for a video, not read as code' "$T/out" \
-    || { echo "FAIL nothing says that a file is left out as a video"; bad=1; }
+expect fail "a video that ends in .ts is read as code: packets of 188 bytes, a G before each" -- chk "$T/a" X=1
+grep -q '^check: fixture.ts is code and holds a zero byte.* in \[checks\] skip, as a video that ends in .ts' "$T/out" \
+    || { echo "FAIL nothing says where the name of a video goes"; bad=1; }
 printf 'const a = "\303\251"\n' > "$T/a/fixture.ts" && git -C "$T/a" add fixture.ts
 expect fail "text .ts with non-ASCII still fails" -- chk "$T/a" X=1
 # 2.31.0 (an outside macOS series, patch 3 of 8): the NUL test counts bytes in any locale. BSD tr in a UTF-8 locale
@@ -2750,15 +2750,15 @@ printf '[checks]\nskip = ["late.sh", "listed.py"]\n' > "$X/r/standard.toml"; git
 expect ok "checks.skip lets a fixture with a zero byte through" -- chk "$X/r" X=1
 mv "$X/r/late.sh" "$X/r/listed.py" "$X/aside/"; cat "$X/aside/standard.toml" > "$X/r/standard.toml"; git -C "$X/r" add -A
 
-# A script with a G where the first two packets of a video begin: the third is asked too, when the file is that long.
-{ printf 'G = 1 // \000 \303\251'; head -c 175 /dev/zero | tr '\000' ' '; printf 'G\n'; } > "$X/r/two.ts"
-{ cat "$X/r/two.ts"; head -c 400 /dev/zero | tr '\000' '/'; printf '\nx = "\303\251"\n'; } > "$X/r/three.ts"
+# A script can be written so that it looks like a video: every .ts file with a zero byte is code, until its name is on the list.
+{ printf 'G = 1 // \000\n"\303\251"'; head -c 173 /dev/zero | tr '\000' ' '; printf 'G\n'; } > "$X/r/two.ts"
 git -C "$X/r" add -A
-expect fail "docs-check: a script that has two packets of a video and not the third" -- chk "$X/r" X=1
-grep -q '^three.ts:3: non-ASCII' "$T/out" && grep -q '^check: three.ts is code and holds a zero byte' "$T/out" \
-    && grep -q '^check: note: two.ts is taken for a video, not read as code' "$T/out" \
-    || { echo "FAIL which .ts file is a video"; bad=1; }
-mv "$X/r/two.ts" "$X/r/three.ts" "$X/aside/"; git -C "$X/r" add -A
+expect fail "docs-check: a script with the packets of a video" -- chk "$X/r" X=1
+grep -q '^two.ts:2: non-ASCII' "$T/out" && grep -q '^check: two.ts is code and holds a zero byte' "$T/out" \
+    || { echo "FAIL a script went for a video"; bad=1; }
+printf '[checks]\nskip = ["two.ts"]\n' > "$X/r/standard.toml"; git -C "$X/r" add -A
+expect ok "docs-check: a video that is named in checks.skip" -- chk "$X/r" X=1
+mv "$X/r/two.ts" "$X/aside/"; cat "$X/aside/standard.toml" > "$X/r/standard.toml"; git -C "$X/r" add -A
 
 # A zero byte in a text: git shows no change of the file, and a session reads it all the same.
 printf '# A\n\nread \000 this\n' > "$X/r/docs/zero.md"; cp "$X/r/docs/zero.md" "$X/r/notes.txt"; git -C "$X/r" add -A
