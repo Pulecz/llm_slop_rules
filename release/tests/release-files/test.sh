@@ -93,6 +93,9 @@ for how in make just; do
     is "  nor a link" "$(by "$how" | grep -c "$not_used")" 1
     is "  and nothing of it ran" "$(by "$how" | grep -c v9)" 0
     is "  a link that was named is" "$(export PUBLIC_RELEASE_STANDARD=../llm_slop_rules/release; by "$how" | cut -c1-2)" v9
+    unlink "$q/llm_slop_rules"; ln -s nowhere "$q/llm_slop_rules"
+    is "  one that is not there, or a link to nothing, is not found" "$(by "$how" | grep -c 'llm_slop_rules not found; name')" 1
+    is "  and no program is started by its path" "$(by "$how" | grep -c 'scripts/release-check not found')" 0
     unlink "$q/llm_slop_rules"; mv "$q/real" "$q/llm_slop_rules"
 done
 run v1.0.0 "$r"; is "an existing output is never overwritten" "$st" 1

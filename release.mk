@@ -2,13 +2,28 @@
 # Sets no default goal: the project's own `help` stays the default. PUBLIC_RELEASE_STANDARD is
 # the directory that holds the tools' scripts/; set it before the include if it is not the one
 # below. GPL-3.0-or-later.
-PUBLIC_RELEASE_STANDARD ?= release
+PUBLIC_RELEASE_FOUND := $(if $(filter undefined,$(origin PUBLIC_RELEASE_STANDARD)),../llm_slop_rules)
+PUBLIC_RELEASE_STANDARD ?= ../llm_slop_rules/release
+# A folder that nobody named, only found: its programs are started when it is a real folder of yours that not everybody can
+# write to. A link has to be named.
+PUBLIC_RELEASE_OURS = d='$(PUBLIC_RELEASE_FOUND)'; [ -z "$$d" ] || [ -e "$$d" ] || { \
+	echo "$@: $$d not found; name the release/ of llm_slop_rules in PUBLIC_RELEASE_STANDARD" >&2; exit 1; }; \
+	[ -z "$$d" ] || \
+	[ -n "$$(find "$$d" -prune -type d -user "$$(id -u)" ! -perm -0002 2>/dev/null)" ] || { \
+	echo "$@: $$d is not used: it is a link, not yours, or open for everybody to write to;" \
+		"name its release/ in PUBLIC_RELEASE_STANDARD" >&2; exit 1; }
 .PHONY: release-check release-files
 release-check: ## what must not go out or is missing before a release; lists every failure, exit 1 on any
-	@rc='$(PUBLIC_RELEASE_STANDARD)/scripts/release-check'; \
+	@$(PUBLIC_RELEASE_OURS); rc='$(PUBLIC_RELEASE_STANDARD)/scripts/release-check'; \
 	if [ -x "$$rc" ]; then "$$rc"; else \
 		echo "release-check: $$rc not found: PUBLIC_RELEASE_STANDARD is wrong" >&2; \
 		exit 1; fi
+# The tag as it is typed: git takes a quote in one, and make runs a $(shell ...) in a value of its command line where
+# it is used, and where it hands the variable on to a recipe, which the unexport ends.
+ifneq ($(filter release-files,$(MAKECMDGOALS)),)
+unexport TAG
+endif
+release-files: export PUBLIC_RELEASE_TAG = $(value TAG)
 release-files: ## TAG=vX.Y.Z: the signed tag's source archive, SBOM and SHA256SUMS, into dist/
-	@[ -n '$(TAG)' ] || { echo "release-files: name the tag, TAG=vX.Y.Z" >&2; exit 2; }
-	@'$(PUBLIC_RELEASE_STANDARD)/scripts/release-files' '$(TAG)' .
+	@[ -n "$$PUBLIC_RELEASE_TAG" ] || { echo "release-files: name the tag, TAG=vX.Y.Z" >&2; exit 2; }
+	@$(PUBLIC_RELEASE_OURS); '$(PUBLIC_RELEASE_STANDARD)/scripts/release-files' "$$PUBLIC_RELEASE_TAG" .

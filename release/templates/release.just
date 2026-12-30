@@ -11,7 +11,9 @@ PUBLIC_RELEASE_NAMED := env("PUBLIC_RELEASE_STANDARD", "")
 release-standard-is-yours:
     #!/bin/sh
     [ -z {{quote(PUBLIC_RELEASE_NAMED)}} ] || exit 0
-    [ {{quote(PUBLIC_RELEASE_STANDARD)}} = ../llm_slop_rules/release ] && [ -e ../llm_slop_rules ] || exit 0
+    [ {{quote(PUBLIC_RELEASE_STANDARD)}} = ../llm_slop_rules/release ] || exit 0
+    [ -e ../llm_slop_rules ] || { echo "release: ../llm_slop_rules not found; name the release/ of llm_slop_rules in" \
+        "PUBLIC_RELEASE_STANDARD" >&2; exit 1; }
     [ -z "$(find ../llm_slop_rules -prune -type d -user "$(id -u)" ! -perm -0002 2>/dev/null)" ] || exit 0
     echo "release: ../llm_slop_rules is not used: it is a link, not yours, or open for everybody to write to;" \
         "name its release/ in PUBLIC_RELEASE_STANDARD" >&2

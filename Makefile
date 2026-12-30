@@ -83,7 +83,9 @@ ADOPT := $(foreach p,$(ADOPT_ALL),$(if $(wildcard $(firstword $(subst :, ,$(p)))
 -include release-steps.mk
 # The release check (rule 27, `release/README.md`): the public repo carries the folder `release/` and a release.mk since
 # 2.36.0, read only where the check is there (2.27.0); the private standard has no release.mk and is never released.
-ifneq ($(wildcard $(or $(PUBLIC_RELEASE_STANDARD),release)/scripts/release-check),)
+# The public release.mk is release/templates/release.mk itself, so no repair of one is missing in the other (2.43.3).
+PUBLIC_RELEASE_STANDARD ?= release
+ifneq ($(wildcard $(PUBLIC_RELEASE_STANDARD)/scripts/release-check),)
 -include release.mk
 endif
 

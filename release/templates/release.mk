@@ -6,7 +6,9 @@ PUBLIC_RELEASE_FOUND := $(if $(filter undefined,$(origin PUBLIC_RELEASE_STANDARD
 PUBLIC_RELEASE_STANDARD ?= ../llm_slop_rules/release
 # A folder that nobody named, only found: its programs are started when it is a real folder of yours that not everybody can
 # write to. A link has to be named.
-PUBLIC_RELEASE_OURS = d='$(PUBLIC_RELEASE_FOUND)'; [ ! -e "$$d" ] || \
+PUBLIC_RELEASE_OURS = d='$(PUBLIC_RELEASE_FOUND)'; [ -z "$$d" ] || [ -e "$$d" ] || { \
+	echo "$@: $$d not found; name the release/ of llm_slop_rules in PUBLIC_RELEASE_STANDARD" >&2; exit 1; }; \
+	[ -z "$$d" ] || \
 	[ -n "$$(find "$$d" -prune -type d -user "$$(id -u)" ! -perm -0002 2>/dev/null)" ] || { \
 	echo "$@: $$d is not used: it is a link, not yours, or open for everybody to write to;" \
 		"name its release/ in PUBLIC_RELEASE_STANDARD" >&2; exit 1; }
