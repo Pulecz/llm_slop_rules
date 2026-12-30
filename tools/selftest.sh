@@ -2851,6 +2851,7 @@ ln -s real "$X/k/llm_slop_rules_public"; beside fail 'a link'
 expect ok "handoff: a kit that was named may be a link" -- env STANDARD_OTHER_KIT="$X/k/llm_slop_rules_public" \
     PLAYGROUND="$X/k/pg" sh "$X/k/std/tools/handoff.sh" --dry
 
+
 # 2.35.0: docs-check without rule 25 left two files a run, 374 of them in one /tmp before anyone looked.
 expect ok "no script under test leaves a temporary file" -- \
     sh -c 'l=$(ls -lA "$1" | sed 1d); echo "$l"; [ -z "$l" ]' - "$TMPDIR"
