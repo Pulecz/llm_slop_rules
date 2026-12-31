@@ -2912,6 +2912,16 @@ above '' 'in a comment, a recipe, a define and a plain =' \
 above '' 'under an unexport of its own' 'unexport FILE SHA TAG\nV := $(shell date)\ninclude standard.mk\n'
 above '' 'no include' 'V := $(shell date)\n'
 
+# 2.43.5: a project with both files. The $(shell ...) of standard.mk ran before make had read release.mk and its unexport, and
+# make 4.4 works out for it what stands in TAG=, FILE= and SHA=. An $(info ...) prints a line each time that happens.
+mkdir "$Y/both"; cp "$HERE/templates/standard.mk" "$HERE/release/templates/release.mk" "$Y/both/"
+for order in 'standard.mk release.mk' 'release.mk standard.mk'; do
+    printf 'help:\n\t@:\ninclude %s\n' $order > "$Y/both/Makefile"
+    expect ok "a value is taken as typed: $order" -- sh -c 'cd "$1" && { make -n release-files "TAG=\$(info worked)v1"
+        make -n handoff-done "FILE=\$(info worked)x_handoff.md" "SHA=\$(info worked)0"; } > said 2>&1
+        ! grep worked said' - "$Y/both"
+done
+
 # adopt prints the default goal that the repo's Makefile names. An `echo` that works out `\n`, as dash's does and bash's with
 # xpg_echo, made a line of its own of it.
 mkdir "$Y/goal"; printf '.DEFAULT_GOAL := x\\nadopt:_all_fine\n' > "$Y/goal/Makefile"
