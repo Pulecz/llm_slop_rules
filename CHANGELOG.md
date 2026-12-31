@@ -3,6 +3,19 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.43.5] - 2026-12-31
+### Security
+Found by auditer (published as fuguhiki) in a read of 2.43.4 by hand: two LOW causes. Each has a test and a commit of its own.
+- `make release-files TAG=...` takes the tag as typed in a project that includes `standard.mk` before `release.mk` as well. make
+  4.4 worked out what stands in it while it read the first of the two.
+- The note about a command above the includes (check 24) reads a Makefile once, whatever is in it. One of a megabyte, written
+  for it, kept the check busy for minutes, and the check runs in the commit hook. Over a megabyte it says that it did not read
+  the file.
+### Changed
+- The same note sees a name whose value runs a command also inside `$(call ...)` and with an ending replaced (`$(NAME:a=b)`).
+### Asked of adopters
+- Nothing.
+
 ## [2.43.4] - 2026-12-30
 ### Security
 Found by auditer (published as fuguhiki) in a read of 2.43.3 by hand: five LOW causes. Each has a test and a commit of its own.
