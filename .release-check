@@ -30,3 +30,4 @@ read-through	fead1b2f6108	2026-12-30
 read-through	60781f582dd5	2026-12-30
 read-through	d5059deb82da	2026-12-31
 read-through	a264b0c85df3	2026-12-31
+accept	wording	tools/selftest.sh	1	made-up strings the tests look for
