@@ -16,7 +16,7 @@ computer folded in; waiting for the first strangers' feedback.
 ## Self-test (before the first edit of a session)
 Answer from the docs, not from memory; a miss means re-read, not edit.
 - Where is the kit edited, and how does a fix reach this repo? (D-004)
-- Which rules are in, and which are marked tested? (D-013, README "The rules")
+- Which rules are in, and which are marked tested? (D-013, rules/README.md)
 - What does every commit here pass before it is made? (D-005)
 
 ## Hard rules (each with its reason)
