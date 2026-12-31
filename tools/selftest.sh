@@ -2929,6 +2929,67 @@ cat "$Y/mk/big" "$Y/mk/big" "$Y/mk/big" > "$Y/mk/Makefile"; chk "$Y/mk" X=1 > "$
 grep -q '^check: note: Makefile has [0-9]* bytes, over 1000000: not read' "$T/out" \
     || { echo "FAIL check 24 says nothing of a file it did not read"; bad=1; }
 
+# 2.43.6: very long lines that a branch brought. Rows just under the bound, a hundred of them, made of blanks that end in a
+# letter: ` +$` was tried from each blank, for minutes in macOS's awk and in gawk before 5.4. The awk here, that gawk's matcher
+# (GAWK_GNU_MATCHERS, which other awks ignore) and the one-true-awk where there is one. A time limit is the test.
+mkdir -p "$Y/long/bin"; fresh "$Y/long/r"; L=$Y/long/r
+[ -z "$ota" ] || { printf '#!/bin/sh\nexec "%s" "$@"\n' "$ota" > "$Y/long/bin/awk"; chmod +x "$Y/long/bin/awk"; }
+cp -r "$L" "$Y/long/clean"
+LC_ALL=C awk -v d="$L" 'BEGIN { b = sprintf("%9900s", "")
+    for (i = 100; i < 200; i++) {
+        printf "| T-%d | open%sx | M | a | b |\n## H%sx\n", i, b, b >> (d "/TASKS.md")
+        printf "## Later%sx\n", b >> (d "/TODO_human.md")
+        printf "| W-%d | ready%sx | b |\n", i, b >> (d "/DESIGN.md") }
+    print "| T-200 | waits on T-100 | S | a | b |" >> (d "/TASKS.md")
+    printf "%200000sV = 1\ninclude standard.mk\n", "" > (d "/Makefile")
+    for (i = 0; i < 100000; i++) printf "`rsync` a `x``y` \"I built it\" " >> (d "/notes.md")
+    print "`rsync -a --delete a/ b/`" >> (d "/notes.md")
+    print "#!/bin/sh\n:\nrsync -a a/ \\" > (d "/go.sh"); for (i = 0; i < 400000; i++) print "-x \\" >> (d "/go.sh")
+    print "b/ --delete" >> (d "/go.sh") }'
+for with in here old ota; do
+    case $with in
+        here) p=$PATH; g= ;;
+        old)  p=$PATH; g=1 ;;
+        ota)  [ -n "$ota" ] || continue; p=$Y/long/bin:$PATH; g= ;;
+    esac
+    # shellcheck disable=SC2016 # the inner shell works it out
+    expect ok "long lines keep nothing busy: $with" -- \
+        env PATH="$p" ${g:+GAWK_GNU_MATCHERS=1} timeout 20 sh -c 'cd "$1" || exit 1
+        sh scripts/check-standard.sh > said 2>&1; sh scripts/check-standard.sh --progress > told 2>&1
+        grep -q "^check: notes.md:1: rsync with a deleting flag" said \
+            && grep -q "^check: go.sh:3: rsync with a deleting flag" said && grep -q "^Progress: " told' - "$L"
+done
+# Over the bound the run ends with the name of the line, for each document that the checks go over again and again.
+for f in TASKS.md TODO_human.md DESIGN.md JOURNAL.md CLAUDE.md docs/journal/0000-x.md spikes/README.md; do
+    cp -r "$Y/long/clean" "$Y/long/one"; mkdir -p "$Y/long/one/spikes" "$Y/long/one/docs/journal"
+    LC_ALL=C awk 'BEGIN { printf "x%10000s\n", "y" }' >> "$Y/long/one/$f"
+    expect fail "a line over the bound: $f" -- sh -c 'cd "$1" && sh scripts/check-standard.sh' - "$Y/long/one"
+    grep -q "^check: $f:[0-9]*: a line of 10001 bytes, over 10000: break it up" "$T/out" \
+        && [ "$(grep -vc "^check: note: " "$T/out")" -eq 1 ] \
+        || { echo "FAIL a line over the bound: $f is not the one thing said"; bad=1; }
+    mv "$Y/long/one" "$Y/long/was-$(printf '%s' "$f" | tr '/.' '--')"
+done
+expect fail "progress: a line over the bound" -- \
+    sh -c 'cd "$1" && sh scripts/check-standard.sh --progress' - "$Y/long/was-TASKS-md"
+# A document of the project's own may have one (an adopter's list of links), and in standard.toml it is an error.
+cp -r "$Y/long/clean" "$Y/long/own"; LC_ALL=C awk 'BEGIN { printf "x%20000s\n", "https://y" }' > "$Y/long/own/links.md"
+(cd "$Y/long/own" && sh scripts/check-standard.sh 2>&1) | grep -q 'links.md:1: a line of' \
+    && { echo "FAIL a long line in a document of the project's own is refused"; bad=1; }
+LC_ALL=C awk 'BEGIN { printf "[docs]\nwidth = 200%200000sx\n", "" }' > "$Y/long/own/standard.toml"
+expect fail "a line over the bound: standard.toml" -- \
+    env PATH="$Y/long/bin:$PATH" timeout 10 sh -c 'cd "$1" && sh scripts/check-standard.sh' - "$Y/long/own"
+grep -q '^check: settings: standard.toml:2: a line of 200012 characters, over 10000' "$T/out" \
+    || { echo "FAIL a line over the bound: standard.toml is not named"; bad=1; }
+# An old variable of a build file: the settings read its value from the environment, and make upgrade from the file.
+LC_ALL=C awk 'BEGIN { printf "200%120000sx", "" }' > "$Y/long/value"
+{ printf 'STANDARD_WIDTH := '; cat "$Y/long/value" "$Y/long/value"; } > "$Y/long/own/Makefile"
+rm "$Y/long/own/standard.toml"
+expect fail "a long value of an old variable: the settings" -- env PATH="$Y/long/bin:$PATH" timeout 5 \
+    sh -c 'cd "$1" && STANDARD_WIDTH=$(cat ../value) sh scripts/check-standard.sh --settings' - "$Y/long/own"
+grep -q 'width wants a whole number' "$T/out" || { echo "FAIL a long value of an old variable stops the settings"; bad=1; }
+expect ok "a long value of an old variable: make upgrade" -- env PATH="$Y/long/bin:$PATH" timeout 10 \
+    sh "$HERE/tools/migrate-settings.sh" "$Y/long/own" "$HERE/templates/standard.toml"
+
 # 2.43.5: a project with both files. The $(shell ...) of standard.mk ran before make had read release.mk and its unexport, and
 # make 4.4 works out for it what stands in TAG=, FILE= and SHA=. An $(info ...) prints a line each time that happens.
 mkdir "$Y/both"; cp "$HERE/templates/standard.mk" "$HERE/release/templates/release.mk" "$Y/both/"

@@ -37,6 +37,21 @@ HIDES='function loose(s) {
     if (s ~ /'"$SELECTOR$SELECTOR"'/) return 1
     gsub(/[\200-\377]\357\270[\216\217]|[0-9#*]\357\270\217\342\203\243/, "", s); return s ~ /'"$SELECTOR"'/ }
 function hides(s) { sub(/\r$/, "", s); return s ~ /[\001-\010\013-\037\177]|'"$UNSEEN"'/ || loose(s) }'
+# A branch can bring a line of a megabyte, and the hook reads it (2.43.6, auditer's review). trim(s) cuts the blanks at both
+# ends, those at the end in pieces: ` +$` is tried again from each blank of a run inside the text, which takes the square of
+# its length in macOS's awk and in gawk before 5.4. overlong(): each line of these files over LINE_MAX bytes, by name. The
+# checks go over a line of the standard's documents again and again, so one like that ends the run before they start.
+TRIM='function trim(s,    k) {
+    sub(/^[ \t]+/, "", s)
+    for (k = 4096; k >= 1 && s ~ /[ \t]$/; k = int(k / 2))
+        while (substr(s, length(s) - k + 1) ~ /^[ \t]+$/) s = substr(s, 1, length(s) - k)
+    return s }'
+LINE_MAX=10000
+overlong() { # overlong <file>...
+    LC_ALL=C awk -v max="$LINE_MAX" 'length > max && ++n <= 5 {
+        f = FILENAME; sub(/^\.\//, "", f)
+        printf "%s:%d: a line of %d bytes, over %d: break it up, no check reads on before that\n", f, FNR, length, max }' "$@"
+}
 # Languages whose comments begin with two slashes.
 SLASHES='[.](rs|go|c|h|cc|cpp|hpp|cs|java|kt|zig|js|mjs|jsx|ts|tsx|gd|swift|php|dart|scala)$'
 # Text as a terminal may show it: each of them comes out as `?`; a tab and a line break stay. one(): a value from outside
@@ -100,8 +115,9 @@ h_items() { [ -f TODO_human.md ] && grep -oE "$H_ITEM" TODO_human.md \
 # title starts with "Parked". A title matches a listed one when it equals it or goes on after it
 # with a space or "(". The preamble before the first `## ` is never part of it.
 todo_queued() {
-    awk -v q="$S_todo_human_queue" 'BEGIN { n = split(q, it, "|") }
-        /^## / { t = substr($0, 4); sub(/[ \t]+$/, "", t); on = 0
+    awk -v q="$S_todo_human_queue" "$TRIM"'
+        BEGIN { n = split(q, it, "|") }
+        /^## / { t = trim(substr($0, 4)); on = 0
                  if (n == 0) on = t !~ /^Parked/
                  for (i = 1; i <= n; i++)
                      if (t == it[i] || index(t, it[i] " ") == 1 || index(t, it[i] "(") == 1) on = 1 }
@@ -134,7 +150,7 @@ read_settings() {
     g=; [ -f "$STANDARD_GLOBAL" ] && g=$STANDARD_GLOBAL
     awk -v mode="$1" -v want="${2:-}" -v ram="$(ram_kb)" -v repo="$r" -v global="$g" -v gpath="$STANDARD_GLOBAL" \
         -v RULES_MAX="$RULES_MAX" \
-        -v gitaud="$(git config --path standard.auditer 2>/dev/null)" '
+        -v gitaud="$(git config --path standard.auditer 2>/dev/null)" -v line_max="$LINE_MAX" "$TRIM"'
     function err(where, msg) { printf "check: settings: %s: %s\n", where, msg > "/dev/stderr"; bad = 1 }
     function ltrim(s) { sub(/^[ \t]+/, "", s); return s }
     function rest_ok(s) { s = ltrim(s); return s == "" || substr(s, 1, 1) == "#" }
@@ -191,7 +207,7 @@ read_settings() {
             if (!rest_ok(substr(s, 2))) { perr = "text after the list: " ltrim(substr(s, 2)); return }
             ptype = "list"; return
         }
-        t = s; sub(/[ \t]*(#.*)?$/, "", t)
+        t = s; sub(/#.*/, "", t); t = trim(t)
         if (t == "true" || t == "false") { ptype = "bool"; pval = t; return }
         if (t ~ /^(0|[1-9][0-9]*)$/) { ptype = "int"; pval = t; return }
         perr = "not a value read here: " t " (a quoted string, a whole number, true or false, or a one-line [list])"
@@ -217,6 +233,7 @@ read_settings() {
         sec = ""; nr = 0
         while ((getline line < path) > 0) {
             nr++; where = path ":" nr; sub(/\r$/, "", line)
+            if (length(line) > line_max) { err(where, "a line of " length(line) " characters, over " line_max); continue }
             if (line ~ /^[ \t]*(#.*)?$/) continue
             if (line ~ /^[ \t]*\[/) {
                 if (line !~ /^[ \t]*\[[A-Za-z0-9_-]+\][ \t]*(#.*)?$/) {
@@ -292,7 +309,7 @@ read_settings() {
             k = ORDER[i]; v = OLD[k] == "" ? "" : ENVIRON[OLD[k]]
             # make keeps the blanks before a trailing comment in a value (`:= 92  # narrow`); 2.21.0 read
             # them as 92 (2.22.0 fleet run: one such width), so they are trimmed here.
-            gsub(/^[ \t]+|[ \t]+$/, "", v)
+            v = trim(v)
             if (v == "") continue
             if (TYPE[k] == "list") { gsub(/[ \t]+/, " ", v); v = ltrim(v); sub(/ $/, "", v); kind = "list" }
             else if (TYPE[k] == "int") kind = v ~ /^(0|[1-9][0-9]*)$/ ? "int" : "str"
@@ -684,8 +701,9 @@ if [ "${1:-}" = --progress ]; then
     # Light keeps a question in DESIGN alone and has no scope ladder, so nothing there lacks a row (2.42.0, an adopter).
     light=0; ! grep -qs '^Standard: .*(profile: light)$' CLAUDE.md || light=1
     [ -f TODO_human.md ] && set -- "$@" TODO_human.md
+    long=$(overlong "$@"); [ -z "$long" ] || { say "$long" | plain >&2; exit 1; }
     tags=$(git tag -l 'v[0-9]*' 2>/dev/null | tr '\n' ' ')
-    awk -F'|' -v one="$WAIT_ONE" -v h_now=" $(h_items) " -v tags=" $tags " -v design="$design" -v light="$light" '
+    awk -F'|' -v one="$WAIT_ONE" -v h_now=" $(h_items) " -v tags=" $tags " -v design="$design" -v light="$light" "$TRIM"'
         function pct(a, b) { return b ? int(100 * a / b) : 0 }
         function add(list, x) { return list == "" ? x : list ", " x }
         function part(line, n, what) { return n ? line ", " n " " what : line }
@@ -708,7 +726,7 @@ if [ "${1:-}" = --progress ]; then
         FILENAME == "DESIGN.md" {
             if ($0 ~ /^## /) { ladder = ($0 ~ /^## +Scope ladder/); next }
             if ($2 ~ /^ *W-[0-9]+ *$/) {
-                x = $2; gsub(/ /, "", x); s = $3; gsub(/^ +| +$/, "", s)
+                x = $2; gsub(/ /, "", x); s = trim($3)
                 if (tolower(s) ~ /^dropped/) next
                 if (!(x in wstat)) worder[++nwk] = x
                 wstat[x] = s; next }
@@ -734,9 +752,9 @@ if [ "${1:-}" = --progress ]; then
             while (match(line, /v[0-9]+[.][0-9]+/)) {
                 scited[substr(line, RSTART, RLENGTH)] = 1; line = substr(line, RSTART + RLENGTH) }
         }
-        /^## / { head = substr($0, 4); sub(/ +$/, "", head); next }
+        /^## / { head = trim(substr($0, 4)); next }
         $2 ~ /^ *T-[0-9]+ *$/ {
-            id = $2; gsub(/ /, "", id); st = $3; gsub(/^ +| +$/, "", st); sz = toupper($4); gsub(/^ +| +$/, "", sz)
+            id = $2; gsub(/ /, "", id); st = trim($3); sz = trim(toupper($4))
             if (!(id in rstat)) rorder[++nr] = id
             rhead[id] = head == "" ? "(before any heading)" : head; rstat[id] = st; rsize[id] = sz
         }
@@ -1051,7 +1069,7 @@ while IFS= read -r f; do
         "a file"
 done < "$out"
 [ "$rc" -eq 0 ] || [ ! -s "$out" ] || exit 1
-docs=""
+docs=""; bounded=""
 for f in ./*.md docs/journal/*.md spikes/README.md spikes/*/*.md standard.mk \
          standard.just scripts/check-standard.sh; do
     [ -f "$f" ] || continue
@@ -1064,11 +1082,17 @@ for f in ./*.md docs/journal/*.md spikes/README.md spikes/*/*.md standard.mk \
         continue
     fi
     docs="$docs$f$nl"
+    ! protected "${f#./}" || bounded="$bounded$f$nl"
 done
 
 # From here on a check's evidence and its verdict share one stream, stderr (2.28.0, a stranger's run: an agent's
 # shell captures the two apart and showed "(above)" before the lines it points to).
 exec 1>&2
+
+: > "$out"
+[ -z "$bounded" ] || (IFS=$nl; set -f; overlong $bounded) > "$out" || fail "not every document could be read (above)"
+while IFS= read -r line; do fail "$line"; done < "$out"
+[ ! -s "$out" ] || exit 1
 
 # 1. Docs: typography notes and prose width. Non-ASCII in docs is allowed (place names,
 # degree signs, the content's own symbols). Em/en dashes, smart quotes, ellipsis and emoji
@@ -1549,7 +1573,7 @@ for f in $docs; do
             t = b; q = gsub(/"/, "", t); t = b; o = gsub(/\342\200\234/, "", t); t = b; c = gsub(/\342\200\235/, "", t)
             return q % 2 == 1 || o > c }
         /^[ \t]*(```|~~~)/ { fence = !fence; next }
-        fence { next }
+        fence || length > '"$LINE_MAX"' { next }  # a note on prose, and that is none
         { s = $0; off = 0
           while (match(s, /(^|[^A-Za-z])I (wrote|built|coded|developed|made|implemented)([^A-Za-z]|$)/)) {
               if (!quoted(substr($0, 1, off + RSTART))) {
@@ -1629,9 +1653,9 @@ OWNER_WAIT="(waits on|then|needs|asks|awaits|,) *the owner(.s)? *(go|word|yes|ap
 OWNER_WAIT="$OWNER_WAIT|ruling|choice|date|sitting)([^a-z]|\$)"
 unasked=
 if [ -f TASKS.md ]; then
-    unasked=$(awk -F'|' -v owner="$OWNER_WAIT" '
+    unasked=$(awk -F'|' -v owner="$OWNER_WAIT" "$TRIM"'
         $2 ~ /^ *T-[0-9]+ *$/ {
-            id = $2; gsub(/ /, "", id); st = $3; gsub(/\140[^\140]*\140/, "", st); gsub(/^ +| +$/, "", st)
+            id = $2; gsub(/ /, "", id); st = $3; gsub(/\140[^\140]*\140/, "", st); st = trim(st)
             if (st ~ /^(done|superseded|dropped|closed|parked)/ || $3 ~ /H-[0-9n]/ || !match(st, owner)) next
             w = substr(st, RSTART, RLENGTH); sub(/^, */, "", w); sub(/[^a-z]$/, "", w); print id " \"" w "\"" }' TASKS.md)
     [ -z "$unasked" ] || printf '%s\n' "$unasked" | while IFS= read -r line; do
@@ -1650,7 +1674,7 @@ if [ -f TASKS.md ] && grep -qE '^[|] *T-[0-9]+ *[|] *waits on' TASKS.md; then
     fi
     res=$(awk -F'|' -v one="$WAIT_ONE" -v h_now=" $h_now " -v h_ever=" $h_now $h_ever " \
         -v q_ever=" $q_ever " -v me="$(basename "$PWD")" \
-        -v unasked=" $(printf '%s\n' "$unasked" | cut -d ' ' -f 1 | tr '\n' ' ')" '
+        -v unasked=" $(printf '%s\n' "$unasked" | cut -d ' ' -f 1 | tr '\n' ' ')" "$TRIM"'
         function sib(repo, id,    f, line, a, s, st, r) {
             f = "../" repo "/TASKS.md"; st = "norow"
             r = (getline line < f); if (r < 0) return "missing"
@@ -1680,7 +1704,7 @@ if [ -f TASKS.md ] && grep -qE '^[|] *T-[0-9]+ *[|] *waits on' TASKS.md; then
             return 0
         }
         $2 ~ /^ *T-[0-9]+ *$/ {
-            id = $2; gsub(/ /, "", id); st = $3; gsub(/^ +| +$/, "", st)
+            id = $2; gsub(/ /, "", id); st = trim($3)
             row[id] = 1; status[id] = st; if (st ~ /^waits on/) wait[id] = st
         }
         END {
@@ -1890,9 +1914,9 @@ else grep -rlaF --exclude-dir=.git rsync . 2>/dev/null; fi | while IFS= read -r 
     if skipped "$f"; then skip_entry "$f" >> "$matched"; echo >> "$matched"; continue; fi
     printf '%s\n' "$f"
 done | tr '\n' '\0' | xargs -0 -r env LC_ALL=C awk "$REFUSED"'
-    function flagged(s) {
-        return s ~ /(^|[^A-Za-z0-9_.-])rsync([^A-Za-z0-9_.-]|$)/ \
-            && s ~ /(^|[ \t"\047=,])--(delete[a-z-]*|del|remove-source-files|remove-sent-files)([^A-Za-z0-9_-]|$)/
+    function calls(s) { return s ~ /(^|[^A-Za-z0-9_.-])rsync([^A-Za-z0-9_.-]|$)/ }
+    function deletes(s) {
+        return s ~ /(^|[ \t"\047=,])--(delete[a-z-]*|del|remove-source-files|remove-sent-files)([^A-Za-z0-9_-]|$)/
     }
     function operands(s,   n, t, i, c) {
         sub(/.*rsync/, "", s); n = split(s, t, /[ \t]+/); c = 0
@@ -1903,25 +1927,28 @@ done | tr '\n' '\0' | xargs -0 -r env LC_ALL=C awk "$REFUSED"'
         if (cfam) sub(/(^|[ \t])\/\/.*/, "", s); else sub(/(^|[ \t])#.*/, "", s)
         return s
     }
-    function logical(s) {
-        if (cont == "") start = FNR
-        if (s ~ /\\$/) { cont = cont substr(s, 1, length(s) - 1) " "; return 0 }
-        whole = cont s; cont = ""; return 1
+    function flagged(s) { # a line that goes on is read part by part, never glued together (2.43.6): neither word spans two
+        if (!open) { start = FNR; called = deleted = 0 }
+        if (calls(s)) called = 1
+        if (deletes(s)) deleted = 1
+        open = s ~ /\\$/; return !open && called && deleted
     }
     FNR == 1 {
-        fence = 0; cont = ""; md = FILENAME ~ /\.md$/; name = substr(FILENAME, 3)
+        fence = open = 0; md = FILENAME ~ /\.md$/; name = substr(FILENAME, 3)
         cfam = FILENAME ~ /'"$SLASHES"'/
     }
-    md && /^[ \t]*(```|~~~)/ { fence = !fence; cont = ""; next }
+    md && /^[ \t]*(```|~~~)/ { fence = !fence; open = 0; next }
     md && !fence {
-        line = $0
-        while (match(line, /`[^`]+`/)) {
-            span = substr(line, RSTART + 1, RLENGTH - 2); line = substr(line, RSTART + RLENGTH)
-            if (flagged(span) && operands(span) >= 2) { printf "%s\t%d\n", name, FNR; break }
+        # Any Markdown file, so no bound: cut once at its backticks. A span has text in it; an empty piece begins none.
+        pieces = split($0, piece, "`")
+        for (p = 2; p < pieces; p++) {
+            if (piece[p] == "") continue
+            if (calls(piece[p]) && deletes(piece[p]) && operands(piece[p]) >= 2) { printf "%s\t%d\n", name, FNR; break }
+            p++
         }
         next
     }
-    { if (logical(strip($0)) && flagged(whole)) printf "%s\t%d\n", name, start }' > "$out" \
+    flagged(strip($0)) { printf "%s\t%d\n", name, start }' > "$out" \
     || fail "check 22 could not read every file on its list (above)"
 while IFS='	' read -r f ln; do
     [ -n "$f" ] || continue
@@ -1972,7 +1999,7 @@ for f in GNUmakefile makefile Makefile; do
             return 0
         }
         { goes_on = sub(/\\$/, " "); if (!open) { at = NR; line = kit = ""; runs = named = 0 }; open = goes_on }
-        length(line) < 4000 { line = line $0 }
+        length(line) < 4000 { line = substr(line $0, 1, 4000) }
         !runs && !seen { runs = asks($0) }
         /FILE|TAG/ { named = 1 }
         kit == "" && match($0, /(standard|release)\.mk/) { kit = substr($0, RSTART, RLENGTH) }
@@ -1986,7 +2013,8 @@ for f in GNUmakefile makefile Makefile; do
         seen { next }
         line ~ /^ *((export|override|private)[ \t]+)*[^ \t:=!+?#]+[ \t]*!=/ { seen = at; next }
         line ~ /^ *((export|override|private)[ \t]+)*[^ \t:=!+?#]+[ \t]*[?]?=/ {
-            sub(/[ \t]*[?]?=.*/, "", line); sub(/.*[ \t]/, "", line); if (runs) later[line]; next
+            sub(/=.*/, "", line); words = split(line, word, /[ \t?]+/)  # the name is the last word, a blank may follow it
+            if (runs) later[word[words] == "" ? word[words - 1] : word[words]]; next
         }
         runs { seen = at }' "$f" > "$out"
     read -r at which < "$out" && printf 'check: note: %s runs a command in line %s, above `include %s`: %s (rule 24)\n' \

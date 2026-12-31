@@ -27,6 +27,11 @@ for b in Makefile makefile GNUmakefile justfile Justfile; do
     files="$files $b"
 done
 found=$( [ -n "$files" ] && cd "$DEST" && awk '
+    function trim(s,    k) { # as in check-standard.sh, which says why
+        sub(/^[ \t]+/, "", s)
+        for (k = 4096; k >= 1 && s ~ /[ \t]$/; k = int(k / 2))
+            while (substr(s, length(s) - k + 1) ~ /^[ \t]+$/) s = substr(s, 1, length(s) - k)
+        return s }
     function odd(v, w, why) { ODD[v] = ODD[v] (ODD[v] == "" ? "" : "; ") w " (" why ")" }
     BEGIN {
         n = split("SKIP checks.skip list|WIDTH docs.width int|TYPOGRAPHY docs.typography enum|" \
@@ -44,7 +49,7 @@ found=$( [ -n "$files" ] && cd "$DEST" && awk '
     (just ? $0 ~ /^((export|override)[ \t]+)*STANDARD_[A-Z0-9_]+[ \t]*[:?+!]*=/ \
           : $0 ~ /^ *((export|override)[ \t]+)*STANDARD_[A-Z0-9_]+[ \t]*[:?+!]*=/) {
         line = $0; sub(/^ *((export|override)[ \t]+)*STANDARD_/, "", line)
-        name = line; sub(/[ \t]*[:?+!]*=.*/, "", name)
+        match(line, /^[A-Z0-9_]+/); name = substr(line, 1, RLENGTH)
         if (!(name in KEY)) next
         w = FILENAME ":" ln; cnt[name]++; ALLW[name] = ALLW[name] (ALLW[name] == "" ? "" : ", ") w
         rest = substr(line, length(name) + 1); sub(/^[ \t]*/, "", rest)
@@ -64,7 +69,7 @@ found=$( [ -n "$files" ] && cd "$DEST" && awk '
             else if (tail !~ /^[ \t]*(#.*)?$/) { odd(name, w, "a just expression"); next }
         } else {
             if (op != ":=" && op != "::=" && op != "=" && op != "?=") { odd(name, w, "the operator " op); next }
-            sub(/[ \t]*#.*$/, "", val); sub(/[ \t]+$/, "", val)
+            sub(/#.*/, "", val); val = trim(val)
             if (val ~ /\$/) { odd(name, w, "a value built from other variables"); next }
         }
         if (val ~ /["\\]/) { odd(name, w, "a quote or backslash in the value"); next }
