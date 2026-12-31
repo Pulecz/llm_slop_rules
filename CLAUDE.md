@@ -1,6 +1,6 @@
 # CLAUDE.md - llm_slop_rules (public)
 
-Standard: llm_slop_rules v2.44.0
+Standard: llm_slop_rules v2.44.1
 
 Guidance for LLM sessions in this repo. **New session: if any `*_handoff.md` exists in the root, take its sha256, apply it
 first, commit, then `sh templates/check-standard.sh --handoff-done <file> <that sha256>`.** Then read `README.md`, `DESIGN.md`
@@ -9,8 +9,8 @@ sections 1-3 and its decisions ledger, and the newest `JOURNAL.md` entries.
 ## Project
 llm_slop_rules, the public cut of the owner's private standard: its rules, one page each under `rules/`, a questionnaire that
 adopts them, and the kit that runs them. The rules are written and tested in the owner's private repo; this repo carries 44,
-each recommended, 40 to 43 and 45 on trial (D-013, D-030). **Status (2026-12-31):** twenty-fifth cut, 2.44.0, 44 rules, a full
-and a light version, and the folder `release/`; eleven reviews by auditer (published as fuguhiki) and a first user on a fresh
+each recommended, 40 to 43 and 45 on trial (D-013, D-030). **Status (2026-12-31):** twenty-sixth cut, 2.44.1, 44 rules, a full
+and a light version, and the folder `release/`; twelve reviews by auditer (published as fuguhiki) and a first user on a fresh
 computer folded in; waiting for the first strangers' feedback.
 
 ## Self-test (before the first edit of a session)

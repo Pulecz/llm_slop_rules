@@ -6,7 +6,7 @@ PUBLIC_RELEASE_STANDARD := env("PUBLIC_RELEASE_STANDARD", "../llm_slop_rules/rel
 PUBLIC_RELEASE_NAMED := env("PUBLIC_RELEASE_STANDARD", "")
 
 # A folder that nobody named, only found: its programs are started when it is a real folder of yours, and nobody else can write
-# to it or put another in its place. `ours` is that of scripts/own-folder. A link has to be named.
+# to it or in it, or put another in its place. `ours` is that of scripts/own-folder. A link has to be named.
 [private]
 release-standard-is-yours:
     #!/bin/sh
@@ -14,23 +14,28 @@ release-standard-is-yours:
     [ {{quote(PUBLIC_RELEASE_STANDARD)}} = ../llm_slop_rules/release ] || exit 0
     [ -e ../llm_slop_rules ] || { echo "release: ../llm_slop_rules not found; name the release/ of llm_slop_rules in" \
         "PUBLIC_RELEASE_STANDARD" >&2; exit 1; }
-    ours() (
-    u=$(id -u); n=$(id -un); k=$(id -g); g=; t='-perm -1000 -o'; a=$1/..;
+    ours() ( set -f; CDPATH=;
+    u=$(id -u); n=$(id -un); k=$(id -g); g=; s=; e=; w='^.....w....[+]';
+    case $(uname) in Linux) ;; Darwin) e=e; w='^ +[0-9]+: .* allow ' ;; *) w='^..........[+]' ;; esac;
     [ -n "$n" ] && [ "$n" != "$u" ] && [ "$(id -gn)" = "$n" ] && { getent group "$k"; getent passwd; :; } 2>/dev/null |
     awk -F: -v k="$k" -v n="$n" 'NF == 4 && $3 == k && $4 != "" && $4 != n ||
-    NF == 7 && $4 == k && $1 != n && $3 { x = 1 } END { exit x }' && g="-o -group $k";
-    shut() { case $(ls -ld "$1" 2>/dev/null) in ?????w????+*) echo ! -type d ;;
-    *) echo "! -perm -0002 ( ! -perm -0020 $g )" ;; esac; };
-    if [ "$2" = build ]; then t=; a=$1;
-    elif [ -z "$(find "$1" -prune -type d -user "$u" $(shut "$1") 2>/dev/null)" ]; then exit 1; fi;
-    a=$(cd -P "$a" && pwd -P) || exit 1;
-    while [ -n "$(find "$a" -prune '(' -user 0 -o -user "$u" ')' '(' $t $(shut "$a") ')' 2>/dev/null)" ]; do
-    [ "$a" != / ] || exit 0; a=$(dirname "$a"); done;
-    [ -n "$t" ] || printf %s "$a"; exit 1
+    NF == 7 && $4 == k && $1 != n && $3 { x = 1 } END { exit x }' && g="! -group $k";
+    free() { p=$1; shift; {
+    find "$p" "$@" '(' ! -user 0 ! -user "$u" -o $s '(' -perm -0002 -o -perm -0020 $g ')' ')' -print || echo "$p";
+    find "$p" "$@" $s -exec ls -ld$e {} + | awk -v w="$w" '!/^ +[0-9]+: / { l = $0 }
+    $0 ~ w { for (i = 0; i < 8; i++) sub(/^[^ ]+ +/, "", l); print l; exit }';
+    } 2>/dev/null | head -n 1; };
+    [ "$2" = build ] || [ -n "$(find "$1" -prune -type d -user "$u" 2>/dev/null)" ] || exit 1;
+    a=$(cd -P "$1" 2>/dev/null && pwd -P) || exit 1;
+    if [ "$2" = alone ]; then o=$(free "$a" -prune);
+    else o=$(free "$a" -path '*/.git/objects' -prune -o ! -type l); fi;
+    [ "$2" = build ] || s='! -perm -1000';
+    while [ -z "$o" ]; do [ "$a" != / ] || exit 0; a=$(dirname "$a"); o=$(free "$a" -prune); done;
+    printf %s "$o" | LC_ALL=C tr -c ' -~' '?'; exit 1
     )
-    ours ../llm_slop_rules '' && exit 0
-    echo "release: ../llm_slop_rules is not used: it is a link, not yours, or others can write to it or to a folder above it;" \
-        "name its release/ in PUBLIC_RELEASE_STANDARD" >&2
+    o=$(ours ../llm_slop_rules '') && exit 0
+    echo "release: ../llm_slop_rules is not used: ${o:+others can write to }${o:-it is a link, or not yours};" \
+        "shut it, chmod -R go-w ../llm_slop_rules, or name its release/ in PUBLIC_RELEASE_STANDARD" >&2
     exit 1
 
 # what must not go out or is missing before a release; lists every failure, exit 1 on any

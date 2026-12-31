@@ -55,6 +55,9 @@ CUR=$(cat "$HERE/VERSION")
 only_behind=0; [ "${1:-}" = --behind ] && only_behind=1
 paths_only=0; [ "${1:-}" = --paths ] && paths_only=1
 only_due=0; [ "${1:-}" = --due ] && only_due=1
+# text <file>: what a plain file of another repo holds, and nothing for all else: a CLAUDE.md that is a link to a device kept
+# the reader waiting for ever (2.44.1, auditer's review).
+text() { [ ! -f "$1" ] || cat -- "$1" 2>/dev/null; }
 # Source files that make "code in the tree" (README "Who adopts, and when"); one list, read with noglob.
 CODE='*.py *.rs *.go *.c *.h *.cc *.cpp *.hpp *.js *.mjs *.ts *.tsx *.jsx *.java *.kt *.swift *.rb *.php
 *.cs *.lua *.gd *.zig *.nim *.hs *.ml *.ex *.exs *.dart *.scala *.sh'
@@ -100,11 +103,12 @@ scr=$(mktemp)
 # $scr: size in KB, path, the encoded project path it belongs to ("-": no known session), state (live, idle,
 # or unknown: never offered for removal).
 # /tmp/claude-<uid> is a name anybody can take first, and what is offered here is removed with this user's rights: a
-# folder of another user, or a link in place of one, is not read (2.39.0).
-if [ "$table" -eq 1 ] && [ -e "$SCR" ] \
-        && ! sh "$HERE/release/scripts/own-folder" "$SCR"; then
-    say "status: $SCR is not a folder of this user alone; its scratchpads are not read" >&2
-elif [ "$table" -eq 1 ]; then
+# folder of another user, or a link in place of one, is not read (2.39.0). Asked is once, and read is on a yes alone: one that
+# was not there could be anybody's a moment later (2.44.1, auditer's review).
+if [ "$table" -ne 1 ]; then :
+elif ! sh "$HERE/release/scripts/own-folder" --alone "$SCR" > /dev/null; then
+    [ ! -e "$SCR" ] || say "status: $SCR is not a folder of this user alone; its scratchpads are not read" >&2
+else
     # id<TAB>encoded project<TAB>1 when a transcript naming it was written in the last hour; most mentions first.
     ids=
     first=$(ls -d -t -r "$SCR"/s/*/ 2>/dev/null | head -n 1)
@@ -139,7 +143,7 @@ hs() { awk -v k="$1" 'BEGIN { if (k >= 1048576) printf "%.1fG", k / 1048576; els
 excl=$(cat "$HERE/.status-exclude" 2>/dev/null | grep -v '^#')
 # The state of a repo that has not adopted, as "word<TAB>what<TAB>kind" (kind: existing or new).
 seed_state() {
-    st=$(sed -n 's/^state *= *"\([a-z]*\)".*/\1/p' "$1/reeve.toml" 2>/dev/null | head -n 1)
+    st=$(text "$1/reeve.toml" | sed -n 's/^state *= *"\([a-z]*\)".*/\1/p' | head -n 1)
     rel=${1#"$PLAYGROUND"/}; par=/
     case "$rel" in */*) par=/${rel%/*}/ ;; esac
     case "$st" in done|abandoned) printf '%s\t-\t-' "$st"; return ;; esac
@@ -184,9 +188,9 @@ is_clone() { [ -f "$1/VERSION" ] && [ -f "$1/templates/CLAUDE.md" ] && [ -f "$1/
 # match (2.33.0, a civic budgeting study's handoff: a research kit's repo with DESIGN.md and JOURNAL.md was called
 # pre-1.0 and handed an upgrade).
 kitted() {
-    grep -q '^Kit: ' "$1/CLAUDE.md" "$1/README.md" 2>/dev/null && return 0
+    { text "$1/CLAUDE.md"; echo; text "$1/README.md"; } | grep '^Kit: ' > /dev/null && return 0
     case "$(basename "$1")" in research_game*) ;; learn_*|research_*) return 0 ;; esac
-    ks=$(sed -n 's/^standard *= *"\([^"]*\)".*/\1/p' "$1/reeve.toml" 2>/dev/null | head -n 1)
+    ks=$(text "$1/reeve.toml" | sed -n 's/^standard *= *"\([^"]*\)".*/\1/p' | head -n 1)
     case $ks in "" | llm_vibecoding_standard | llm_slop_rules | none) return 1 ;; esac
     return 0
 }
@@ -203,8 +207,8 @@ $excl
 " in *"
 $(basename "$d")
 "*) continue ;; esac
-    grep -qE '^standard *= *"none"' "$d/reeve.toml" 2>/dev/null && continue
-    v=$(grep -o '^Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v[0-9.]*' "$f" 2>/dev/null | grep -o '[0-9][0-9.]*$')
+    text "$d/reeve.toml" | grep -E '^standard *= *"none"' > /dev/null && continue
+    v=$(text "$f" | grep -o '^Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v[0-9.]*' | grep -o '[0-9][0-9.]*$')
     ss=
     if [ -z "$v" ]; then
         kitted "$d" && continue   # kits keep their own repos

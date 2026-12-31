@@ -2077,7 +2077,8 @@ vic c rules-doc
 inplace "$L/AGENTS.md" sed 's/^\(Standard: [a-z_]* v\).*/\12.0.0/'; ln -s "$home/d" "$L/standard_handoff.md"
 expect ok "handoff over a repo whose standard_handoff.md is a link" -- env PLAYGROUND="$Q" sh "$HERE/tools/handoff.sh"
 vic d handoff
-grep -q 'linked/standard_handoff.md is a link, left alone' "$T/out" || { echo "FAIL the link not named by handoff"; bad=1; }
+grep -q 'linked/standard_handoff.md is a link or no file, left alone' "$T/out" \
+    || { echo "FAIL the link not named by handoff"; bad=1; }
 mv "$L/standard_handoff.md" "$L/aside/handoff"
 # 2.40.0: upgrade notes its step in no file that git tracks.
 (cd "$L" && git init -q && echo '# from a commit' > standard_handoff.md && git add standard_handoff.md)
@@ -3062,6 +3063,178 @@ hk 'with a link to nothing where the old hook is kept'
 [ -x "$Y/hk/.git/hooks/pre-commit" ] && [ ! -L "$Y/hk/.git/hooks/pre-commit" ] \
     && grep -q '^echo by hand$' "$Y/hk/.git/hooks/"pre-commit.old.?????? \
     || { echo "FAIL the hook, or the one before it, is not there"; bad=1; }
+
+# 88. 2.44.1, auditer's ninth read. The programs of a kit lie below the folder that was asked about, so all of it is asked:
+# whoever had shut the top one alone, as the refusal said, was let through. The stand-ins of case 85 say who is in the group.
+D="$Y/deep"; mkdir -p "$D/kit/release/scripts" "$D/kit/.git/objects/ab"; echo : > "$D/kit/release/scripts/run"
+ln -s /etc "$D/kit/away"
+named() { grep -q "$1\$" "$T/out" || { echo "FAIL own-folder names not $1: $(cat "$T/out")"; bad=1; }; }
+for how in '' --build; do
+    chmod 755 "$D/kit" "$D/kit/release/scripts"; chmod 644 "$D/kit/release/scripts/run"
+    who ok "all of it is shut $how" www-data '' deep/kit $how
+    chmod 775 "$D/kit/release/scripts"; who fail "a folder below is open to the group $how" www-data '' deep/kit $how
+    named /deep/kit/release/scripts; who ok "and to a group with nobody else in it $how" '' '' deep/kit $how
+    chmod 755 "$D/kit/release/scripts"; chmod 664 "$D/kit/release/scripts/run"
+    who fail "a file below is open to the group $how" www-data '' deep/kit $how; named /deep/kit/release/scripts/run
+done
+who ok 'a folder that starts nothing is asked alone' www-data '' deep/kit --alone; chmod 644 "$D/kit/release/scripts/run"
+chmod 775 "$D/kit/.git/objects/ab"; who ok 'what git keeps under objects is left out' www-data '' deep/kit
+: > "$D/kit/.git/config"; chmod 666 "$D/kit/.git/config"; who fail 'the settings of its git are not' '' '' deep/kit
+chmod 644 "$D/kit/.git/config"; chmod 775 "$D"; who fail 'the folder above, still' www-data '' deep/kit; named /deep
+chmod 755 "$D"
+# On macOS the access list stands apart from the mode, on lines of its own, and a home folder has one that only denies.
+mkdir -p "$Y/list/in" "$Y/deny"; printf '#!/bin/sh\necho Darwin\n' > "$Y/fake/uname"; mv "$Y/fake/aside" "$Y/fake/linux"
+cat > "$Y/fake/ls" <<'EOF'
+#!/bin/sh
+for f in "$@"; do
+    case $f in
+        -*) ;;
+        */list) printf 'drwxr-xr-x@ 3 me staff 96 Jan 1 10:00 %s\n 0: user:web allow add_file,delete_child\n' "$f" ;;
+        */deny) printf 'drwxr-xr-x+ 3 me staff 96 Jan 1 10:00 %s\n 0: group:everyone deny delete\n' "$f" ;;
+        *) printf 'drwxr-xr-x 3 me staff 96 Jan 1 10:00 %s\n' "$f" ;;
+    esac
+done
+EOF
+chmod +x "$Y/fake/uname" "$Y/fake/ls"
+who fail 'macOS: a list that lets somebody in' '' '' list; named /list; who fail 'macOS: one on the folder above' '' '' list/in
+who ok 'macOS: a list that only denies' '' '' deny; mv "$Y/fake/uname" "$Y/fake/mac"; mv "$Y/fake/ls" "$Y/fake/mac-ls"
+
+# Many documents beside many ids: each id that was missing came with the names of all documents, and each document was looked
+# up in one long string. And a program was started for each letter and each request that a branch brought.
+cp -R "$Y/long/clean" "$Y/long/docs"; docs=$Y/long/docs; mkdir -p "$docs/x" "$docs/z" "$docs/docs/journal"
+LC_ALL=C awk -v d="$docs" 'BEGIN { p = sprintf("%90s", ""); gsub(/ /, "n", p); j = d "/docs/journal/0001-x.md"
+    print "# 0001 - x\n\n- **Date:** 2026-01-01\n" > j
+    for (i = 1; i <= 2000; i++) {
+        print "B-" i > j
+        f = d "/x/" p i ".md"; print "# x\n\n## Benchmarks by id" > f; close(f)
+        f = d "/z/" p i ".md"; print "a@b" > f; close(f)
+        f = d "/r" i "_request.md"; print "Kind: one-shot\n\n## Reciprocal notes\n\nyes" > f; close(f)
+        f = d "/l" i "_handoff.md"; print "# x" > f; close(f) }
+    print "| 0001 | 2026-01-01 | x | x | |" >> (d "/JOURNAL.md") }'
+find "$docs/z" -type f -exec sh -c 'for f in "$@"; do printf "a\000b\n" > "$f"; done' - {} +
+ln -s "$X/aside/pipe" "$docs/x/pipe.md"; git -C "$docs" add -A; echo '# y' > "$docs/mine_handoff.md"
+for with in here ota; do
+    case $with in here) p=$PATH ;; ota) [ -n "$ota" ] || continue; p=$Y/long/bin:$PATH ;; esac
+    # shellcheck disable=SC2016 # the inner shell works it out
+    expect ok "many documents keep nothing busy: $with" -- env PATH="$p" timeout 20 sh -c 'cd "$1" || exit 1
+        sh scripts/check-standard.sh > said 2>&1; grep "^check: " said | sed "s/n*[0-9][0-9]*/N/g" | sort | uniq -c > kinds
+        [ "$(awk "\$1 == 2000" kinds | wc -l)" -eq 4 ] && [ "$(wc -c < said)" -lt 2000000 ] \
+            && grep -q "^check: B-7 cited but not in the Benchmarks by id table (./x/n*1.md and 1999 more)" said \
+            && grep -q "^check: note: mine_handoff.md pending" said \
+            || { wc -c said; cut -c 1-110 kinds; exit 1; }' - "$docs"
+done
+expect ok "start: twenty letters are named, the others counted" -- \
+    sh -c 'cd "$1" && sh scripts/check-standard.sh --start' - "$docs"
+[ "$(grep -c '^HANDOFF ' "$T/out")" -eq 20 ] && grep -q '^HANDOFF: 1981 more, see: ls' "$T/out" \
+    || { echo "FAIL start: the number of letters"; bad=1; }
+
+# A document that is a link to a pipe or a device is never opened, at the start of a session neither, nor one of the repo
+# beside.
+for f in DESIGN.md TASKS.md README.md; do
+    cp -R "$Y/long/clean" "$Y/long/link"; rm -f "$Y/long/link/$f"; ln -s "$X/aside/pipe" "$Y/long/link/$f"
+    for how in '' --start --progress; do
+        # shellcheck disable=SC2086 # no word where there is none
+        expect fail "a document that leads to a pipe: $f $how" -- timeout 20 sh -c 'cd "$1" && shift
+            sh scripts/check-standard.sh "$@"; r=$?; [ "$r" -ne 124 ] && exit "$r"; exit 0' - "$Y/long/link" $how
+        grep -q "^check: $f is no file: " "$T/out" || { echo "FAIL $f $how is not named"; bad=1; }
+    done
+    mv "$Y/long/link" "$Y/long/link-$f"
+done
+mkdir -p "$Y/long/pair/sib"; cp -R "$Y/long/clean" "$Y/long/pair/one"
+for f in TASKS.md DESIGN.md one_handoff.md; do ln -s "$X/aside/pipe" "$Y/long/pair/sib/$f"; done
+printf '| T-%d | waits on %s | S | a | b | c |\n' 901 sib:T-1 902 sib:Q-1 903 'sib:handoff 2026-01-01' \
+    >> "$Y/long/pair/one/TASKS.md"
+expect ok "a repo beside whose documents lead to a pipe" -- timeout 20 sh -c 'cd "$1" && sh scripts/check-standard.sh' - \
+    "$Y/long/pair/one"
+[ "$(grep -c 'is not here\|is gone' "$T/out")" -eq 3 ] || { echo "FAIL the three waits on it"; bad=1; }
+
+# Many spikes, each asked by a few programs and each one that runs by a walk of the history; a list in standard.toml as long as
+# a line may be, walked for each file; and the results of a spike that are a pipe.
+cp -R "$Y/long/clean" "$Y/long/spikes"; sp88=$Y/long/spikes; mkdir "$sp88/tests" "$sp88/fix"
+LC_ALL=C awk 'BEGIN { for (i = 1; i <= 2000; i++) print "spikes/s" i }' | (cd "$sp88" && xargs mkdir -p)
+LC_ALL=C awk -v d="$sp88" 'BEGIN { for (i = 1; i <= 2000; i++) {
+        f = d "/spikes/s" i "/RUN.md"; printf "# S%d - x\n\nIdle machine.\n\n```\na\nb\nc\n\nd\ne\nf\n```\n", i > f; close(f)
+        k = i % 5; f = d "/spikes/s" i "/RESULTS.md"
+        if (k == 1) print "Verdict: PASS" > f; if (k == 2) print "Verdict: maybe" > f; if (k < 3) close(f)
+        if (k == 3) printf "| S%d | running | v0.1 | |\n", i >> (d "/spikes/README.md")
+        if (k == 4) printf "| S%d | ready | v0.1 | |\n", i >> (d "/spikes/README.md")
+        f = d "/tests/t" i ".sh"; print ":" > f; close(f); f = d "/fix/f" i ".sh"; print ":" > f; close(f) }
+    printf "[checks]\nskip = [\"fix/\"" > (d "/standard.toml")
+    for (i = 1; i <= 560; i++) printf ", \"tests/t%d.sh\"", i > (d "/standard.toml"); print "]" > (d "/standard.toml") }'
+git -C "$sp88" add -A; git -C "$sp88" commit -q --no-verify -m x; mv "$sp88/spikes/s7/RUN.md" "$sp88/spikes/s7/was"
+git -C "$sp88" mv spikes/s13 spikes/s13-late; ln -s "$X/aside/pipe" "$sp88/spikes/s5/RESULTS.md"
+for with in here ota; do
+    case $with in here) p=$PATH ;; ota) [ -n "$ota" ] || continue; p=$Y/long/bin:$PATH ;; esac
+    # shellcheck disable=SC2016 # the inner shell works it out
+    expect ok "many spikes and a long list keep nothing busy: $with" -- env PATH="$p" timeout 10 sh -c 'cd "$1" || exit 1
+        count() { [ "$(grep -c "$2" said)" -eq "$1" ] || { echo "$2: not $1"; no=1; }; }
+        sh scripts/check-standard.sh > said 2>&1; no=; count 400 "^check: spikes/s[0-9]*: RUN.md present, no RESULTS.md"
+        count 400 "^check: spikes/s[0-9]*/RESULTS.md Verdict line is neither PASS nor FAIL: Verdict: maybe"
+        count 399 "^check: note: spikes/s[0-9]*: S[0-9]* running, 0 days since RUN.md was first committed"
+        count 1 "^check: note: spikes/s13-late: S13 running, RUN.md not committed yet"
+        count 1599 "^check: note: spikes/.*/RUN.md holds 6 lines inside code fences"
+        count 1599 "^check: note: spikes/.*/RUN.md speaks of an idle machine"
+        count 1 "^check: skip: 2000 code or doc files under fix/"; count 0 "matches no file this check reads"
+        [ -z "$no" ]' - "$sp88"
+done
+
+# A page whose number is none, with a letter outside ASCII in it, is read by the check for unfilled pages all the same.
+cp -R "$Y/long/clean" "$Y/long/page"
+printf '# NNNN - <short title>\n' > "$Y/long/page/docs/journal/1$(printf '\303\251')2-x.md"
+expect fail "an unfilled page with an odd name" -- sh -c 'cd "$1" && sh scripts/check-standard.sh' - "$Y/long/page"
+grep -q '2-x.md still carries' "$T/out" || { echo "FAIL the unfilled page is not named"; bad=1; }
+
+# make hook: the project's own git settings do not say which folder it is, and a file in its .git does not say where that is.
+S="$Y/hooks88"; mkdir -p "$S/other" "$S/p/scripts"; git init -q "$S/other"; git init -q "$S/p"
+cp "$HERE/templates/check-standard.sh" "$HERE/templates/commit-msg.sh" "$S/p/scripts/"
+cp -R "$S/p/scripts" "$S/other/"; (cd "$S/other" && sh scripts/check-standard.sh --hook make) > "$T/out" 2>&1
+printf '# as it was\n' >> "$S/other/.git/hooks/pre-commit"; cp "$S/other/.git/hooks/pre-commit" "$S/was"
+kept() { cmp -s "$S/was" "$S/other/.git/hooks/pre-commit" || { echo "FAIL $1: the hook of another repo was written"; bad=1; }; }
+hk88() { expect "$1" "make hook, $2" -- sh -c 'cd "$1" && sh scripts/check-standard.sh --hook make' - "$S/$3"; }
+git -C "$S/p" config core.worktree "$S"; git -C "$S/p" config core.hooksPath "$S/other/.git/hooks"
+hk88 fail 'a project that calls the folder above its own' p; kept core.worktree
+git -C "$S/p" config --unset core.worktree; git -C "$S/p" config --unset core.hooksPath
+echo ../../other/.git > "$S/p/.git/commondir"; hk88 fail 'a project that names the .git of another as its own' p; kept commondir
+rm "$S/p/.git/commondir"; hk88 ok 'the same project without it' p
+git -C "$S/p" -c user.email=t@t -c user.name=t commit -q --no-verify --allow-empty -m x
+git -C "$S/p" worktree add -q "$S/tree" 2> /dev/null; cp -R "$S/p/scripts" "$S/tree/"; hk88 ok 'a second worktree' tree
+
+# make upgrade: a line that goes on over 40,000 was joined again with each of them, and a value names no more than it needs.
+mkdir -p "$S/up"; LC_ALL=C awk 'BEGIN { for (i = 0; i < 40000; i++) print " \\"; print ""
+    print "STANDARD_WIDTH := \\"; print "  90"; printf "STANDARD_SKIP := a"
+    for (i = 0; i < 9000; i++) printf " \\\n b"; print ""
+    for (i = 0; i < 20000; i++) print "STANDARD_TYPOGRAPHY = note" }' > "$S/up/Makefile"
+for with in here ota; do
+    case $with in here) p=$PATH ;; ota) [ -n "$ota" ] || continue; p=$Y/long/bin:$PATH ;; esac
+    rm -f "$S/up/standard.toml"
+    expect ok "make upgrade: lines that go on keep nothing busy: $with" -- env PATH="$p" timeout 5 \
+        sh "$HERE/tools/migrate-settings.sh" "$S/up" "$HERE/templates/standard.toml"
+    grep -q '^width = 90 # was STANDARD_WIDTH' "$S/up/standard.toml" && [ "$(wc -c < "$T/out")" -lt 2000 ] \
+        && grep -q 'STANDARD_SKIP at Makefile:40004 (longer than 10,000 bytes)' "$T/out" \
+        && grep -q 'STANDARD_TYPOGRAPHY set 20000 times (Makefile:.*, \.\.\.)' "$T/out" \
+        || { echo "FAIL make upgrade: what it read of them"; bad=1; }
+done
+
+# make status: a scratch folder that was not there when it was asked about is not read when it is a moment later, and no
+# document of another repo that leads to a pipe is opened; make handoff neither.
+P="$Y/pg88"; mkdir -p "$P/a/.git/hooks" "$P/b" "$P/c" "$Y/late"; pipe=$X/aside/pipe
+ln -s "$pipe" "$P/a/CLAUDE.md"; echo '# a' > "$P/a/DESIGN.md"; ln -s "$pipe" "$P/a/reeve.toml"
+printf 'Standard: llm_slop_rules v2.0.0\n' | tee "$P/b/CLAUDE.md" > "$P/c/CLAUDE.md"; git init -q "$P/b"
+for f in reeve.toml DESIGN.md .git/hooks/pre-commit; do rm -f "$P/b/$f"; ln -s "$pipe" "$P/b/$f"; done
+mkfifo "$P/c/standard_handoff.md"; mkdir "$P/b/scripts"; ln -s "$pipe" "$P/b/scripts/check-standard.sh"
+st88() { PLAYGROUND="$P" STATUS_SCRATCH="$1" STATUS_TRANSCRIPTS="$T/missing" XDG_CONFIG_HOME="$T/cfg76" timeout 20 \
+    sh "$HERE/tools/status.sh"; }
+expect ok "status: repos whose documents lead to a pipe" -- st88 "$Y/late/none"
+[ "$(grep -c '2\.0\.0' "$T/out")" -eq 2 ] || { echo "FAIL status: the two repos"; bad=1; }
+expect ok "handoff: the same" -- env PLAYGROUND="$P" timeout 40 sh "$HERE/tools/handoff.sh" --dry
+grep -q 'c/standard_handoff.md is a link or no file' "$T/out" \
+    || { echo "FAIL handoff: a pipe in the place of a letter"; bad=1; }
+printf '#!/bin/sh\ncase "$*" in *%s*) mkdir -p "%s/k/id/scratchpad"; echo x > "%s/k/id/scratchpad/f" ;; esac\nexec %s "$@"\n' \
+    "$Y/late/scr" "$Y/late/scr" "$Y/late/scr" "$(command -v ls)" > "$Y/late/ls"; chmod +x "$Y/late/ls"
+expect ok "status: a scratch folder that comes a moment later" -- env PATH="$Y/late:$PATH" PLAYGROUND="$P" \
+    STATUS_SCRATCH="$Y/late/scr" STATUS_TRANSCRIPTS="$T/missing" \
+    XDG_CONFIG_HOME="$T/cfg76" timeout 20 sh "$HERE/tools/status.sh"
+grep -q '^scratchpads: 0 in ' "$T/out" || { echo "FAIL status: the folder of a moment later was read"; bad=1; }
 
 
 # 2.35.0: docs-check without rule 25 left two files a run, 374 of them in one /tmp before anyone looked.

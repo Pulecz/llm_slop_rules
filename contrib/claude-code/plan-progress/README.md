@@ -61,6 +61,10 @@ gets `(early: <why>)` on its ticked line, which passes. The handoff asked to ref
 plan runs in one turn, so the call count stands for it. A tick by `sed -i` through Bash is seen only after it ran and is never
 refused: tick with Edit (rule 26).
 
+0.13.5. The programs of the standard lie below the folder that was asked about, so everything in it is asked: the first file
+or folder that somebody else can write to is named, and the standard is not used until it is shut. What git keeps under
+`objects` is left out. On macOS an access list that lets somebody in is seen too.
+
 0.13.4. The question whose a folder beside the project is goes by the real path, as in the standard's other three places. A
 group of your own name counts as somebody else when somebody else is in it, and so does an access list that lets others write.
 

@@ -20,7 +20,8 @@ mod wording;
 
 use git::{Batch, Fail, Git, printable, text};
 use names::{Names, Sources};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -224,6 +225,8 @@ pub struct Run {
     old_claims: Option<wording::Old>,
     pkgbuild: Option<PathBuf>,
     pkgbuild_text: Option<Vec<u8>>,
+    /// The git that `file` asks: one for the whole run. A process for each of a million names took an hour.
+    files: RefCell<Option<Batch>>,
 }
 
 impl Run {
@@ -263,16 +266,53 @@ impl Run {
         let Some(entry) = self.tree.by_path.get(path.as_bytes()).and_then(|at| self.tree.entries.get(*at)) else {
             return Ok(None);
         };
+        self.content(entry)
+    }
+
+    /// What an entry of the tree holds, when it is a file.
+    fn content(&self, entry: &Entry) -> Result<Option<Vec<u8>>, Fail> {
         if entry.kind != b"blob" {
             return Ok(None);
         }
-        Ok(Batch::start(&self.git)?.get(&entry.id)?.map(|object| object.data))
+        let mut files = self.files.borrow_mut();
+        let mut batch = match files.take() {
+            Some(batch) => batch,
+            None => Batch::start(&self.git)?,
+        };
+        // After an error the answers no longer fit the questions, so that git is not asked again.
+        let found = batch.get(&entry.id)?;
+        *files = Some(batch);
+        Ok(found.map(|object| object.data))
+    }
+
+    /// What `ask` says of each of these files, with its path. A content is read and asked once, however many names it has: a
+    /// tree of a few kilobytes can name one large file a million times.
+    fn asked<T: Clone>(
+        &self,
+        wanted: impl Fn(&[u8]) -> bool,
+        ask: impl Fn(&[u8], &[u8]) -> T,
+        kind: impl Fn(&[u8]) -> u8,
+    ) -> Result<Vec<(Vec<u8>, T)>, Fail> {
+        let (mut known, mut said) = (HashMap::<(&[u8], u8), T>::new(), Vec::new());
+        for entry in self.tree.entries.iter().filter(|entry| wanted(&entry.path)) {
+            let key = (&entry.id[..], kind(&entry.path));
+            let answer = match known.get(&key) {
+                Some(answer) => answer.clone(),
+                None => {
+                    let answer = ask(&entry.path, &self.content(entry)?.unwrap_or_default());
+                    known.insert(key, answer.clone());
+                    answer
+                }
+            };
+            said.push((entry.path.clone(), answer));
+        }
+        Ok(said)
     }
 
     /// Every annotated tag, with its name: its text, and that of a tag it names in turn.
     fn tags(&self) -> Result<Tags, Fail> {
         let refs = self.git.read(&["for-each-ref", "--format=%(objecttype) %(refname)", "refs/tags"])?;
-        let (mut batch, mut tags) = (Batch::start(&self.git)?, Vec::new());
+        let (mut batch, mut tags, mut read) = (Batch::start(&self.git)?, Vec::new(), HashSet::new());
         for name in git::lines(&refs).filter_map(|l| l.strip_prefix(b"tag ")) {
             let mut next = name.to_vec();
             while let Some(tag) = batch.get(&next)?.filter(|object| object.kind == b"tag") {
@@ -280,7 +320,8 @@ impl Run {
                 next = field(b"object ").ok_or("a tag names no object")?;
                 let inner = field(b"type ").is_some_and(|kind| kind == b"tag");
                 tags.push((name.to_vec(), tag.data));
-                if !inner {
+                // A thousand tags in a row, each with a name of its own, are a thousand texts and not half a million.
+                if !inner || !read.insert(next.clone()) {
                     break;
                 }
             }
@@ -403,6 +444,7 @@ fn prepare(repo: &Path, options: &Options) -> Result<Run, Fail> {
         old_claims: None,
         pkgbuild,
         pkgbuild_text,
+        files: RefCell::new(None),
     };
     // The rulings are HEAD's, or those of the commit one is about to make: never the working tree's (a gate's repo has
     // none, and an edit that is not committed makes it another file), and never those of a commit `--rev` names, which

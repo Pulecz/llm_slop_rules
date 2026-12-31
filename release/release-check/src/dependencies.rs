@@ -21,13 +21,13 @@ pub fn check(run: &mut Run) -> Result<(), Fail> {
         run.tree.entries.iter().map(|e| e.path.clone()).filter(|p| !re!(r"(?:^|/)spikes/").is_match(p)).collect();
     let locks: Vec<String> = shipped.iter().filter(|p| re!(r"(?:^|/)Cargo\.lock$").is_match(p)).map(|p| text(p)).collect();
     let mut found = Findings::new();
-    for path in &shipped {
-        if re!(r"(?:^|/)pyproject\.toml$").is_match(path) {
-            let manifest = run.file(&text(path))?.unwrap_or_default();
-            if !installs_nothing(&text(&manifest)) {
-                found.push((text(path), UNREAD.to_string()));
-            }
+    let manifests = |path: &[u8]| re!(r"(?:^|/)pyproject\.toml$").is_match(path) && !re!(r"(?:^|/)spikes/").is_match(path);
+    for (path, nothing) in run.asked(manifests, |_, manifest| installs_nothing(&text(manifest)), |_| 0)? {
+        if !nothing {
+            found.push((text(&path), UNREAD.to_string()));
         }
+    }
+    for path in &shipped {
         if re!(r"(?:^|/)(?:go\.mod|package\.json|setup\.py|requirements[^/]*\.txt|Gemfile|composer\.json|pom\.xml|build\.gradle(?:\.kts)?|mix\.exs|pubspec\.yaml|[^/]*\.(?:cabal|csproj))$").is_match(path) {
             found.push((text(path), UNREAD.to_string()));
         }
@@ -262,12 +262,11 @@ fn vendored(run: &mut Run) -> Result<Findings, Fail> {
         }
     }
     let mut bare: Vec<String> = units.difference(&with_notice).cloned().collect();
-    for (path, _) in files.iter().filter(|(_, folder)| folder.is_empty() || !beside.contains(folder)) {
-        let data = run.file(path)?.unwrap_or_default();
-        if !re!(r"(?i)copyright|licen[cs]e").is_match(data.get(..4096).unwrap_or(&data)) {
-            bare.push(path.clone());
-        }
-    }
+    let alone: HashSet<String> =
+        files.into_iter().filter(|(_, folder)| folder.is_empty() || !beside.contains(folder)).map(|(path, _)| path).collect();
+    let notice = |_: &[u8], data: &[u8]| re!(r"(?i)copyright|licen[cs]e").is_match(data.get(..4096).unwrap_or(data));
+    let asked = run.asked(|path| alone.contains(&text(path)), notice, |_| 0)?;
+    bare.extend(asked.into_iter().filter(|(_, has)| !has).map(|(path, _)| text(&path)));
     bare.sort();
     Ok(bare.into_iter().map(|place| (place, "vendored without its licence notice".to_string())).collect())
 }

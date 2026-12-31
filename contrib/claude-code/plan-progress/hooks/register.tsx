@@ -788,21 +788,26 @@ const hasNoCap = async ($: Engine): Promise<boolean> => {
 // A folder beside the project is the standard's only when it is a real one of the user's that nobody else can write to or swap:
 // beside a project in /tmp anybody can put one, and the session is told to follow its README (0.13.1). A link is asked for
 // itself and not for its end, which can be the user's own (0.13.2, auditer's review). An option was typed, so it stands.
-// `ours` is that of the standard's release/scripts/own-folder, word for word (0.13.4).
+// `ours` is that of the standard's release/scripts/own-folder, word for word (0.13.4, 0.13.5: all that lies in it is asked).
 const MINE = `
-  ours() (
-  u=$(id -u); n=$(id -un); k=$(id -g); g=; t='-perm -1000 -o'; a=$1/..;
+  ours() ( set -f; CDPATH=;
+  u=$(id -u); n=$(id -un); k=$(id -g); g=; s=; e=; w='^.....w....[+]';
+  case $(uname) in Linux) ;; Darwin) e=e; w='^ +[0-9]+: .* allow ' ;; *) w='^..........[+]' ;; esac;
   [ -n "$n" ] && [ "$n" != "$u" ] && [ "$(id -gn)" = "$n" ] && { getent group "$k"; getent passwd; :; } 2>/dev/null |
   awk -F: -v k="$k" -v n="$n" 'NF == 4 && $3 == k && $4 != "" && $4 != n ||
-  NF == 7 && $4 == k && $1 != n && $3 { x = 1 } END { exit x }' && g="-o -group $k";
-  shut() { case $(ls -ld "$1" 2>/dev/null) in ?????w????+*) echo ! -type d ;;
-  *) echo "! -perm -0002 ( ! -perm -0020 $g )" ;; esac; };
-  if [ "$2" = build ]; then t=; a=$1;
-  elif [ -z "$(find "$1" -prune -type d -user "$u" $(shut "$1") 2>/dev/null)" ]; then exit 1; fi;
-  a=$(cd -P "$a" && pwd -P) || exit 1;
-  while [ -n "$(find "$a" -prune '(' -user 0 -o -user "$u" ')' '(' $t $(shut "$a") ')' 2>/dev/null)" ]; do
-  [ "$a" != / ] || exit 0; a=$(dirname "$a"); done;
-  [ -n "$t" ] || printf %s "$a"; exit 1
+  NF == 7 && $4 == k && $1 != n && $3 { x = 1 } END { exit x }' && g="! -group $k";
+  free() { p=$1; shift; {
+  find "$p" "$@" '(' ! -user 0 ! -user "$u" -o $s '(' -perm -0002 -o -perm -0020 $g ')' ')' -print || echo "$p";
+  find "$p" "$@" $s -exec ls -ld$e {} + | awk -v w="$w" '!/^ +[0-9]+: / { l = $0 }
+  $0 ~ w { for (i = 0; i < 8; i++) sub(/^[^ ]+ +/, "", l); print l; exit }';
+  } 2>/dev/null | head -n 1; };
+  [ "$2" = build ] || [ -n "$(find "$1" -prune -type d -user "$u" 2>/dev/null)" ] || exit 1;
+  a=$(cd -P "$1" 2>/dev/null && pwd -P) || exit 1;
+  if [ "$2" = alone ]; then o=$(free "$a" -prune);
+  else o=$(free "$a" -path '*/.git/objects' -prune -o ! -type l); fi;
+  [ "$2" = build ] || s='! -perm -1000';
+  while [ -z "$o" ]; do [ "$a" != / ] || exit 0; a=$(dirname "$a"); o=$(free "$a" -prune); done;
+  printf %s "$o" | LC_ALL=C tr -c ' -~' '?'; exit 1
   )
   ours "$1" ''`
 const isTheirs = async ($: Engine, dir: string, option: unknown): Promise<boolean> => {

@@ -72,8 +72,8 @@ if [ "$fresh" -eq 0 ]; then
     # project that is checked could name a program to run in the compiler's place. It reads those of every folder above
     # as well, and so does rustup: where somebody else can put a file into one of them, nothing is built.
     open=$(sh "$here/own-folder" --build "$crate") || {
-        say "release-check: not built: others can write to $open, and cargo obeys a settings file there; move the" \
-            "checkout to a folder of your own, or run this in $crate yourself: cargo build --release --locked" >&2
+        say "release-check: not built: others can write to $open, and cargo obeys what lies there: chmod -R go-w $crate, or" \
+            "move the checkout to a folder of your own, or run this in $crate yourself: cargo build --release --locked" >&2
         exit 2; }
     (cd "$crate" && RUSTC_WRAPPER='' RUSTC_WORKSPACE_WRAPPER='' \
         cargo build --release --locked --quiet --target-dir "$crate/target") >&2 || exit 2
@@ -81,14 +81,15 @@ if [ "$fresh" -eq 0 ]; then
     touch "$program"
 fi
 # A program is started out of auditer's folder. One that nobody named, only found beside this one, counts when it is a real
-# folder of the user's that nobody else can write to or swap: beside a checkout in a shared folder anybody can put one.
+# folder of the user's that nobody else can write to or swap, nor to anything in it: beside a checkout in a shared folder
+# anybody can put one.
 if [ -z "${PUBLIC_RELEASE_AUDITER:-}" ]; then
     PUBLIC_RELEASE_AUDITER=
     beside=$(dirname "$(dirname "$(dirname "$here")")")/auditer
-    if sh "$here/own-folder" "$beside"; then PUBLIC_RELEASE_AUDITER=$beside
+    if open=$(sh "$here/own-folder" "$beside"); then PUBLIC_RELEASE_AUDITER=$beside
     elif [ -e "$beside" ]; then
-        say "release-check: $beside is not used: it is a link, not yours, or others can write to it or to a folder" \
-            "above it; name auditer's folder in PUBLIC_RELEASE_AUDITER" >&2
+        say "release-check: $beside is not used: ${open:+others can write to }${open:-it is a link, or not yours}; shut it," \
+            "chmod -R go-w $beside, or name auditer's folder in PUBLIC_RELEASE_AUDITER" >&2
     fi
 fi
 RELEASE_CHECK_STANDARD=$(dirname "$(dirname "$here")")/templates/check-standard.sh

@@ -221,8 +221,10 @@ beside; hasnt "the folder beside the kit is found" "FAIL gate auditer stamp"
 chmod 777 "$dir/pg/auditer"; beside
 none="FAIL gate auditer stamp: no auditer checkout \(PUBLIC_RELEASE_AUDITER\)"
 has "  one that everybody can write to is not used" "$none"
-is "  and the run says why" "$(grep -c "/pg/auditer is not used: it is a link, not yours, or others" "$dir/err")" 1
-chmod 755 "$dir/pg/auditer"; mv "$dir/pg/auditer" "$dir/pg/real"; ln -s real "$dir/pg/auditer"; beside
+is "  and the run says why" "$(grep -c "/pg/auditer is not used: others can write to /" "$dir/err")" 1
+chmod 755 "$dir/pg/auditer"; chmod 777 "$dir/pg/auditer/fuguhiki"; beside; has "  nor one with an open folder in it" "$none"
+is "  which is named" "$(grep -c "others can write to .*/pg/auditer/fuguhiki; shut it" "$dir/err")" 1
+chmod 755 "$dir/pg/auditer/fuguhiki"; mv "$dir/pg/auditer" "$dir/pg/real"; ln -s real "$dir/pg/auditer"; beside
 has "  nor a link" "$none"
 runwith PUBLIC_RELEASE_AUDITER="$dir/pg/auditer" "$r"; hasnt "  a link that was named is" "FAIL gate auditer stamp"
 # cargo obeys a settings file in every folder above the source: with one that others can write to, nothing is built, sticky or
@@ -240,7 +242,9 @@ for mode in 777 1777; do
     is "  nothing is built, exit 2" "$(build) $(ls "$b/built" 2> /dev/null)" "2 "
     is "  and the run says why" "$(grep -c "not built: others can write to $b, " "$dir/err")" 1
 done
-chmod 755 "$b"; above=$(is_open)
+chmod 755 "$b"; chmod 666 "$k/release-check/src/main.rs"
+is "a source that others can write to is named, and nothing is built" "$(is_open) $(build)" "$k/release-check/src/main.rs 2"
+chmod 644 "$k/release-check/src/main.rs"; above=$(is_open)
 is "shut again it is not the open one" "$(case $above in "$b"*) echo still ;; *) echo no ;; esac)" no
 [ -n "$above" ] || is "  and it is built, in its own folder" "$(build) $(cat "$b/built")" "0 $k/release-check"
 run --counts "$r"
@@ -370,8 +374,26 @@ c add README.md t.md; c commit -q -m promise; run --only presence "$n"
 has "a package before the first tag is noted" "WARN presence README\.md:2: a package, a release page or a version .*"
 has "a wrapped table is noted" "WARN presence t\.md:1: a table wrapped into text, .*"
 is "  and no FAIL is counted for them" "$(sed -n 's/^presence: //p' "$dir/out")" "$fails"
+# Each content is read once and by one git, however many names it has, and no more than twenty lines of it are named.
+awk 'BEGIN { for (i = 0; i < 25; i++) print "| a | |---| | 1 |" }' > "$n/t.md"; mkdir "$n/same" "$dir/count"
+for i in 1 2 3 4 5 6 7 8 9; do for j in 1 2 3 4 5 6 7 8 9; do cp "$n/t.md" "$n/same/$i$j.md"; done; done
+cp "$n/t.md" "$n/same/pyproject.toml"; c add t.md same; c commit -q -m same
+printf '#!/bin/sh\ncase "$*" in *cat-file*) echo x >> "%s" ;; esac\nexec %s "$@"\n' "$dir/count/n" "$(command -v git)" > "$dir/count/git"
+chmod +x "$dir/count/git"; (PATH="$dir/count:$PATH"; run --only presence,dependencies "$n")
+has "  a document with many is cut short" "WARN presence same/42\.md: 5 more lines like these"
+is "  each line of the others is there" "$(grep -c '^WARN presence same/..\.md:[0-9]*: a table' "$dir/out")" 1620
+if [ "$(wc -l < "$dir/count/n")" -lt 10 ]; then say ok "  and git is started a few times, not for each"
+else say fail "  git was started $(wc -l < "$dir/count/n") times"; fi
+c rm -q -r same; printf '| a | |---| | 1 |\n' > "$n/t.md"; c commit -q -a -m less
 c tag -a -m v0.1.0 v0.1.0; run --only presence "$n"; hasnt "  with a tag the package may be named" "README\.md:2: a package"
 c tag -d v0.1.0 > "$dir/out"
+# Tags that lead to one another: each is read once, not once for each name that leads there.
+export GIT_COMMITTER_DATE='1767225600 +0200'; c tag -a -m x chain0; i=0
+while [ "$i" -lt 40 ]; do c tag -a -m x "chain$((i + 1))" "chain$i" 2> /dev/null; i=$((i + 1)); done
+unset GIT_COMMITTER_DATE
+run --only identity "$n"; was=$(grep -c "^FAIL offset tagger refs/tags/chain" "$dir/out" || :)
+if [ "$was" -ge 41 ] && [ "$was" -le 123 ]; then say ok "a row of tags is read once"; else say fail "a row of tags: $was texts"; fi
+c tag -l 'chain*' > "$dir/chain"; while read -r t; do c tag -d "$t" > "$dir/none"; done < "$dir/chain"
 # --names: the label map's names in files; with none named, in every tracked file as the working tree holds it.
 printf 'one zorblax-player\n' > "$n/a.md"; printf 'one zorblax-player\n' > "$n/untracked.md"
 names() { set +e; (cd "$n" && sh "$check" --names "$@") > "$dir/out" 2> "$dir/err"; st=$?; set -e; }

@@ -57,6 +57,9 @@ done
 # vge A B: version A is B or later.
 vge() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, ".")
     for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 > y[i] + 0); exit 0 }'; }
+# text <file>: what a plain file of another repo holds, and nothing for all else: a CLAUDE.md that is a link to a device kept
+# the reader waiting for ever (2.44.1, auditer's review).
+text() { [ ! -f "$1" ] || cat -- "$1" 2>/dev/null; }
 # The hook's text as check-standard.sh writes it: step 9 is only for a hook somebody wrote, and only when that text
 # changed; `make upgrade` renews the others itself (2.39.0).
 HOOK_AWK='/^hook_text[(][)]/ { on = 1 } on; on && /^}/ { exit }'
@@ -79,7 +82,7 @@ skips() {
         [ -z "$(gitr -C "$sd" ls-files -- STATUS.md)" ] && printf '6\tno STATUS.md is tracked here\n'
     fi
     case "$(basename "$sd")" in research_game*) ;; learn_*|research_*) printf '7\ta learn_ or research_ repo skips it\n' ;;
-        *) grep -qiE '^[|] *D-[0-9]+ *[|].*[^a-z]class[^a-z]' "$sd/DESIGN.md" 2>/dev/null \
+        *) text "$sd/DESIGN.md" | grep -iE '^[|] *D-[0-9]+ *[|].*[^a-z]class[^a-z]' > /dev/null \
             && printf '7\tDESIGN holds a class D-row already\n' ;; esac
     if [ "$git" -eq 1 ]; then
         if gitr -C "$sd" grep -q -a 'Benchmarks by id' -- '*.md' 2>/dev/null; then
@@ -94,10 +97,10 @@ skips() {
         hand=0
         for h in pre-commit commit-msg; do
             [ -e "$hk/$h" ] || continue
-            sed -n 2p "$hk/$h" | grep -qE '[(]installed by (make|just) hook[)]' || hand=1
+            text "$hk/$h" | sed -n 2p | grep -E '[(]installed by (make|just) hook[)]' > /dev/null || hand=1
         done
         if [ "$hand" -eq 0 ]; then printf '9\tno hook written by hand is here; step 1 renews the others itself\n'
-        elif [ "$(awk "$HOOK_AWK" "$sd/scripts/check-standard.sh" 2>/dev/null)" \
+        elif [ "$(text "$sd/scripts/check-standard.sh" | awk "$HOOK_AWK")" \
             = "$(awk "$HOOK_AWK" "$HERE/templates/check-standard.sh")" ]
         then printf '9\tthe text of the hooks is unchanged\n'; fi
     fi
@@ -117,7 +120,7 @@ TAB=$(printf '\t')
 sh "$HERE/tools/status.sh" --behind | awk '{ print $0 "\tupgrade\t-" }' >| "$list"
 sh "$HERE/tools/status.sh" --due >> "$list"
 light=0; wrote=0; refreshed=0; kept=0; foreign=0; refused=0; adopt=0
-name_of() { sed -n 's/^Standard: \([a-z_]*\) v.*/\1/p' "$1" 2>/dev/null | head -n 1; }
+name_of() { text "$1" | sed -n 's/^Standard: \([a-z_]*\) v.*/\1/p' | head -n 1; }
 own=$(name_of "$HERE/templates/CLAUDE.md")
 # A folder that nobody named, only found beside this one, counts when it is a real one of the user's that nobody else
 # can write to or swap: beside a checkout in a shared folder anybody can put one (2.43.2, 2.43.3, auditer's review). A link is
@@ -128,7 +131,7 @@ while IFS="$TAB" read -r d kind why; do
     out="$d/standard_handoff.md"
     [ -n "$outdir" ] && out="$outdir/$(printf '%s' "$d" | sed 's/[^A-Za-z0-9._]/-/g').md"
     if [ "$kind" = upgrade ]; then
-        v=$(grep -o '^Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v[0-9.]*' "$d/CLAUDE.md" 2>/dev/null \
+        v=$(text "$d/CLAUDE.md" | grep -o '^Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v[0-9.]*' \
             | grep -o '[0-9][0-9.]*$')
         [ -n "$v" ] || v=pre-1.0
         kit=$HERE; stamp=$(name_of "$d/CLAUDE.md")
@@ -136,10 +139,11 @@ while IFS="$TAB" read -r d kind why; do
             kit=${STANDARD_OTHER_KIT:-}
             if [ -z "$kit" ]; then
                 kit=$(dirname "$(realpath "$HERE")")/llm_slop_rules_public
-                if ! ours "$kit"; then
+                if ! open=$(ours "$kit"); then
                     refused=$((refused + 1))
-                    say "handoff: refused $out: $kit is a link, not yours, not there, or others can write to it or to" \
-                        "a folder above it: name the kit in STANDARD_OTHER_KIT" >&2
+                    say "handoff: refused $out: $kit is not used:" \
+                        "${open:+others can write to }${open:-it is a link, not yours or not there}:" \
+                        "name the kit in STANDARD_OTHER_KIT" >&2
                     continue
                 fi
             fi
@@ -150,7 +154,7 @@ while IFS="$TAB" read -r d kind why; do
                 continue
             fi
         fi
-        if grep -q '^Standard: .*(profile: light)$' "$d/CLAUDE.md" 2>/dev/null; then
+        if text "$d/CLAUDE.md" | grep '^Standard: .*(profile: light)$' > /dev/null; then
             light=$((light + 1))
             # `make` reads a `$` in it once more, and a double quote ends the recipe's (2.41.0, auditer's review).
             case $d in *[\$\`\"\\]*)
@@ -163,8 +167,8 @@ while IFS="$TAB" read -r d kind why; do
         tpl="$kit/templates/handoff-upgrade.md"; step=7
     else kit=$HERE; v=adoption; tpl="$HERE/templates/handoff-adopt.md"; step=6; fi
     was=
-    if [ -L "$out" ]; then
-        foreign=$((foreign + 1)); say "handoff: $out is a link, left alone: a handoff is never written through one" >&2
+    if [ -L "$out" ] || { [ -e "$out" ] && [ ! -f "$out" ]; }; then
+        foreign=$((foreign + 1)); say "handoff: $out is a link or no file, left alone" >&2
         continue
     fi
     if [ -z "$outdir" ] && [ -e "$out" ]; then

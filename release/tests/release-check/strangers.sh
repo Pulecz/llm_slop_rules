@@ -84,7 +84,7 @@ chmod +x "$dir/shim/cargo"
 set +e; env PATH="$dir/shim:$PATH" RUSTC_WRAPPER="$dir/planted" sh "$dir/copy/scripts/release-check" . > "$dir/out" 2>&1; set -e
 # Below a /tmp for everybody nothing is built at all, and the run says so.
 want="$dir/copy/release-check , ."
-open=$(sh "$dir/copy/scripts/own-folder" --build "$dir") || want="release-check: not built: others can write to $open,"
+open=$(sh "$dir/copy/scripts/own-folder" --build "$dir/copy/release-check") || want="release-check: not built: others can write to $open,"
 is "the build is started in the crate's folder, without a wrapper" \
     "$(cat "$dir/built" 2> /dev/null || sed 's/,.*/,/' "$dir/out")" "$want"
 

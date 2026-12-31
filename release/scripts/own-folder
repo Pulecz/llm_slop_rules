@@ -2,35 +2,47 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # own-folder - may the programs in this folder be started, as far as other users of this computer go?
 #
-#   own-folder <folder>          exit 0: a real folder of yours, no link, that nobody else can write to, and nobody can put
-#                                another in its place: each folder above is yours or root's, and shut or sticky
-#   own-folder --build <folder>  exit 0: nobody else can put a file into it or into any folder above it, sticky or not. cargo
-#                                reads settings in each of them. Else the first one that is open, on stdout
+#   own-folder <folder>          exit 0: a real folder of yours, no link, that nobody else can write to, nor to anything in it,
+#                                and nobody can put another in its place: each folder above is yours or root's, and shut or
+#                                sticky
+#   own-folder --alone <folder>  the same without what lies in it: for a folder that is read and starts nothing
+#   own-folder --build <folder>  exit 0: nobody else can write to anything in it, nor put a file into it or a folder above it,
+#                                sticky or not. cargo reads settings in each of them
 #
+# Exit 1: no; and on stdout the first file or folder that is open, if it is that.
 # A path is asked as find and the start of a program take it: `cd -P`, or a project entered over a link would have the folder
 # beside the link asked (2.43.4, auditer's review).
-# Exit 1: no. A group is somebody else, but for the one of your own name that many systems give to each user, when nobody else
+# What is started lies below the folder that is named, so all of it is asked: whoever had shut the top folder alone was let
+# through (2.44.1, auditer's review). A link is left out, nobody writes to one; so is what git keeps under `objects`.
+# A group is somebody else, but for the one of your own name that many systems give to each user, when nobody else
 # is in it: not in its list, and nobody has it as the first group. Where there is no `getent` to ask (macOS), nobody is
-# seen. An access list can name anybody: then the group's bits show the most it gives, and `ls` a `+` (2.43.4).
+# seen. An access list can name anybody. On Linux the group's bits show the most it gives, and `ls` a `+` (2.43.4). On macOS it
+# stands apart from the mode, so its lines are read; one that only denies is no reason (2.44.1). Elsewhere each `+` is one.
 # release.mk, release.just and plan-progress ask before they start anything of this kit, so `ours` stands in them as well, word
 # for word; a self-test compares the four.
 set -u
-# shellcheck disable=SC2086,SC2046 # split on purpose: the words of a question to find
-ours() (
-    u=$(id -u); n=$(id -un); k=$(id -g); g=; t='-perm -1000 -o'; a=$1/..;
+# shellcheck disable=SC2086 # split on purpose: the words of a question to find
+ours() ( set -f; CDPATH=;
+    u=$(id -u); n=$(id -un); k=$(id -g); g=; s=; e=; w='^.....w....[+]';
+    case $(uname) in Linux) ;; Darwin) e=e; w='^ +[0-9]+: .* allow ' ;; *) w='^..........[+]' ;; esac;
     [ -n "$n" ] && [ "$n" != "$u" ] && [ "$(id -gn)" = "$n" ] && { getent group "$k"; getent passwd; :; } 2>/dev/null |
     awk -F: -v k="$k" -v n="$n" 'NF == 4 && $3 == k && $4 != "" && $4 != n ||
-    NF == 7 && $4 == k && $1 != n && $3 { x = 1 } END { exit x }' && g="-o -group $k";
-    shut() { case $(ls -ld "$1" 2>/dev/null) in ?????w????+*) echo ! -type d ;;
-    *) echo "! -perm -0002 ( ! -perm -0020 $g )" ;; esac; };
-    if [ "$2" = build ]; then t=; a=$1;
-    elif [ -z "$(find "$1" -prune -type d -user "$u" $(shut "$1") 2>/dev/null)" ]; then exit 1; fi;
-    a=$(cd -P "$a" && pwd -P) || exit 1;
-    while [ -n "$(find "$a" -prune '(' -user 0 -o -user "$u" ')' '(' $t $(shut "$a") ')' 2>/dev/null)" ]; do
-    [ "$a" != / ] || exit 0; a=$(dirname "$a"); done;
-    [ -n "$t" ] || printf %s "$a"; exit 1
+    NF == 7 && $4 == k && $1 != n && $3 { x = 1 } END { exit x }' && g="! -group $k";
+    free() { p=$1; shift; {
+    find "$p" "$@" '(' ! -user 0 ! -user "$u" -o $s '(' -perm -0002 -o -perm -0020 $g ')' ')' -print || echo "$p";
+    find "$p" "$@" $s -exec ls -ld$e {} + | awk -v w="$w" '!/^ +[0-9]+: / { l = $0 }
+    $0 ~ w { for (i = 0; i < 8; i++) sub(/^[^ ]+ +/, "", l); print l; exit }';
+    } 2>/dev/null | head -n 1; };
+    [ "$2" = build ] || [ -n "$(find "$1" -prune -type d -user "$u" 2>/dev/null)" ] || exit 1;
+    a=$(cd -P "$1" 2>/dev/null && pwd -P) || exit 1;
+    if [ "$2" = alone ]; then o=$(free "$a" -prune);
+    else o=$(free "$a" -path '*/.git/objects' -prune -o ! -type l); fi;
+    [ "$2" = build ] || s='! -perm -1000';
+    while [ -z "$o" ]; do [ "$a" != / ] || exit 0; a=$(dirname "$a"); o=$(free "$a" -prune); done;
+    printf %s "$o" | LC_ALL=C tr -c ' -~' '?'; exit 1
 )
-[ "${1:?own-folder: name a folder}" = --build ] || { ours "$1" ''; exit; }
-a=$(ours "${2:?own-folder: name a folder}" build); rc=$?
-[ -z "$a" ] || printf '%s\n' "$a"
+how=
+case ${1:?own-folder: name a folder} in --alone | --build) how=${1#--}; shift ;; esac
+open=$(ours "${1:?own-folder: name a folder}" "$how"); rc=$?
+[ -z "$open" ] || printf '%s\n' "$open"
 exit "$rc"

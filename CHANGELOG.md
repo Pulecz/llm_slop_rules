@@ -3,6 +3,30 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.44.1] - 2026-12-31
+### Security
+Found by auditer (published as fuguhiki) in a read of 2.44.0 by hand, two MEDIUM and eight LOW causes, and by a look for the
+same mistakes elsewhere; each repair with a test.
+- The kit's folder is looked at whole before its programs start. A project's `make release-check`, `make release-files`, the
+  plan-progress mod and `make handoff` asked only whether others can write to the kit's top folder; whoever had shut that one
+  and left a folder or a file below open to a group was let through. Now the first open file or folder is named, with the
+  command that shuts it. On macOS an access list that lets somebody in is seen too.
+- The commit hook is written into the project's own `.git` alone. A project's git settings could name another folder as its own,
+  and a file in its `.git` another repo, and `make hook` wrote there.
+- What is no plain file is never opened: a document, a benchmark page, the results of a spike or a letter that leads to a pipe
+  or a device kept the check, `make status` and `make handoff` waiting for ever. A document of the standard like that fails now.
+- A failure of check 5b names the first document and the number of the others; with 2,000 documents and as many ids it wrote
+  400 MB. Many documents, letters, requests, spikes and long lists in `standard.toml` no longer keep docs-check busy.
+- `release-check` reads each content once, with one git process, however many names it has, and each tag once. A tree of a few
+  kilobytes that names one file a million times kept it busy for an hour.
+- `make upgrade` joins a setting that goes on over many lines once, and leaves one over 10,000 bytes where it is, by name.
+### Changed
+- A waiting row that stands between two cycles is no longer called part of one: "is in a cycle of waits on, or between two".
+- `release/README.md`: a signed tag is made with `TZ=UTC`, as a commit is, or `release-check` refuses its offset.
+- The first page names the mirror in one line (D-048).
+### Asked of adopters
+- "others can write to X": shut the kit's folder once, with the command it names (`chmod -R go-w <kit>`).
+
 ## [2.44.0] - 2026-12-31
 ### Security
 Found by auditer (published as fuguhiki) in a read of 2.43.6 by hand: one LOW cause, each part of its repair with a test.

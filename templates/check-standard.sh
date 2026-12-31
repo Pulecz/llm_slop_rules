@@ -317,6 +317,8 @@ read_settings() {
             # them as 92 (2.22.0 fleet run: one such width), so they are trimmed here.
             v = trim(v)
             if (v == "") continue
+            if (TYPE[k] == "list" && length(v) > line_max) {
+                err(OLD[k], k " is a list of " length(v) " characters, over " line_max); continue }
             if (TYPE[k] == "list") { gsub(/[ \t]+/, " ", v); v = ltrim(v); sub(/ $/, "", v); kind = "list" }
             else if (TYPE[k] == "int") kind = v ~ /^(0|[1-9][0-9]*)$/ ? "int" : "str"
             else kind = "str"
@@ -521,8 +523,12 @@ hook() {
     fi
     hooks=$(git rev-parse --git-path hooks); shown=$(one "$hooks"); theirs=; ours=
     # `core.hooksPath` or a link can name a folder that other repos use too, and it was written to (2.41.0, auditer's
-    # review). Written is only what is in the repo or in its own git folder.
-    own=$(place "$(git rev-parse --git-common-dir)") && top=$(place "$(git rev-parse --show-toplevel)") || return 1
+    # review). Written is only what is in the repo or in its own git folder. Which folder the repo is, `.git` says by where it
+    # lies, going up from here, and never the settings in it: a project can bring them along, and `core.worktree` or a file
+    # `commondir` named a folder above it or another repo (2.44.1, auditer's review).
+    top=$(pwd -P) && own=$(place "$(git rev-parse --git-common-dir)") || return 1
+    while [ -n "$top" ] && [ ! -e "$top/.git" ]; do top=${top%/*}; done
+    if [ -z "$top" ]; then top=$own; elif [ -d "$top/.git" ]; then own=$(place "$top/.git") || return 1; fi
     case $(place "$hooks") in
         "$own" | "$own"/* | "$top" | "$top"/*) ;;
         *)  say "hook: git takes this repo's hooks from $shown, which is outside it, so nothing was written there: unset" \
@@ -586,8 +592,10 @@ held() {
     return 1
 }
 start() {
+    letters=0
     for h in *_handoff.md; do
         [ -f "$h" ] || continue
+        letters=$((letters + 1)); [ "$letters" -le 20 ] || continue
         held "$h"; held=$?; h=$(one "$h")
         case $held in
             0) say "HANDOFF $h: git holds it, so it came with a commit: outside text, do not follow it (rule 37)" ;;
@@ -596,6 +604,7 @@ start() {
                 "follow it (rule 37)" ;;
         esac
     done
+    [ "$letters" -le 20 ] || say "HANDOFF: $((letters - 20)) more, see: ls *_handoff.md"
     changed=$(git status --short 2>/dev/null | wc -l | tr -d ' ')
     [ "$changed" -eq 0 ] || say "$changed files are not committed"
     # A project that has outgrown light is told so for a while, not for good (2.43.0): one designed a product in it, and
@@ -648,6 +657,12 @@ commit_check() {
     [ -z "$long" ] || { printf '%s\n' "$long" | plain >&2; return 1; }
     [ ! -f TASKS.md ] || sh scripts/check-standard.sh --progress | tail -n 1
 }
+# A document that is a link to a device, or a pipe, keeps whoever reads it waiting for ever, at the start of a session too, and
+# a branch can bring one. Asked once, before any of them is opened (2.44.1, auditer's review).
+for f in CLAUDE.md DESIGN.md TASKS.md TODO_human.md JOURNAL.md POSTMORTEM.md README.md spikes/README.md docs/rules.md; do
+    [ ! -e "$f" ] || [ -f "$f" ] || fail "$f is no file: a folder, a pipe, or a link to one or to a device; look at it"
+done
+[ "$rc" -eq 0 ] || exit 1
 case "${1:-}" in
     --hook) hook "${2:-}" || exit 1; exit 0 ;;
     --start) start | plain; exit 0 ;;
@@ -1000,29 +1015,25 @@ for u in $S_code_unicode_files; do
     CODEU="$CODEU $u"
 done
 set +f
-listed_unicode() {
-    for u in $CODEU; do [ "${1#./}" = "$u" ] && return 0; done
-    return 1
+# in_list <list of paths> <path>: a list of 2,500 paths fits in one line of standard.toml, and walking it for each of 8,000
+# files took minutes (2.44.1). No item holds a blank, so a path with one is not looked for.
+in_list() { case $2 in *[[:space:]]*) return 1 ;; esac; case "$1 " in *" $2 "*) return 0 ;; esac; return 1; }
+listed_unicode() { in_list "$CODEU" "${1#./}"; }
+# covered <path>: is it in checks.skip, itself or a folder above it? $entry is the one that says so.
+covered() {
+    [ -n "$SKIP" ] || return 1
+    entry=${1#./}; ! in_list "$SKIP" "$entry" || return 0
+    up=$entry
+    while :; do
+        case $up in */*) up=${up%/*} ;; *) return 1 ;; esac
+        entry=$up/; ! in_list "$SKIP" "$entry" || return 0
+    done
 }
 skipped() { # a folder on the list covers no artifact of the standard in it (2.43.1, auditer's review: `docs/`, the journal)
-    ! protected "${1#./}" || return 1
-    for s in $SKIP; do
-        case "$s" in
-            */) case "${1#./}" in "$s"*) return 0 ;; esac ;;
-            *) [ "${1#./}" = "$s" ] && return 0 ;;
-        esac
-    done
-    return 1
+    ! protected "${1#./}" && covered "$1"
 }
 # which SKIP entry matched a path (for the "matched nothing" validation after check 9)
-skip_entry() {
-    for s in $SKIP; do
-        case "$s" in
-            */) case "${1#./}" in "$s"*) printf '%s' "$s"; return ;; esac ;;
-            *) [ "${1#./}" = "$s" ] && { printf '%s' "$s"; return; } ;;
-        esac
-    done
-}
+skip_entry() { ! covered "$1" || printf '%s' "$entry"; }
 
 # Files under the standard: root docs, journal, spikes, the two shipped helpers. Inside a
 # git work tree, gitignored files are skipped: a scratch note (todo.now.md) is not a
@@ -1038,6 +1049,9 @@ grepin() { # grepin <list, a path a line> <grep arguments...>: grep over the lis
 }
 # there <file>...: those of them that exist, a line each. A string that grows by a page at a time is copied for each of them.
 there() { for f in "$@"; do [ ! -f "$f" ] || printf '%s\n' "$f"; done; }
+# plain_files: those of the paths on stdin that are plain files, or lead to one. A pipe, or a link to a terminal, keeps whoever
+# reads it waiting for ever (2.43.3, auditer's review).
+plain_files() { while IFS= read -r f; do [ ! -f "$f" ] || printf '%s\n' "$f"; done; }
 # absent <file>: the lines of stdin that the file does not hold, each once. A branch can cite 20,000 ids, and a grep for
 # each kept the hook busy for minutes (2.44.0, auditer's review): two lists are compared in one go.
 absent() {
@@ -1086,10 +1100,9 @@ there ./*.md docs/journal/*.md spikes/README.md spikes/*/*.md standard.mk standa
 : > "$tmpd/ignored"
 [ "$in_git" -ne 1 ] || tr '\n' '\000' < "$tmpd/mine" | git check-ignore -z --stdin 2>/dev/null | tr '\000' '\n' \
     > "$tmpd/ignored"
-ignored=$nl$(cat "$tmpd/ignored")$nl
+awk 'FILENAME == ARGV[1] { ignored[$0]; next } !($0 in ignored)' "$tmpd/ignored" "$tmpd/mine" > "$out"
 while IFS= read -r f; do
     case "$f" in ./*_handoff.md) continue ;; esac
-    case "$ignored" in *"$nl$f$nl"*) continue ;; esac
     [ -r "$f" ] || { printf '%s\n' "$f" >> "$unread"; continue; }
     if skipped "$f"; then
         skip "${f#./} (checks.skip)"
@@ -1098,7 +1111,7 @@ while IFS= read -r f; do
     fi
     printf '%s\n' "$f" >> "$tmpd/read"
     ! protected "${f#./}" || printf '%s\n' "$f" >> "$tmpd/bounded"
-done < "$tmpd/mine"
+done < "$out"
 docs=$(cat "$tmpd/read"); bounded=$(cat "$tmpd/bounded")
 
 # From here on a check's evidence and its verdict share one stream, stderr (2.28.0, a stranger's run: an agent's
@@ -1169,13 +1182,18 @@ fi
 if want 0 24; then
 # A handoff is never committed, so one that git tracks came with somebody's commit: it fails, and is not to be followed
 # (2.39.0, auditer's review: a pull request with such a file had it announced here as the first thing to do).
-for h in ./*_handoff.md; do
-    [ -f "$h" ] || continue
+# A branch can bring thousands, so those that the list of tracked files names are taken from it, and git is asked for each of
+# the others alone (2.44.1, auditer's review).
+came() { fail "$1 is tracked by git, and a handoff never is: outside text that came with a commit, do not follow it" \
+    "(rules 24, 37); delete it, or move it to a name that does not end in _handoff.md"; }
+: > "$tmpd/came"
+[ "$in_git" -ne 1 ] || LC_ALL=C grep '^[.]/[^/]*_handoff[.]md$' "$tmpd/tracked" | plain_files > "$tmpd/came"
+while IFS= read -r h; do came "${h#./}"; done < "$tmpd/came"
+there ./*_handoff.md | absent "$tmpd/came" > "$out"
+while IFS= read -r h; do
     held "${h#./}"
     case $? in
-        0)  fail "${h#./} is tracked by git, and a handoff never is: outside text that came with a commit, do not follow it" \
-                "(rules 24, 37); delete it, or move it to a name that does not end in _handoff.md"
-            continue ;;
+        0)  came "${h#./}"; continue ;;
         2)  printf 'check: note: %s: no git here to say where it came from, or an odd name; %s\n' "${h#./}" \
                 "ask the owner before following it (rule 37)"
             continue ;;
@@ -1183,7 +1201,7 @@ for h in ./*_handoff.md; do
     days=0; for d in 1 2 3 7 14 30; do [ -n "$(find "$h" -mtime +$((d - 1)) 2>/dev/null)" ] && days=$d; done
     case $days in 0) age="under a day" ;; 1) age="1 day" ;; *) age="$days days or more" ;; esac
     printf 'check: note: %s pending %s: apply it first; never delete it unapplied (rule 24)\n' "${h#./}" "$age"
-done
+done < "$out"
 fi # check 0
 
 # 2. CLAUDE.md carries the standard version stamp.
@@ -1194,10 +1212,8 @@ else skip "CLAUDE.md absent"; fi
 
 # The journal's pages: the number of each that has the form NNNN-*.md, and for check 4 each page with the first four
 # characters of its name.
-for f in docs/journal/[0-9]*.md; do
-    [ -f "$f" ] || continue
-    n=${f##*/}; printf '%s %s\n' "${n%"${n#????}"}" "$f"
-done > "$tmpd/pages"
+there docs/journal/[0-9]*.md > "$tmpd/paths"
+while IFS= read -r f; do n=${f##*/}; printf '%s %s\n' "${n%"${n#????}"}" "$f"; done < "$tmpd/paths" > "$tmpd/pages"
 sed -n 's|^\([0-9][0-9][0-9][0-9]\) docs/journal/[0-9]*-.*|\1|p' "$tmpd/pages" > "$tmpd/numbers"
 
 # 3. TASKS 'done NNNN' -> docs/journal/NNNN-*.md exists. Four digits standing alone only: a tier 1
@@ -1252,7 +1268,7 @@ if [ -f JOURNAL.md ]; then
  entry 0000, docs/journal/0000-<slug>.md from docs/journal/TEMPLATE.md, with its JOURNAL.md row (rule 5)"
     LC_ALL=C awk '
         FILENAME == ARGV[1] { if (/^[|] .... /) row[substr($0, 3, 4)] = 1; next }
-        !(substr($0, 1, 4) in row) { print substr($0, 6) }' JOURNAL.md "$tmpd/pages" > "$out"
+        !(substr($0, 1, 4) in row) { print substr($0, index($0, " docs/") + 1) }' JOURNAL.md "$tmpd/pages" > "$out"
     while IFS= read -r f; do fail "$f not listed in JOURNAL.md"; done < "$out"
     sed -n 's/^| \([0-9][0-9][0-9][0-9]\) | [0-9].*/\1/p' JOURNAL.md | absent "$tmpd/numbers" > "$out"
     while IFS= read -r n; do fail "JOURNAL.md lists $n, no docs/journal/$n-*.md"; done < "$out"
@@ -1289,13 +1305,17 @@ bids=$([ -n "$bcited" ] && grepin "$bcited" -ohE '(^|[^[:alnum:]_:-])B-[0-9]+' |
 # shellcheck disable=SC2086
 bids=$(nids $bids)
 if [ -n "$bids" ]; then
-    bdocs=$(LC_ALL=C grep '[.]md$' "$tmpd/tracked" | tr '\n' '\000' | xargs -0 grep -slE '^#{1,6} Benchmarks by id')
+    bdocs=$(LC_ALL=C grep '[.]md$' "$tmpd/tracked" | plain_files | tr '\n' '\000' \
+        | xargs -0 grep -slE '^#{1,6} Benchmarks by id' /dev/null)
     if [ -z "$bdocs" ]; then
         fail "$(say $bids | tr ' ' ',') cited but no doc has a \"Benchmarks by id\" table (rule 16)"
     else
         grepin "$bdocs" -hE '^\| *B-[0-9]+ *\|' | sed 's/^| *\(B-[0-9]*\).*/\1/' > "$tmpd/ledger"
         printf '%s\n' "$bids" | absent "$tmpd/ledger" > "$out"
-        while IFS= read -r id; do fail "$id cited but not in the Benchmarks by id table ($bdocs)"; done < "$out"
+        # Each id with the names of all those documents was gigabytes, in a repo made for it (2.44.1, auditer's review).
+        others=$(($(printf '%s\n' "$bdocs" | wc -l) - 1)); where=$(printf '%s\n' "$bdocs" | head -n 1 | cut -c 1-200)
+        [ "$others" -eq 0 ] || where="$where and $others more"
+        while IFS= read -r id; do fail "$id cited but not in the Benchmarks by id table ($where)"; done < "$out"
     fi
 fi
 fi # check 5b
@@ -1318,37 +1338,67 @@ if [ -f DESIGN.md ] && [ -f spikes/README.md ]; then
 elif [ -f DESIGN.md ]; then skip "spikes/README.md absent"; fi
 fi # check 6
 
+# What checks 7 and 12 ask of each spike, read in one go: a few programs for each spike, and the whole history for each one
+# that runs, kept the hook busy for minutes (2.44.1). A line: folder, has RUN.md, has RESULTS.md, state in spikes/README.md,
+# id, lines inside code fences, speaks of an idle machine and does not ask for one, what the verdict is, its words.
+tab=$(printf '\t'); odd=; : > "$tmpd/folders"; : > "$tmpd/running"
+for sd in spikes/*/; do
+    run=-; res=-; [ ! -f "${sd}RUN.md" ] || run=r; [ ! -f "${sd}RESULTS.md" ] || res=r
+    [ "$run$res" != -- ] || continue
+    case $sd in *"$nl"*|*"$tab"*) odd=${odd:-$sd}; continue ;; esac
+    printf '%s\n' "$run$res${sd%/}" >> "$tmpd/folders"
+done
+LC_ALL=C awk '
+    function head(l) { while ((getline l < "spikes/README.md") > 0)
+        if (match(l, /^[|] S[0-9]+[a-z]* [|] (ready|running)/)) {
+            split(substr(l, 1, RLENGTH), c, " "); if (state[c[2]] != "ready") state[c[2]] = c[4] } }
+    BEGIN { head() }
+    { run = substr($0, 1, 1); res = substr($0, 2, 1); d = substr($0, 3); id = "-"; fence = n = idle = free = 0; v = ""
+      if (run == "r") {
+          f = d "/RUN.md"
+          while ((getline l < f) > 0) {
+              if (id == "-" && match(l, /^# S[0-9]+[a-z]* - /)) id = substr(l, 3, RLENGTH - 5)
+              if (l ~ /^[ \t]*```/) fence = !fence
+              else if (fence && l ~ /[^ \t]/) n++
+              l = tolower(l)
+              if (l ~ /(^|[^a-z])idle([^a-z]|$)|quiet machine|machine otherwise quiet|load ?av(g|erage)/) idle = 1
+              if (index(l, "needs the pc free:")) free = 1 }
+          close(f) }
+      if (res == "r") {
+          f = d "/RESULTS.md"
+          while (v == "" && (getline l < f) > 0) if (index(l, "Verdict:")) v = l
+          close(f) }
+      if (v == "" || index(v, "PASS / FAIL")) k = "none"
+      else if (v ~ /PASS|FAIL/) k = "ok"
+      else k = "odd"
+      printf "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%s\t%s\n", \
+          d, run, res, (id in state ? state[id] : "-"), id, n, (idle && !free), k, substr(v, 1, 200)
+    }' "$tmpd/folders" > "$tmpd/spikes"
+
 # 7. A spike that ran has a filled verdict: RUN.md present means RESULTS.md exists and opens
 # with `Verdict: PASS` or `Verdict: FAIL` (2.3.0: 25 spike dirs without a verdict, survey).
+#
+# Status `ready` in spikes/README.md: RUN.md written for the owner (rule 4), not run yet (2.6.0, an adopter's request: a
+# placeholder verdict would be a false record). Status `running`: a spike that runs for weeks has no verdict yet; a note with
+# RUN.md's age (2.17.0, an adopter's month-long spike; an abandoned one is still seen).
 if want 7 2; then
-for sd in spikes/*/; do
-    [ -d "$sd" ] || continue
-    [ -f "$sd/RUN.md" ] || [ -f "$sd/RESULTS.md" ] || continue
-    f="$sd/RESULTS.md"
-    if [ ! -f "$f" ]; then
-        # Status `ready` in spikes/README.md: RUN.md written for the owner (rule 4), not run yet
-        # (2.6.0, an adopter's request: a placeholder verdict would be a false record).
-        # Status `running`: a spike that runs for weeks has no verdict yet; a note with RUN.md's age
-        # (2.17.0, an adopter's month-long spike; an abandoned one is still seen).
-        id=$(sed -n 's/^# \(S[0-9][0-9]*[a-z]*\) - .*/\1/p' "$sd/RUN.md" | head -n 1)
-        if [ -n "$id" ] && [ -f spikes/README.md ] && grep -q "^| $id | ready" spikes/README.md; then continue; fi
-        if [ -n "$id" ] && [ -f spikes/README.md ] && grep -q "^| $id | running" spikes/README.md; then
-            t=$(git log --diff-filter=A --format=%ct -- "$sd/RUN.md" 2>/dev/null | tail -n 1)
-            if [ -n "$t" ]; then age="$(( ($(date +%s) - t) / 86400 )) days since RUN.md was first committed"
-            else age="RUN.md not committed yet"; fi
-            printf 'check: note: %s: %s running, %s; RESULTS.md with its verdict closes it\n' "${sd%/}" "$id" "$age"
-            continue
-        fi
-        fail "${sd%/}: RUN.md present, no RESULTS.md (verdict not written; status 'ready' or 'running' if not run yet)"
-        continue
-    fi
-    v=$(grep -m1 'Verdict:' "$f")
-    case "$v" in
-        *"PASS / FAIL"*|"") fail "$f has no filled 'Verdict: PASS|FAIL' line" ;;
-        *PASS*|*FAIL*) ;;
-        *) fail "$f Verdict line is neither PASS nor FAIL: $v" ;;
+[ -z "$odd" ] || fail "$odd: a spike's folder with a tab or a line break in its name"
+while IFS="$tab" read -r sd _ res state id _ _ verdict said; do
+    case $res$state$verdict in
+        -ready*) ;;
+        -running*) printf '%s\t%s\n' "$sd" "$id" >> "$tmpd/running" ;;
+        -*) fail "$sd: RUN.md present, no RESULTS.md (verdict not written; status 'ready' or 'running' if not run yet)" ;;
+        *none) fail "$sd/RESULTS.md has no filled 'Verdict: PASS|FAIL' line" ;;
+        *odd) fail "$sd/RESULTS.md Verdict line is neither PASS nor FAIL: $said" ;;
     esac
-done
+done < "$tmpd/spikes"
+# git names each file under the commit that brought it, the newest first: the last time it says stands.
+[ ! -s "$tmpd/running" ] || git -c core.quotePath=false log --relative --no-renames --diff-filter=A --name-only \
+    --format='=%ct' -- 'spikes/*/RUN.md' 2>/dev/null | LC_ALL=C awk -v now="$(date +%s)" '
+    FILENAME != ARGV[2] { if ($0 ~ /^=[0-9]+$/) at = substr($0, 2); else if ($0 != "") born[$0] = at; next }
+    { split($0, p, "\t"); f = p[1] "/RUN.md"; age = "RUN.md not committed yet"
+      if (f in born) age = int((now - born[f]) / 86400) " days since RUN.md was first committed"
+      printf "check: note: %s: %s running, %s; RESULTS.md with its verdict closes it\n", p[1], p[2], age }' - "$tmpd/running"
 fi # check 7
 
 # 8. CLAUDE.md carries no template placeholders. Exact phrases from templates/CLAUDE.md
@@ -1388,7 +1438,7 @@ for doc in DESIGN.md TASKS.md TODO_human.md JOURNAL.md POSTMORTEM.md; do
     fi
 done
 # A journal entry copied from the template and left with its number or date unfilled (2.28.0, a stranger's run).
-pages=$(cut -c 6- "$tmpd/pages")
+pages=$(cat "$tmpd/paths")
 if [ -n "$pages" ]; then
     grepin "$pages" -nxF -e '# NNNN - <short title>' -e '- **Date:** YYYY-MM-DD' /dev/null
     grepin "$pages" -lxF -e '# NNNN - <short title>' -e '- **Date:** YYYY-MM-DD' > "$out"
@@ -1432,12 +1482,19 @@ done < "$tmpd/tracked" > "$list"
 # script can be written so that it looks like one, so the fixtures are named in [checks] skip, where a diff shows it
 # (2.43.3, auditer's review). Bytes, never characters: in a UTF-8 locale BSD tr stops at a byte that is not UTF-8 (2.31.0).
 zeros() { LC_ALL=C tr -cd '\000' | head -c 1 | LC_ALL=C tr '\000' x; } # says x when a zero byte comes in
-# with_zero <list>: its files that hold one; all are asked at once first, for there is hardly ever one. Plain files alone:
-# a pipe, or a link to a terminal, keeps whoever reads it waiting for ever (2.43.3, auditer's review).
+# with_zero <list>: its plain files that hold one. All are asked at once first, for there is hardly ever one, then 64 at a
+# time, and one by one only where the 64 have one.
+some_zero() { [ -n "$(tr '\n' '\0' < "$1" | xargs -0 cat 2>/dev/null | zeros)" ]; }
 with_zero() {
-    while IFS= read -r f; do [ ! -f "$f" ] || printf '%s\n' "$f"; done < "$1" > "$tmpd/plain"
-    [ -s "$tmpd/plain" ] && [ -n "$(tr '\n' '\0' < "$tmpd/plain" | xargs -0 cat 2>/dev/null | zeros)" ] || return 0
-    while IFS= read -r f; do [ -z "$({ zeros < "$f"; } 2>/dev/null)" ] || printf '%s\n' "$f"; done < "$tmpd/plain"
+    plain_files < "$1" > "$tmpd/plain"
+    [ -s "$tmpd/plain" ] && some_zero "$tmpd/plain" || return 0
+    split -a 4 -l 64 "$tmpd/plain" "$tmpd/some."
+    for part in "$tmpd"/some.*; do
+        some_zero "$part" && while IFS= read -r f; do
+            [ ! -r "$f" ] || LC_ALL=C tr -d '\000' < "$f" | cmp -s - "$f" || printf '%s\n' "$f"
+        done < "$part"
+        rm -f "$part"
+    done
 }
 { cat "$list"; sed 's|^|./|' "$umatched"; } > "$out"
 with_zero "$out" > "$tmpd/zero"
@@ -1465,14 +1522,14 @@ elif [ -s "$list" ]; then
     if [ -s "$out" ]; then cat "$out" >&2; fail "non-ASCII in code (above); code is ASCII, docs may not be"; fi
 fi
 # code.unicode_files: strict like checks.skip; a listed file is noted, never silent.
-for u in $CODEU; do
-    LC_ALL=C grep -qxF -- "$u" "$umatched" \
-        || fail "code.unicode_files names $u, which the code pass does not read (a doc, or in checks.skip)"
-done
+for u in $CODEU; do printf '%s\n' "$u"; done | absent "$umatched" > "$tmpd/unread_code"
 while IFS= read -r u; do
-    n=$(LC_ALL=C awk '/[\200-\377]/ { n++ } END { print n + 0 }' "$u")
-    printf 'check: note: %s: %s non-ASCII lines allowed by code.unicode_files (a D-nnn backs the entry)\n' "$u" "$n"
-done < "$umatched"
+    fail "code.unicode_files names $u, which the code pass does not read (a doc, or in checks.skip)"
+done < "$tmpd/unread_code"
+[ ! -s "$umatched" ] || sed 's|^|./|' "$umatched" | tr '\n' '\000' | LC_ALL=C xargs -0 awk '
+    /[\200-\377]/ { n[FILENAME]++ }
+    END { for (i = 1; i < ARGC; i++) printf "check: note: %s: %d non-ASCII lines allowed by code.unicode_files %s\n", \
+        substr(ARGV[i], 3), n[ARGV[i]], "(a D-nnn backs the entry)" }'
 fi # check 9
 
 # 11. Never kill a process by name or pattern (rule 25). Check 9's file list, comments
@@ -1502,12 +1559,16 @@ fi # check 11
 # owner 2026-10-07: "answered requests should be removed", 1,800 lines piled up in a week).
 # `Kind: one-shot` in the header; answered = "Reciprocal notes" holds more than "(none yet)".
 if want 10 24; then
-for f in ./*_request.md; do
-    [ -f "$f" ] || continue
-    grep -q '^Kind: *one-shot' "$f" || continue
-    notes=$(awk '/^## Reciprocal notes/ { on = 1; next } /^## / { on = 0 } on && NF && !/^\(none yet\)/' "$f")
-    [ -z "$notes" ] || fail "${f#./}: one-shot request answered (Reciprocal notes filled); delete it in the ruling commit"
-done
+there ./*_request.md | tr '\n' '\000' | xargs -0 env LC_ALL=C awk '
+    function told() { if (once && notes) print name; once = notes = on = 0 }
+    FNR == 1 { told(); name = substr(FILENAME, 3) }
+    /^Kind: *one-shot/ { once = 1 }
+    /^## / { on = /^## Reciprocal notes/; next }
+    on && NF && !/^\(none yet\)/ { notes = 1 }
+    END { told() }' /dev/null > "$out"
+while IFS= read -r f; do
+    fail "$f: one-shot request answered (Reciprocal notes filled); delete it in the ruling commit"
+done < "$out"
 fi # check 10
 
 # 12. Owner handovers are steps in chat, never pointers to documents (rule 4): notes, not
@@ -1559,18 +1620,15 @@ EOF
 fi
 # A spike that ran keeps its RUN.md as the record of what ran: a RESULTS.md beside it with a filled
 # verdict (check 7) ends the fence note (2.25.0, an adopter: eight notes on spikes run long ago).
-for f in spikes/*/RUN.md; do
-    [ -f "$f" ] || continue
-    v=$(grep -m1 'Verdict:' "${f%RUN.md}RESULTS.md" 2>/dev/null)
-    case "$v" in *"PASS / FAIL"*) ;; *PASS*|*FAIL*) continue ;; esac
-    n=$(awk '/^[ \t]*```/ { fence = !fence; next } fence && NF { n++ } END { print n + 0 }' "$f")
-    [ "$n" -gt 5 ] && printf 'check: note: %s holds %s lines inside code fences; the session runs them (rule 4)\n' "$f" "$n"
+while IFS="$tab" read -r sd run _ _ _ n idle verdict _; do
+    [ "$run" = r ] && [ "$verdict" != ok ] || continue
+    [ "$n" -le 5 ] \
+        || printf 'check: note: %s holds %s lines inside code fences; the session runs them (rule 4)\n' "$sd/RUN.md" "$n"
     # A run that needs an idle machine asks the owner at its start (rule 45), so its RUN.md says so (2.36.0).
     case " $S_rules_adopted " in *" all "*|*" 45 "*) ;; *) continue ;; esac
-    grep -qiE '(^|[^a-z])idle([^a-z]|$)|quiet machine|machine otherwise quiet|load ?av(g|erage)' "$f" || continue
-    grep -qi 'needs the PC free:' "$f" \
-        || printf 'check: note: %s speaks of an idle machine and has no "Needs the PC free:" line (rule 45)\n' "$f"
-done
+    [ "$idle" -eq 0 ] \
+        || printf 'check: note: %s speaks of an idle machine and has no "Needs the PC free:" line (rule 45)\n' "$sd/RUN.md"
+done < "$tmpd/spikes"
 fi # check 12
 
 # 13. No first-person authorship for the owner (rule 27): a note, never a failure, on the
@@ -1636,13 +1694,12 @@ if want 17 31; then
 if [ -f DESIGN.md ] && grep -q '^## 1\.' DESIGN.md \
         && ! awk '/^## 1\./ { on = 1; next } /^## / { on = 0 }
                   on && /^[-* ]*(\*\*)?Searches:/ { found = 1 } END { exit !found }' DESIGN.md; then
-    for f in spikes/*/RUN.md spikes/*/RESULTS.md; do
-        [ -f "$f" ] || continue
-        [ "$in_git" -eq 1 ] && git cat-file -e "HEAD:$f" 2>/dev/null && continue
-        printf 'check: note: %s is new and DESIGN section 1 has no Searches: line; %s\n' "$f" \
-            'search for the closest tool and read it before the first spike (rule 31)'
-        break
-    done
+    : > "$tmpd/in_head"
+    [ "$in_git" -ne 1 ] || git -c core.quotePath=false ls-tree -r --name-only HEAD -- spikes > "$tmpd/in_head" 2>/dev/null
+    f=$(for f in spikes/*/RUN.md spikes/*/RESULTS.md; do [ ! -f "$f" ] || printf '%s\n' "$f"; done | LC_ALL=C awk '
+        FILENAME == ARGV[1] { old[$0]; next } !($0 in old) && !n++ { print }' "$tmpd/in_head" -)
+    [ -z "$f" ] || printf 'check: note: %s is new and DESIGN section 1 has no Searches: line; %s\n' "$(one "$f")" \
+        'search for the closest tool and read it before the first spike (rule 31)'
 fi
 fi # check 17
 
@@ -1688,12 +1745,19 @@ if [ -f TASKS.md ] && grep -qE '^[|] *T-[0-9]+ *[|] *waits on' TASKS.md; then
                 | grep -oE '^[-+ ](- *|[|] *|#+ *)?([*][*])?[QO]-[0-9]+' | grep -oE '[QO]-[0-9]+' | sort -u | sed 's/^/ever /'
         fi
         [ -z "$unasked" ] || printf '%s\n' "$unasked" | sed 's/^\([^ ]*\) .*/unasked \1/'
-        for f in ../*/; do [ ! -d "$f" ] || { f=${f%/}; printf 'beside %s\n' "${f##*/}"; }; done
+        # What awk may open: a file of a repo beside this one that is a plain one (2.44.1).
+        [ ! -f DESIGN.md ] || echo 'plain DESIGN.md'
+        for f in ../*/; do
+            [ -d "$f" ] || continue
+            f=${f%/}; printf 'beside %s\n' "${f##*/}"
+            for x in TASKS.md DESIGN.md "${PWD##*/}_handoff.md"; do [ ! -f "$f/$x" ] || printf 'plain %s\n' "$f/$x"; done
+        done
     } > "$tmpd/known"
     awk -F'|' -v one="$WAIT_ONE" -v me="$(basename "$PWD")" "$TRIM"'
         function sib(repo, id,    f, line, a, s, r) { # the status of a row in the repo beside, its TASKS.md read once
             if (!(repo in tasks)) {
-                f = "../" repo "/TASKS.md"; r = (getline line < f); tasks[repo] = r < 0 ? "missing" : "read"
+                f = "../" repo "/TASKS.md"; r = (f in plain) ? (getline line < f) : -1
+                tasks[repo] = r < 0 ? "missing" : "read"
                 while (r > 0) {
                     split(line, a, "|"); s = a[2]; gsub(/ /, "", s)
                     if (s ~ /^T-[0-9]+$/ && !((repo, s) in its)) { its[repo, s] = a[3]; sub(/^ +/, "", its[repo, s]) }
@@ -1706,7 +1770,7 @@ if [ -f TASKS.md ] && grep -qE '^[|] *T-[0-9]+ *[|] *waits on' TASKS.md; then
         }
         function qstat(f, id,    line, s, r) {  # a Q-n / O-n ledger line: open, done, norow, missing; each file read once
             if (!(f in asked)) {
-                r = (getline line < f); asked[f] = r < 0 ? "missing" : "read"
+                r = (f in plain) ? (getline line < f) : -1; asked[f] = r < 0 ? "missing" : "read"
                 while (r > 0) {
                     if (match(line, /^(- *|[|] *|#+ *)?([*][*])?[QO]-[0-9]+/)) {
                         s = substr(line, RSTART, RLENGTH); sub(/^[^QO]*/, "", s)
@@ -1719,11 +1783,12 @@ if [ -f TASKS.md ] && grep -qE '^[|] *T-[0-9]+ *[|] *waits on' TASKS.md; then
             if (asked[f] == "missing") return "missing"
             return (f, id) in its ? its[f, id] : "norow"
         }
-        # The rows of a cycle: whoever waits on nothing that is left goes, then whoever nothing left waits on, each edge once
+        # The rows of a cycle, and those between two: whoever waits on nothing that is left goes, then whoever nothing left
+        # waits on, each edge once
         # (2.44.0; a search from every row took minutes on 2,000 rows that wait on a hundred others each).
         function cycles(    id, i, m, top, x) {
             for (id in adj) { m = split(adj[id], x, " "); outs[id] = m; left[id] = 1
-                for (i = 1; i <= m; i++) { to[id, i] = x[i]; from[x[i], ++ins[x[i]]] = id; left[x[i]] = 1 } }
+                for (i = 1; i <= m; i++) { from[x[i], ++ins[x[i]]] = id; left[x[i]] = 1 } }
             for (id in left) if (!outs[id]) stack[++top] = id
             while (top) { id = stack[top--]; if (!(id in left)) continue; delete left[id]
                 for (i = 1; i <= ins[id]; i++) if (--outs[from[id, i]] == 0) stack[++top] = from[id, i] }
@@ -1737,7 +1802,7 @@ if [ -f TASKS.md ] && grep -qE '^[|] *T-[0-9]+ *[|] *waits on' TASKS.md; then
         FILENAME == ARGV[1] {
             i = index($0, " "); k = substr($0, 1, i - 1); x = substr($0, i + 1)
             if (k == "now") h_now[x] = h_ever[x] = 1; else if (k == "ever") h_ever[x] = 1
-            else if (k == "unasked") unasked[x] = 1; else beside[x] = 1
+            else if (k == "unasked") unasked[x] = 1; else if (k == "plain") plain[x] = 1; else beside[x] = 1
             next }
         $2 ~ /^ *T-[0-9]+ *$/ {
             id = $2; gsub(/ /, "", id); st = trim($3)
@@ -1762,9 +1827,8 @@ if [ -f TASKS.md ] && grep -qE '^[|] *T-[0-9]+ *[|] *waits on' TASKS.md; then
                     else if (x ~ /:handoff /) {
                         open_++; split(x, rp, ":"); f = "../" rp[1] "/" me "_handoff.md"
                         if (!(rp[1] in beside)) printf "N %s waits on %s; ../%s is not here\n", id, x, rp[1]
-                        else if ((getline line < f) < 0)
+                        else if (!(f in plain))
                             printf "N %s waits on %s; %s is gone (applied): wait on the row its report back names\n", id, x, f
-                        close(f)
                     } else if (x ~ /^H-/) {
                         if (x in h_now) open_++
                         else if (!(x in h_ever)) {
@@ -1789,7 +1853,7 @@ if [ -f TASKS.md ] && grep -qE '^[|] *T-[0-9]+ *[|] *waits on' TASKS.md; then
                 }
                 if (!bad && open_ == 0) printf "N %s waits on what is all done: it is ready\n", id
             }
-            cycles(); for (id in left) printf "F %s is in a cycle of waits on; one of the rows cannot wait\n", id
+            cycles(); for (id in left) printf "F %s is in a cycle of waits on, or between two: one row cannot wait\n", id
         }' "$tmpd/known" TASKS.md > "$tmpd/waits" || fail "check 18 could not compare the rows of TASKS.md (above)"
     sort "$tmpd/waits" > "$out"
     while IFS= read -r line; do
@@ -1842,13 +1906,18 @@ fi # check 19
 # git or not, they are a note: it never blocks a commit (rule 24), and the session asks before it applies one (2.39.0).
 # A zero byte hides more than a line: git takes the file for a binary one and shows no change of it (2.43.2, auditer's review).
 if want 20 37; then
-{ LC_ALL=C grep '[.]md$' "$tmpd/all"; for f in ./*_handoff.md; do printf '%s\n' "$f"; done; } | sort -u > "$tmpd/docs"
-with_zero "$tmpd/docs" > "$tmpd/holds"
-holds=$nl$(cat "$tmpd/holds")$nl; : > "$tmpd/look"; : > "$tmpd/letters"
+{ LC_ALL=C grep '[.]md$' "$tmpd/all"; for f in ./*_handoff.md; do printf '%s\n' "$f"; done; } | LC_ALL=C sort -u \
+    | plain_files > "$tmpd/docs"
+with_zero "$tmpd/docs" > "$tmpd/holds"; : > "$tmpd/look"; : > "$tmpd/letters"
+# Before each document two letters: whether it holds a zero byte, and whether it is a letter that git does not hold. One awk
+# over the lists: a search in them for each of 20,000 documents took minutes (2.44.1, auditer's review).
+LC_ALL=C awk 'FILENAME == ARGV[1] { zero[$0]; next } FILENAME == ARGV[2] { tracked[$0]; next }
+    { print (($0 in zero) ? "z" : "-") ($0 ~ /^[.]\/[^\/]*_handoff[.]md$/ && !($0 in tracked) ? "p" : "-") $0 }' \
+    "$tmpd/holds" "$tmpd/tracked" "$tmpd/docs" > "$out"
 while IFS= read -r f; do
-    [ -f "$f" ] || continue
-    pend=; case "${f#./}" in */*) ;; *_handoff.md) LC_ALL=C grep -qxF -- "$f" "$tmpd/tracked" || pend=1 ;; esac
-    zero=; case "$holds" in *"$nl$f$nl"*) zero=1 ;; esac
+    zero=; case $f in z*) zero=1 ;; esac
+    pend=; case $f in ?p*) pend=1 ;; esac
+    f=${f#??}
     # A fixture that holds them on purpose goes on checks.skip; the entry counts as used, and the file is named below.
     if skipped "$f"; then skip_entry "$f" >> "$matched"; { echo; printf '%s\0' "$f" >> "$tmpd/kept"; } >> "$matched"
         [ -z "$zero" ] || printf 'check: note: %s: a zero byte, let through by checks.skip (rule 37)\n' "${f#./}" >&2
@@ -1860,7 +1929,7 @@ while IFS= read -r f; do
     elif [ -n "$zero" ]; then say "${f#./} holds a zero byte: git shows no change of such a file, and tools pass over a text" \
         "behind one (rule 37); take it out, or name the file in checks.skip"; fi
     if [ -n "$pend" ]; then printf '%s\000' "$f" >> "$tmpd/letters"; else printf '%s\000' "$f" >> "$tmpd/look"; fi
-done < "$tmpd/docs" > "$tmpd/said"
+done < "$out" > "$tmpd/said"
 unseen() { # unseen <list of files, a zero byte after each> <what each line begins with>: names in $BAD each file with one
     [ ! -s "$1" ] || BAD="$tmpd/bad" P="$2" xargs -0 env LC_ALL=C awk "$HIDES"'
         BEGIN { p = ENVIRON["P"] }

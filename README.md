@@ -12,6 +12,8 @@ Made with them: [blik](https://github.com/Pulecz/blik), a viewer for pictures an
 [vodlore](https://github.com/Pulecz/vodlore), a website from a streamer's videos |
 [stream_ride](https://github.com/Pulecz/stream_ride), a small game
 
+Mirror: [git.pulec.foo](https://git.pulec.foo/llm_slop_rules)
+
 It was vibecoded: pulec had it written by Claude Opus 5.5, Claude Opus 5.6 and Claude Fable 5.1 (Fable 5 and Opus 5 for
 four commits), following these same rules, llm_slop_rules. No human wrote it line by line. Treat it as potentially
 wrong, with hallucinated content possible, and check what it tells you before you rely on it.
@@ -82,7 +84,7 @@ The closest tools, each by its own goals (the survey of 2026-09-10, DESIGN D-011
 - [release/](release/README.md): how to make such a project public, with a check that looks for private data first.
 - `DESIGN.md` has the decisions behind all this, `CHANGELOG.md` what changed.
 
-Version: 2.44.0 (cut from the private standard's 2.44.0: all 44 of its public rules, DESIGN D-001)
+Version: 2.44.1 (cut from the private standard's 2.44.1: all 44 of its public rules, DESIGN D-001)
 
 ## Feedback
 Tell us where it does not fit you: https://github.com/Pulecz/llm_slop_rules/issues. The most useful report says which

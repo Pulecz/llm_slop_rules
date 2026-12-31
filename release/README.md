@@ -235,7 +235,7 @@ The order:
 | 6 | session | commits `.auditer-stamp` alone |
 | 7 | session, owner | the read-through: the session reads the files and every line the history added, for what no script finds, and lists candidates in chat, never in a file. The owner answers each: keep; reword, the old line staying readable in the history; or scrub, which goes back to step 2. The session writes the `read-through` row |
 | 8 | session | `release-check` passes |
-| 9 | owner | the signed tag: `git tag -s v<version>` with an SSH key |
+| 9 | owner | the signed tag: `TZ=UTC git tag -s v<version>` with an SSH key |
 | 10 | session | `make release-files TAG=v<version>`: the source archive, its list of components and the checksums, from the tag |
 | 11 | owner | pushes the branch and the tag, and attaches the three files to the release. With a git host of your own: there first, then the same push from the same computer to GitHub, so that the server holds no key for GitHub |
 | 12 | session, owner | the PKGBUILD: `updpkgsums`, `makepkg --printsrcinfo > .SRCINFO`, `release-check` again with the tag there; the owner uploads it |

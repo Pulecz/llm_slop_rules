@@ -83,7 +83,7 @@ by() { # by <make|just>: what the two targets say, on one line
     if [ "$1" = make ]; then env -u MAKEFLAGS -u MFLAGS make -s -C "$q/project" release-files release-check TAG=v9 PUBLIC_RELEASE_PKGBUILD=x
     else (cd "$q/project" && just release-files v9 && just release-check); fi 2>&1 | grep -v -e '^error:' -e 'scripts/release-files' | tr '\n' ' '; set -e
 }
-not_used='llm_slop_rules is not used: it is a link'
+not_used='llm_slop_rules is not used: [io]'
 for how in make just; do
     has_run=$(by "$how"); case $has_run in 'v9 '*) say_ok=v9 ;; *) say_ok=$has_run ;; esac
     is "release.$how: the kit beside the project is used" "$say_ok" v9
@@ -91,6 +91,9 @@ for how in make just; do
     is "  not one that everybody can write to" "$(by "$how" | grep -c "$not_used")" 1
     chmod 755 "$q/llm_slop_rules"; chmod 777 "$q"
     is "  nor one that everybody can swap for another" "$(by "$how" | grep -c "$not_used")" 1
+    chmod 755 "$q"; chmod 777 "$q/llm_slop_rules/release/scripts"
+    is "  nor one with an open folder in it, which is named" "$(by "$how" | grep -c 'write to .*/release/scripts; shut it')" 1
+    chmod 755 "$q/llm_slop_rules/release/scripts"
     chmod 1777 "$q"; is "  a sticky folder above is fine" "$(by "$how" | cut -c1-2)" v9; chmod 755 "$q"
     mv "$q/llm_slop_rules" "$q/real"; ln -s real "$q/llm_slop_rules"
     is "  nor a link" "$(by "$how" | grep -c "$not_used")" 1

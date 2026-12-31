@@ -9,7 +9,9 @@
 # from other variables, a just expression other than a quoted string or env("X", "<value>"), a
 # variable set twice, a value the setting does not take. A make line ending in a backslash goes on
 # the next line, as make reads it (2.22.0: all three lines a fleet run left were such lists); the
-# first line's number is the one printed. An empty value is nothing to move. The build
+# first line's number is the one printed. An empty value is nothing to move. A line over 10,000 bytes, all it goes on with
+# counted, is left for the session too, and no more of it is kept: joined again with each further line, a file of a megabyte
+# took minutes (2.44.1, auditer's review). The build
 # files are never edited: the session deletes the old lines (docs-check notes them until then).
 # Prints what it did; exit 0, 1 on a missing repo or template.
 set -u
@@ -32,17 +34,23 @@ found=$( [ -n "$files" ] && cd "$DEST" && awk '
         for (k = 4096; k >= 1 && s ~ /[ \t]$/; k = int(k / 2))
             while (substr(s, length(s) - k + 1) ~ /^[ \t]+$/) s = substr(s, 1, length(s) - k)
         return s }
-    function odd(v, w, why) { ODD[v] = ODD[v] (ODD[v] == "" ? "" : "; ") w " (" why ")" }
+    function also(list, x, by) { # a list that is printed: what comes after 300 bytes is three dots
+        if (list == "") return x
+        return length(list) <= 300 ? list by x : list ~ /[.][.][.]$/ ? list : list by "..." }
+    function odd(v, w, why) { ODD[v] = also(ODD[v], w " (" why ")", "; ") }
     BEGIN {
         n = split("SKIP checks.skip list|WIDTH docs.width int|TYPOGRAPHY docs.typography enum|" \
             "CODE_UNICODE code.unicode_files list|COMMIT_EMAIL commits.email str|FORK_BASE code.fork_base str|" \
             "TIER1_FILES commits.tier1_files int|TIER1_LINES commits.tier1_lines int", r, "|")
         for (i = 1; i <= n; i++) { split(r[i], f, " "); KEY[f[1]] = f[2]; TYPE[f[1]] = f[3]; ORD[i] = f[1] }
     }
-    FNR == 1 { depth = 0; just = FILENAME ~ /^[jJ]ustfile$/; cont = "" }
-    !just && cont != "" { $0 = cont $0 }
-    !just && /\\$/ { if (cont == "") cline = FNR; cont = substr($0, 1, length($0) - 1) " "; next }
-    { ln = (cont != "" ? cline : FNR); cont = "" }
+    FNR == 1 { depth = more = 0; just = FILENAME ~ /^[jJ]ustfile$/ }
+    {
+        goes = !just && /\\$/; if (goes) $0 = substr($0, 1, length($0) - 1) " "
+        if (!more) { whole = $0; ln = FNR } else if (length(whole) <= 10000) whole = whole $0
+        more = goes; if (more) next
+        $0 = whole; long = length(whole) > 10000
+    }
     !just && /^[ \t]*(ifeq|ifneq|ifdef|ifndef)([ \t(]|$)/ { depth++; next }
     !just && /^[ \t]*endif([ \t#]|$)/ { if (depth) depth--; next }
     # An assignment starts its line (make: spaces allowed, a tab starts a recipe line; just: no indent).
@@ -51,7 +59,8 @@ found=$( [ -n "$files" ] && cd "$DEST" && awk '
         line = $0; sub(/^ *((export|override)[ \t]+)*STANDARD_/, "", line)
         match(line, /^[A-Z0-9_]+/); name = substr(line, 1, RLENGTH)
         if (!(name in KEY)) next
-        w = FILENAME ":" ln; cnt[name]++; ALLW[name] = ALLW[name] (ALLW[name] == "" ? "" : ", ") w
+        w = FILENAME ":" ln; cnt[name]++; ALLW[name] = also(ALLW[name], w, ", ")
+        if (long) { odd(name, w, "longer than 10,000 bytes"); next }
         rest = substr(line, length(name) + 1); sub(/^[ \t]*/, "", rest)
         match(rest, /^[:?+!]*=/); op = substr(rest, 1, RLENGTH); val = substr(rest, RLENGTH + 1)
         sub(/^[ \t]+/, "", val)
@@ -73,7 +82,7 @@ found=$( [ -n "$files" ] && cd "$DEST" && awk '
             if (val ~ /\$/) { odd(name, w, "a value built from other variables"); next }
         }
         if (val ~ /["\\]/) { odd(name, w, "a quote or backslash in the value"); next }
-        if (val == "") { EMPTY[name] = EMPTY[name] (EMPTY[name] == "" ? "" : ", ") w; next }
+        if (val == "") { EMPTY[name] = also(EMPTY[name], w, ", "); next }
         t = TYPE[name]
         if (t == "int" && val !~ /^(0|[1-9][0-9]*)$/) { odd(name, w, "not a whole number"); next }
         if (t == "enum" && val != "note" && val != "fail") { odd(name, w, "not note or fail"); next }

@@ -78,6 +78,9 @@ pub fn identity(run: &mut Run) -> Result<(), Fail> {
     Ok(())
 }
 
+/// How many lines of one document are named; the others are counted.
+const SHOWN: usize = 20;
+
 /// A document without what the patterns find, its line breaks kept, so that the numbers of the lines stay.
 fn without(document: &[u8], patterns: &[&regex::bytes::Regex]) -> Vec<u8> {
     let breaks = |found: &regex::bytes::Captures| found[0].iter().filter(|b| **b == b'\n').copied().collect::<Vec<u8>>();
@@ -166,22 +169,32 @@ pub fn presence(run: &mut Run) -> Result<(), Fail> {
         );
     }
     let untagged = lines(&run.git.read(&["for-each-ref", "--count=1", "refs/tags"])?).next().is_none();
-    let documents: Vec<Vec<u8>> = run.tree.entries.iter().map(|e| e.path.clone()).filter(|p| p.ends_with(b".md")).collect();
-    for path in documents {
-        let (document, readme) = (run.file(&text(&path))?.unwrap_or_default(), re!(r"(?:^|/)README\.md$").is_match(&path));
+    let readme = |path: &[u8]| re!(r"(?:^|/)README\.md$").is_match(path);
+    let promises = |path: &[u8]| path == b"README.md" && untagged;
+    let ask = |path: &[u8], document: &[u8]| {
         let mut seen: Vec<(usize, &str)> = Vec::new();
-        if readme {
+        if readme(path) {
             let what = "a GIF, which nobody can pause: link it to the film, a .webm or .mp4";
-            seen.extend(unpausable(&document).into_iter().map(|number| (number, what)));
+            seen.extend(unpausable(document).into_iter().map(|number| (number, what)));
         }
-        if path == b"README.md" && untagged {
+        if promises(path) {
             let what = "a package, a release page or a version to fill in, and there is no tag: say what works today";
-            seen.extend(promised(&document).into_iter().map(|number| (number, what)));
+            seen.extend(promised(document).into_iter().map(|number| (number, what)));
         }
         let what = "a table wrapped into text, so it shows as text: give each row its own line again";
-        seen.extend(wrapped(&document).into_iter().map(|number| (number, what)));
+        seen.extend(wrapped(document).into_iter().map(|number| (number, what)));
+        let more = seen.len().saturating_sub(SHOWN);
+        seen.truncate(SHOWN);
+        (seen, more)
+    };
+    let kind = |path: &[u8]| u8::from(readme(path)) + u8::from(promises(path));
+    for (path, (seen, more)) in run.asked(|path| path.ends_with(b".md"), ask, kind)? {
+        let name = run.shown(&path);
         for (number, what) in seen {
-            run.out.say("WARN", "presence", &format!("{}:{number}: {what}", run.shown(&path)));
+            run.out.say("WARN", "presence", &format!("{name}:{number}: {what}"));
+        }
+        if more > 0 {
+            run.out.say("WARN", "presence", &format!("{name}: {more} more lines like these"));
         }
     }
     run.out.line(&format!("presence: {} FAIL", run.out.fails - before));
