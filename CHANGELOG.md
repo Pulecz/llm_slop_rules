@@ -3,6 +3,19 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.43.6] - 2026-12-31
+### Security
+Found by auditer (published as fuguhiki) in a read of 2.43.5 by hand: one LOW cause, each part of its repair with a test.
+- A very long line that a branch brings no longer keeps docs-check busy for minutes, and with it the commit hook. The checks go
+  over each line of the standard's documents many times, and some took the square of its length: with macOS's awk and gawk
+  before 5.4 where a run of blanks stood in it, with every awk where it quoted somebody saying "I built" (check 13). A line over
+  10,000 bytes in DESIGN, TASKS, TODO_human, JOURNAL, POSTMORTEM, CLAUDE, a RESEARCH page, a journal page or a page in `spikes/`
+  ends the run now with its file and number, and in `standard.toml` it is an error. Your other files may have such lines.
+- The other places read a line once: blanks at the end of a cell, the name in a Makefile's line (check 24), a span between
+  backticks and a command that goes on over many lines (check 22), and the old variables that `make upgrade` moves.
+### Asked of adopters
+- "a line of N bytes, over 10000: break it up": a row of TASKS that long is more than one result; split it (rule 30).
+
 ## [2.43.5] - 2026-12-31
 ### Security
 Found by auditer (published as fuguhiki) in a read of 2.43.4 by hand: two LOW causes. Each has a test and a commit of its own.
