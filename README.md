@@ -167,6 +167,8 @@ The closest tools, each by its own goals (the survey of 2026-09-10, DESIGN D-011
 | [fuguhiki](https://github.com/Pulecz/fuguhiki) | a security second look at code that agents wrote |
 | [bench_kit](https://github.com/Pulecz/bench_kit) | benchmarks of Linux desktop programs, from the outside |
 | [vodlore](https://github.com/Pulecz/vodlore) | a searchable website made from a streamer's YouTube archive |
+| [blik](https://github.com/Pulecz/blik) | a fast viewer and sorter for pictures and videos, driven by the keyboard |
+| [stream_ride](https://github.com/Pulecz/stream_ride) | a small browser game: ride a bicycle and film it, both at once |
 
 All of them follow these rules. The hook of a project can run fuguhiki's fast pass before each commit
 ([Settings](docs/adopting.md#settings)).
