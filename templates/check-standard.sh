@@ -1951,24 +1951,39 @@ fi # check 23
 # make 4.4 hands the values of its command line (FILE, SHA, TAG) to each and works them out, and what stops that is in those
 # two files (rules 23 and 24; 2.43.4, auditer's review). A note, since only the project can move its line. A recipe, a comment,
 # a `define` and a plain `=` are worked out later, the last when its name is used; a Makefile with an `unexport` of those names
-# above it all has its own guard. A command in a file that is included above is not seen.
+# above it all has its own guard. A command in a file that is included above is not seen. A branch can bring a Makefile
+# written to keep this busy (2.43.5, auditer's review): each line is read once, of one that goes on its first 4000 characters
+# say what it is, and a file over a megabyte is not read, which the note says.
 if want 24 24; then
 for f in GNUmakefile makefile Makefile; do
     [ -f "$f" ] && [ -r "$f" ] || continue
+    bytes=$(wc -c < "$f" | tr -d ' ')
+    if [ "$bytes" -gt 1000000 ]; then
+        printf 'check: note: %s has %s bytes, over 1000000: not read for a command above the includes (rule 24)\n' "$f" "$bytes"
+        break
+    fi
     LC_ALL=C awk '
-        { line = more $0; if (more == "") at = NR; more = "" }
-        line ~ /\\$/ { sub(/\\$/, " ", line); more = line; next }
+        function asks(s,    part, k, name) { # whether s holds a shell call, or a name whose value holds one
+            if (s ~ /\$[({]shell[ \t]/) return 1
+            for (k = split(s, part, /\$[({]/); k > 1; k--) {
+                name = part[k]; sub(/^call[ \t]+/, "", name); sub(/[:,)} \t].*/, "", name)
+                if (name in later) return 1
+            }
+            return 0
+        }
+        { goes_on = sub(/\\$/, " "); if (!open) { at = NR; line = kit = ""; runs = named = 0 }; open = goes_on }
+        length(line) < 4000 { line = line $0 }
+        !runs && !seen { runs = asks($0) }
+        /FILE|TAG/ { named = 1 }
+        kit == "" && match($0, /(standard|release)\.mk/) { kit = substr($0, RSTART, RLENGTH) }
+        open { next }
         line ~ /^(\t| *#)/ { next }
         line ~ /^ *define[ \t]/ { inside = 1 }
         line ~ /^ *endef/ { inside = 0; next }
         inside { next }
-        line ~ /^ *unexport[ \t]+.*(FILE|TAG)/ && !seen { exit }
-        line ~ /^ *[-s]?include[ \t]/ && match(line, /(standard|release)\.mk/) {
-            if (seen) { print seen, substr(line, RSTART, RLENGTH); exit }
-            next
-        }
+        line ~ /^ *unexport[ \t]/ && named && !seen { exit }
+        line ~ /^ *[-s]?include[ \t]/ && kit != "" { if (seen) { print seen, kit; exit }; next }
         seen { next }
-        { runs = line ~ /\$[({]shell[ \t]/; for (v in later) if (index(line, "$(" v ")") || index(line, "${" v "}")) runs = 1 }
         line ~ /^ *((export|override|private)[ \t]+)*[^ \t:=!+?#]+[ \t]*!=/ { seen = at; next }
         line ~ /^ *((export|override|private)[ \t]+)*[^ \t:=!+?#]+[ \t]*[?]?=/ {
             sub(/[ \t]*[?]?=.*/, "", line); sub(/.*[ \t]/, "", line); if (runs) later[line]; next

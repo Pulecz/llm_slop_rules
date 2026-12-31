@@ -2911,6 +2911,23 @@ above '' 'in a comment, a recipe, a define and a plain =' \
     '# $(shell a)\nV = $(shell b)\nW ?= $(shell c)\ndefine D\n$(shell d)\nendef\nall:\n\techo $(shell e)\ninclude standard.mk\n'
 above '' 'under an unexport of its own' 'unexport FILE SHA TAG\nV := $(shell date)\ninclude standard.mk\n'
 above '' 'no include' 'V := $(shell date)\n'
+above '3 standard.mk' 'through a name in a call, and one with an ending replaced' \
+    'V = $(shell date)\nW = $(V:a=b)\nX := $(call W,1)\ninclude standard.mk\n'
+above '1 release.mk' 'an include that goes on over a line' 'V := $(shell date)\ninclude a.mk \\\n  release.mk\n'
+# 2.43.5: a Makefile of a megabyte that a branch brought to keep the check busy: twenty thousand names, each asked for in
+# twenty thousand lines, and one line that goes on over a hundred thousand. The version before took minutes.
+LC_ALL=C awk 'BEGIN { for (i = 0; i < 20000; i++) printf "A%d = $(shell x)\n", i
+    for (i = 0; i < 20000; i++) print "B = $(C)$(D)"
+    printf "E ="; for (i = 0; i < 100000; i++) print " \\"; print ""; print "V := $(A19999)"; print "include standard.mk" }' \
+    > "$Y/mk/big"
+printf 'check: note: Makefile runs a command in line 140002, above `include standard.mk`' > "$Y/mk/want"
+cp "$Y/mk/big" "$Y/mk/Makefile"
+expect ok "check 24: a Makefile written to keep it busy" -- \
+    timeout 20 sh -c 'cd "$1" && sh scripts/check-standard.sh > said 2>&1
+    grep -qF "$(cat want)" said' - "$Y/mk"
+cat "$Y/mk/big" "$Y/mk/big" "$Y/mk/big" > "$Y/mk/Makefile"; chk "$Y/mk" X=1 > "$T/out" 2>&1
+grep -q '^check: note: Makefile has [0-9]* bytes, over 1000000: not read' "$T/out" \
+    || { echo "FAIL check 24 says nothing of a file it did not read"; bad=1; }
 
 # 2.43.5: a project with both files. The $(shell ...) of standard.mk ran before make had read release.mk and its unexport, and
 # make 4.4 works out for it what stands in TAG=, FILE= and SHA=. An $(info ...) prints a line each time that happens.
