@@ -2934,7 +2934,7 @@ grep -q '^check: note: Makefile has [0-9]* bytes, over 1000000: not read' "$T/ou
 # (GAWK_GNU_MATCHERS, which other awks ignore) and the one-true-awk where there is one. A time limit is the test.
 mkdir -p "$Y/long/bin"; fresh "$Y/long/r"; L=$Y/long/r
 [ -z "$ota" ] || { printf '#!/bin/sh\nexec "%s" "$@"\n' "$ota" > "$Y/long/bin/awk"; chmod +x "$Y/long/bin/awk"; }
-cp -r "$L" "$Y/long/clean"
+cp -R "$L" "$Y/long/clean"
 LC_ALL=C awk -v d="$L" 'BEGIN { b = sprintf("%9900s", "")
     for (i = 100; i < 200; i++) {
         printf "| T-%d | open%sx | M | a | b |\n## H%sx\n", i, b, b >> (d "/TASKS.md")
@@ -2959,9 +2959,49 @@ for with in here old ota; do
         grep -q "^check: notes.md:1: rsync with a deleting flag" said \
             && grep -q "^check: go.sh:3: rsync with a deleting flag" said && grep -q "^Progress: " told' - "$L"
 done
+# 86. 2.44.0, auditer's review: many short items in place of one long line. A program was started for each id and each row, so
+# that 20,000 of them, a file of 200 KB, kept the hook busy for minutes; a list over 128 KB went to awk as an argument, awk
+# did not start, and the check said nothing; and a settings file in one line was copied for each list in it.
+cp -R "$Y/long/clean" "$Y/long/many"; many=$Y/long/many; mkdir -p "$many/docs/journal" "$many/spikes" "$many/.claude"
+LC_ALL=C awk -v d="$many" 'BEGIN {
+    j = d "/docs/journal/0001-x.md"; print "# 0001 - x\n\n- **Date:** 2026-01-01\n" > j
+    print "# x\n\n## Benchmarks by id\n\n| B-1 | x |" > (d "/bench.md")
+    print "\n## 9. Risk register\n" >> (d "/DESIGN.md"); print "## Run now" > (d "/TODO_human.md")
+    for (i = 1; i <= 20000; i++) {
+        printf "D-%d B-%d W-%d\n", i + 100, i, i >> j
+        printf "| x | S%d | owner | v0.1 |\n", i + 20000 >> (d "/DESIGN.md")
+        printf "| S%d | running | v0.1 | |\n", i >> (d "/spikes/README.md")
+        printf "| %d | 2026-01-01 | x | T-%d | |\n", i % 9000 + 1000, i >> (d "/JOURNAL.md")
+        printf "- **H-%d** (2026-01-01) x\n", i >> (d "/TODO_human.md")
+        printf "| T-%d | done %d | S | a | b | done when: H-%d ran |\n", i + 1000, i % 9000 + 1000, i >> (d "/TASKS.md")
+        if (i <= 5000) printf "| T-%d | waits on sib:T-%d, Q-%d | S | a | b | c |\n", i + 30000, i, i >> (d "/TASKS.md") }
+    print "| T-90001 | waits on H-99999 | S | a | b | c |" >> (d "/TASKS.md")
+    s = d "/.claude/settings.json"; printf "{\"x\": [" > s
+    for (i = 0; i < 60000; i++) printf "{\"deny\": [\"a\"]}, " >> s
+    print "1]}" >> s }'; git -C "$many" add bench.md
+for with in here old ota; do
+    case $with in
+        here) p=$PATH; g= ;;
+        old)  p=$PATH; g=1 ;;
+        ota)  [ -n "$ota" ] || continue; p=$Y/long/bin:$PATH; g= ;;
+    esac
+    # Not one verdict is lost: D, B, W, both sorts of spike, `done` without its page or with an open H, the index, the waits.
+    # shellcheck disable=SC2016 # the inner shell works it out
+    expect ok "many items keep nothing busy: $with" -- \
+        env PATH="$p" ${g:+GAWK_GNU_MATCHERS=1} timeout 20 sh -c 'cd "$1" || exit 1
+        sh scripts/check-standard.sh > said 2>&1; grep "^check: " said | sed "s/[0-9][0-9]*/N/g" | sort | uniq -c > kinds
+        [ "$(awk "\$1 >= 5000" kinds | wc -l)" -eq 10 ] && [ "$(grep -c "^check: [^n]" said)" -ge 123001 ] \
+            || { cut -c 1-110 kinds; exit 1; }' - "$many"
+done
+# The list of H ids is longer than one argument may be, and the row that waits on none of them is still named.
+cp -R "$Y/long/clean" "$Y/long/list"; cp "$many/TODO_human.md" "$Y/long/list/"
+echo '| T-90001 | waits on H-99999 | S | a | b | c |' >> "$Y/long/list/TASKS.md"
+expect fail "a wait on nothing, beside a long list" -- sh -c 'cd "$1" && sh scripts/check-standard.sh' - "$Y/long/list"
+grep -q '^check: TASKS T-90001 waits on H-99999, which' "$T/out" \
+    || { echo "FAIL a list too long for an argument hides a wait on nothing"; bad=1; }
 # Over the bound the run ends with the name of the line, for each document that the checks go over again and again.
 for f in TASKS.md TODO_human.md DESIGN.md JOURNAL.md CLAUDE.md docs/journal/0000-x.md spikes/README.md; do
-    cp -r "$Y/long/clean" "$Y/long/one"; mkdir -p "$Y/long/one/spikes" "$Y/long/one/docs/journal"
+    cp -R "$Y/long/clean" "$Y/long/one"; mkdir -p "$Y/long/one/spikes" "$Y/long/one/docs/journal"
     LC_ALL=C awk 'BEGIN { printf "x%10000s\n", "y" }' >> "$Y/long/one/$f"
     expect fail "a line over the bound: $f" -- sh -c 'cd "$1" && sh scripts/check-standard.sh' - "$Y/long/one"
     grep -q "^check: $f:[0-9]*: a line of 10001 bytes, over 10000: break it up" "$T/out" \
@@ -2972,7 +3012,7 @@ done
 expect fail "progress: a line over the bound" -- \
     sh -c 'cd "$1" && sh scripts/check-standard.sh --progress' - "$Y/long/was-TASKS-md"
 # A document of the project's own may have one (an adopter's list of links), and in standard.toml it is an error.
-cp -r "$Y/long/clean" "$Y/long/own"; LC_ALL=C awk 'BEGIN { printf "x%20000s\n", "https://y" }' > "$Y/long/own/links.md"
+cp -R "$Y/long/clean" "$Y/long/own"; LC_ALL=C awk 'BEGIN { printf "x%20000s\n", "https://y" }' > "$Y/long/own/links.md"
 (cd "$Y/long/own" && sh scripts/check-standard.sh 2>&1) | grep -q 'links.md:1: a line of' \
     && { echo "FAIL a long line in a document of the project's own is refused"; bad=1; }
 LC_ALL=C awk 'BEGIN { printf "[docs]\nwidth = 200%200000sx\n", "" }' > "$Y/long/own/standard.toml"

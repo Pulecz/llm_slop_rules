@@ -38,6 +38,26 @@ Each of these is a decision row in the project's own `DESIGN.md`, ruled by the o
 Before choosing the full history, list what is in it: every journal, task, decision and old version goes out with it. If
 the repo also records your accounts, your machines or your other projects, take the fresh start.
 
+### A fresh start is a second repo
+You go on working in the private repo, and `<project>_public` beside it is a copy that only a script writes. Have your session
+write that script first; it needs about 200 lines:
+1. It reads the last commit of the private repo, never the files as they lie there.
+2. A list names each tracked path that goes out, and each that stays with the reason. A path on neither stops the run, so that a
+   new file never goes out by accident.
+3. The texts that only the public repo needs (its README, `SECURITY.md`, `.release-check`) lie in the private one, under
+   `docs/public/`, and get their public names on the way.
+4. It deletes nothing in the copy: a file there that it would not write is listed by name, for you to remove.
+
+Then `git init` in the copy, the public name and address (part 2, "Identity"), the hook of part 3, the first run, one commit.
+Each later version is a run and a commit on top. `release-check`, the stamp and the push belong to the copy.
+
+**Where the read-through row goes.** It names a commit of the copy, and the script writes `.release-check` anew each time. So it
+takes two runs: the copy, the reading, the row in the private repo's file, the copy again.
+
+**With the full history** the script runs `scrub-history` instead (part 4, step 2), with `--after` from the second time on. An
+option of it that makes the copy anew from the first commit is deleted on the day of the first push: from then on the copy only
+grows.
+
 ## 2. What a public project has
 ### The README opens with what it is and who wrote it
 Everything before the first `## ` heading is the first block. It says in one sentence what the project does, then:
@@ -51,6 +71,9 @@ Everything before the first `## ` heading is the first block. It says in one sen
   block, each with how they worked (by hand, or with which model). With more, the block says "with contributions from N
   people (AUTHORS)" and the file `AUTHORS` is that command's output.
 - Start from `templates/README-first-block.md`.
+- A tool of yours that made a commit under a name of its own (a dashboard, a bot) is listed as an outside contributor, and it is
+  none. With a fresh start its commit stays behind. With the full history its address goes into the file with your old addresses
+  (part 4, step 2), and the commit then carries your public name.
 
 ### "Why not"
 A section headed `## Why not <the closest tools>`. It links the closest tools, describes each by its own goals, and says
@@ -88,9 +111,23 @@ The README names the supported platforms. A package is built from the release ta
 and no binaries of yours. An AUR package's description ends in "(vibecoded)", within 80 characters, and the credit is the
 comment at its top (`templates/PKGBUILD`). It lives in the AUR's repository, not in the project's.
 
+Until the first tag there is no package, no release page and no version to put into a command. The README says what works on
+that day, which is a clone and a build; `release-check` warns of a line that promises more.
+
+**Try the install lines before the repo exists.** In a fresh container, as a user who is not root, with the project's `.git`
+folder mounted read-only at `/src/x.git`, this makes git read that folder in place of the address:
+```
+git config --global url."file:///src/x.git".insteadOf https://github.com/<account>/<project>
+```
+Then type each line of the README as it stands there. What had to be installed first and the README does not name is a fault of
+the README.
+
 ### Files for strangers
 `CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md` and the two GitHub templates, from `templates/`, whose README explains each
 placeholder. The README says where to report. Anything with a user interface shows at least one screenshot.
+`SECURITY.md` says up to which version somebody has read the code for security, who, and what came after it: "read up to 0.7.0
+(<date>), and nothing that came after". Write it before the last look, for the version that is read; without a look it says
+that nobody has read it.
 
 **One place for issues.** A project that lives on a git host of its own and has a copy on GitHub takes issues in one of the
 two, and every file names that one. Two places are never kept equal by anybody, and a reader does not know which one is read.
@@ -135,8 +172,9 @@ Then:
    this folder. Copy `templates/release.mk` (Makefile) or `templates/release.just` (justfile) into the project and include it.
    In a Makefile `include release.mk` goes above the first `$(shell ...)`: make 4.4 works out the tag's name at each one.
 2. Run `make release-check` or `just release-check`. `PUBLIC_RELEASE_PKGBUILD=<file>` names the PKGBUILD.
-3. It reads the last commit, never uncommitted files: commit first. Fix each FAIL in the files. What only the history holds
-   waits for part 4, step 2.
+3. It reads the last commit, never uncommitted files, `.release-check` too: commit first, then run it, each time. To try a fix
+   without a commit, `git add` it and run `release-check --staged`, which looks for private words alone. Fix each FAIL in the
+   files. What only the history holds waits for part 4, step 2.
 4. Read each WARN: a home-relative path, a private network address, a claim without evidence. The owner rules the ones
    that are not plainly harmless.
 5. `LIST binary` names every committed binary. The owner looks at each one. `LIST wording` names a line that only the

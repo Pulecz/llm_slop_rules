@@ -21,5 +21,8 @@ version (`<version command>`).
 - About a week after the release the details are published as an advisory, crediting you unless
   you ask not to be named.
 
+<Read for security up to <version> (<date>) by <who, or which tool>, and nothing that came after. / Nobody has read this code
+for security yet.>
+
 Please do not publish the details before the advisory, or 90 days after your report, whichever
 comes first.

@@ -364,6 +364,14 @@ fails=$(sed -n 's/^presence: //p' "$dir/out")
 printf '# x\n[![demo](film.gif)](film.webm)\n' > "$n/README.md"; c commit -q -a -m linked; run --only presence "$n"
 hasnt "  one that links to the film is not" "GIF"
 is "  and no FAIL is counted for it" "$(sed -n 's/^presence: //p' "$dir/out")" "$fails"
+# With no tag a README promises what is not there; and a table that a tool wrapped shows as text, in each document.
+printf '# tool\n`tool` is in the AUR\n' > "$n/README.md"; printf '| a | |---| | 1 |\n' > "$n/t.md"
+c add README.md t.md; c commit -q -m promise; run --only presence "$n"
+has "a package before the first tag is noted" "WARN presence README\.md:2: a package, a release page or a version .*"
+has "a wrapped table is noted" "WARN presence t\.md:1: a table wrapped into text, .*"
+is "  and no FAIL is counted for them" "$(sed -n 's/^presence: //p' "$dir/out")" "$fails"
+c tag -a -m v0.1.0 v0.1.0; run --only presence "$n"; hasnt "  with a tag the package may be named" "README\.md:2: a package"
+c tag -d v0.1.0 > "$dir/out"
 # --names: the label map's names in files; with none named, in every tracked file as the working tree holds it.
 printf 'one zorblax-player\n' > "$n/a.md"; printf 'one zorblax-player\n' > "$n/untracked.md"
 names() { set +e; (cd "$n" && sh "$check" --names "$@") > "$dir/out" 2> "$dir/err"; st=$?; set -e; }

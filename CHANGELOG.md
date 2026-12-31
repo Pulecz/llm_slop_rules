@@ -3,6 +3,28 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.44.0] - 2026-12-31
+### Security
+Found by auditer (published as fuguhiki) in a read of 2.43.6 by hand: one LOW cause, each part of its repair with a test.
+- Many short items in a branch no longer keep docs-check busy for minutes, and with it the commit hook. It started a program for
+  each cited id (D, B, W, a spike, a journal page) and up to nine for each finished row of TASKS; now it compares two lists in
+  one go. 20,000 of each take 3 s.
+- A wait on an item that never was is named beside a long list too. From 128 KB on the list of ids did not fit into an
+  argument, awk did not start, and the check passed without having looked.
+- A Claude settings file of a megabyte in one line is read once. A line over 10,000 bytes there is read whole by checks 11 and
+  22, the lists of refused commands in it too; elsewhere they pass over those lists as before.
+### Added
+- `release-check` warns of a README that promises, before the first tag, the project's own package, its release page or a
+  version to fill in, and of a table that a tool wrapped into text.
+- `release/README.md` says how a fresh public copy is made and kept, where its read-through row goes, what a tool is that made a
+  commit under a name of its own, and how to try the install lines before the repo exists. `SECURITY.md` says up to which
+  version somebody has read the code.
+### Changed
+- The first page says what this is, in plain words, with the linked projects at the top; the table of the rules is in
+  `rules/README.md` (D-047).
+### Asked of adopters
+- Nothing.
+
 ## [2.43.6] - 2026-12-31
 ### Security
 Found by auditer (published as fuguhiki) in a read of 2.43.5 by hand: one LOW cause, each part of its repair with a test.

@@ -78,24 +78,64 @@ pub fn identity(run: &mut Run) -> Result<(), Fail> {
     Ok(())
 }
 
+/// A document without what the patterns find, its line breaks kept, so that the numbers of the lines stay.
+fn without(document: &[u8], patterns: &[&regex::bytes::Regex]) -> Vec<u8> {
+    let breaks = |found: &regex::bytes::Captures| found[0].iter().filter(|b| **b == b'\n').copied().collect::<Vec<u8>>();
+    patterns.iter().fold(document.to_vec(), |shown, pattern| pattern.replace_all(&shown, breaks).into_owned())
+}
+
 /// The lines of a README that show a GIF, unless it stands in for a film it links to. Markdown and HTML, not in a
 /// fenced block.
 fn unpausable(readme: &[u8]) -> Vec<usize> {
-    // What is allowed is blanked, its line breaks kept, so that the numbers stay.
-    let mut shown = readme.to_vec();
-    for allowed in [
-        re!(r"(?ms)^ *```.*?^ *```"),
-        re!(r"(?i)\[!\[[^\]]*\]\([^)]*\.gif[^)]*\)\]\([^)]*\.(?:webm|mp4)[^)]*\)"),
-        re!(r#"(?i)<a\s[^>]*\.(?:webm|mp4)[^>]*>\s*<img\s[^>]*\.gif[^>]*>\s*</a>"#),
-    ] {
-        shown = allowed
-            .replace_all(&shown, |found: &regex::bytes::Captures| {
-                found[0].iter().filter(|b| **b == b'\n').copied().collect::<Vec<u8>>()
-            })
-            .into_owned();
-    }
+    let shown = without(
+        readme,
+        &[
+            re!(r"(?ms)^ *```.*?^ *```"),
+            re!(r"(?i)\[!\[[^\]]*\]\([^)]*\.gif[^)]*\)\]\([^)]*\.(?:webm|mp4)[^)]*\)"),
+            re!(r#"(?i)<a\s[^>]*\.(?:webm|mp4)[^>]*>\s*<img\s[^>]*\.gif[^>]*>\s*</a>"#),
+        ],
+    );
     let gif = re!(r"(?i)!\[[^\]]*\]\([^)]*\.gif\b[^)]*\)|<img\s[^>]*\.gif\b[^>]*>");
     gif.find_iter(&shown).map(|found| shown[..found.start()].iter().filter(|b| **b == b'\n').count() + 1).collect()
+}
+
+/// The lines of a README that promise what comes with the first tag: the project's own package in the AUR, its own release
+/// page, a version to be filled in where a command is shown. A line that says `yet` tells the reader so. The project is
+/// called what the first heading calls it; the packages and the pages of others are there already.
+fn promised(readme: &[u8]) -> Vec<usize> {
+    let Some(name) = re!(r"(?m)^# +([\w.-]+)").captures(readme).map(|found| found[1].to_ascii_lowercase()) else {
+        return Vec::new();
+    };
+    let (mut fenced, mut found) = (false, Vec::new());
+    for (number, line) in (1..).zip(lines(readme)) {
+        if re!(r"^\s*(?:```|~~~)").is_match(line) {
+            fenced = !fenced;
+            continue;
+        }
+        let small = line.to_ascii_lowercase();
+        let named = small.split(|b| !b.is_ascii_alphanumeric() && !b"_.-".contains(b)).any(|word| word == name);
+        let page = re!(r"github\.com/[\w.-]+/([\w.-]+)/releases\b").captures_iter(&small).any(|page| page[1] == name[..]);
+        let blank = re!(r"\b(?:TAG|VERSION)\b|<(?:tag|version)>|\bv?X\.Y\b");
+        let shown =
+            if fenced { blank.is_match(line) } else { re!(r"`[^`]+`").find_iter(line).any(|c| blank.is_match(c.as_bytes())) };
+        if (named && re!(r"\baur\b").is_match(&small) || page || shown) && !re!(r"\byet\b").is_match(&small) {
+            found.push(number);
+        }
+    }
+    found
+}
+
+/// The lines of a document that hold the row of dashes under a table's heading and something else beside it: a tool that
+/// wraps text took the table for a paragraph. Not in a fenced block, nor between backquotes.
+fn wrapped(document: &[u8]) -> Vec<usize> {
+    let shown = without(document, &[re!(r"(?ms)^ *```.*?^ *```"), re!(r"`[^`\n]+`")]);
+    let dashes = re!(r"\| *:?-{3,}:? *\|");
+    let alone = re!(r"^[\s>]*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?)?\s*$");
+    (1..)
+        .zip(lines(&shown))
+        .filter(|(_, line)| dashes.is_match(line) && !alone.is_match(line))
+        .map(|(number, _)| number)
+        .collect()
 }
 
 pub fn presence(run: &mut Run) -> Result<(), Fail> {
@@ -125,11 +165,22 @@ pub fn presence(run: &mut Run) -> Result<(), Fail> {
             &format!("{foreign} files tracked under a reference/ directory (read-only checkouts stay untracked)"),
         );
     }
-    let readmes: Vec<Vec<u8>> =
-        run.tree.entries.iter().map(|e| e.path.clone()).filter(|p| re!(r"(?:^|/)README\.md$").is_match(p)).collect();
-    for path in readmes {
-        for number in unpausable(&run.file(&text(&path))?.unwrap_or_default()) {
+    let untagged = lines(&run.git.read(&["for-each-ref", "--count=1", "refs/tags"])?).next().is_none();
+    let documents: Vec<Vec<u8>> = run.tree.entries.iter().map(|e| e.path.clone()).filter(|p| p.ends_with(b".md")).collect();
+    for path in documents {
+        let (document, readme) = (run.file(&text(&path))?.unwrap_or_default(), re!(r"(?:^|/)README\.md$").is_match(&path));
+        let mut seen: Vec<(usize, &str)> = Vec::new();
+        if readme {
             let what = "a GIF, which nobody can pause: link it to the film, a .webm or .mp4";
+            seen.extend(unpausable(&document).into_iter().map(|number| (number, what)));
+        }
+        if path == b"README.md" && untagged {
+            let what = "a package, a release page or a version to fill in, and there is no tag: say what works today";
+            seen.extend(promised(&document).into_iter().map(|number| (number, what)));
+        }
+        let what = "a table wrapped into text, so it shows as text: give each row its own line again";
+        seen.extend(wrapped(&document).into_iter().map(|number| (number, what)));
+        for (number, what) in seen {
             run.out.say("WARN", "presence", &format!("{}:{number}: {what}", run.shown(&path)));
         }
     }
@@ -211,7 +262,7 @@ fn stamp(run: &mut Run) -> Result<(), Fail> {
 
 #[cfg(test)]
 mod tests {
-    use super::unpausable;
+    use super::{promised, unpausable, wrapped};
 
     #[test]
     fn a_gif_is_named_unless_it_links_to_the_film() {
@@ -227,6 +278,34 @@ mod tests {
             ("![a](my.gifts.png)", vec![]),
         ] {
             assert_eq!(unpausable(readme.as_bytes()), lines, "{readme}");
+        }
+    }
+
+    #[test]
+    fn what_comes_with_the_first_tag_is_named() {
+        for (readme, lines) in [
+            ("# Tool\nInstall `tool` from the AUR.\n`other-tool` is in the AUR\nThe AUR has helpers.\n", vec![2]),
+            ("# tool\nThere is no package yet: `tool` comes to the AUR later.\n", vec![]),
+            ("# tool\n[a](https://github.com/x/tool/releases) [b](https://github.com/x/other/releases)\n", vec![2]),
+            ("# tool\n[b](https://github.com/x/other/releases), https://github.com/x/tool/issues\n", vec![]),
+            ("# tool\nRun `nix run github:x/tool/TAG -- FILE`.\nEach TAG is signed.\n`v1.2`, `<version>`\n", vec![2, 4]),
+            ("# tool\n```\ngit checkout vX.Y.Z\ntool FILE\n```\nvX.Y.Z\n", vec![3]),
+            ("no heading, tool in the AUR\n", vec![]),
+        ] {
+            assert_eq!(promised(readme.as_bytes()), lines, "{readme}");
+        }
+    }
+
+    #[test]
+    fn a_table_wrapped_into_text_is_named() {
+        for (document, lines) in [
+            ("| a | b |\n|---|---|\n| 1 | 2 |\n", vec![]),
+            ("a | b\n--- | ---\n1 | 2\n\n> | a |\n> |:---:|\n", vec![]),
+            ("text\n| a | b | |---|---| | 1 | 2 |\n", vec![2]),
+            ("| a | b | | :--- |\n---: | | 1 | 2 |\n", vec![1]),
+            ("```\n| a | |---| x\n```\nas in `| a | |---| x`\nx |---|\n", vec![5]),
+        ] {
+            assert_eq!(wrapped(document.as_bytes()), lines, "{document}");
         }
     }
 }

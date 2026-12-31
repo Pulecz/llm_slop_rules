@@ -6,6 +6,7 @@ is in the private standard; this journal starts with the public cut.
 ## Index (newest first)
 | #    | date       | title | commits | decisions |
 |------|------------|-------|---------|-----------|
+| 0025 | 2026-12-31 | The twenty-fifth cut, 2.44.0: lists compared in one go, and a first page that says what this is | this | D-047 |
 | 0024 | 2026-12-31 | The twenty-fourth cut, 2.43.6: one bound for a line | this | - |
 | 0023 | 2026-12-31 | The twenty-third cut, 2.43.5: two small causes from a read by hand, a commit for each | this | - |
 | 0022 | 2026-12-30 | The twenty-second cut, 2.43.4: five small causes from a read by hand, a commit for each | this | - |

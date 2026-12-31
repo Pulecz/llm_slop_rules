@@ -44,6 +44,7 @@ The examples are those of an image viewer called `pictool`.
 | `<licence>` | the project's licence | GPL-3.0-or-later |
 | `<the project's own git host>`, `<issue form URL>` | the git host of the project's own and the page of its form; drop the lines that name it where GitHub is the only place | the repo's form there |
 | `<GitHub URL>` | the project on GitHub | its address |
+| `<Read for security up to ... / Nobody has ...>` | keep one of the two, and change it with each look | Read for security up to 0.7.0 (2026-01-02) by fuguhiki, and nothing that came after. |
 | `<reads files or input from strangers / ...>` | SECURITY-private's reason, one of the three | reads image files from anywhere |
 
 ## Worked example
