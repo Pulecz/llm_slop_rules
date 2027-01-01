@@ -75,11 +75,22 @@ if [ "$fresh" -eq 0 ]; then
         say "release-check: not built: others can write to $open, and cargo obeys what lies there: chmod -R go-w $crate, or" \
             "move the checkout to a folder of your own, or run this in $crate yourself: cargo build --release --locked" >&2
         exit 2; }
-    (cd "$crate" && RUSTC_WRAPPER='' RUSTC_WORKSPACE_WRAPPER='' \
+    # What a shared umask leaves open to a group would be refused below.
+    (cd "$crate" && umask go-w && RUSTC_WRAPPER='' RUSTC_WORKSPACE_WRAPPER='' \
         cargo build --release --locked --quiet --target-dir "$crate/target") >&2 || exit 2
     # cargo leaves a program alone that a change did not touch: its date then says it was looked at.
     touch "$program"
 fi
+# The program is started next, and by it the standard's check script. That a program is newer than its source does not say who
+# put it there, so both folders are asked about before each start, built or not (2.44.2, auditer's review). One of root's
+# passes as it does before a build.
+for started in "$crate" "$(dirname "$(dirname "$here")")/templates"; do
+    [ -d "$started" ] || continue
+    open=$(sh "$here/own-folder" "$started") || open=$(sh "$here/own-folder" --build "$started") || {
+        say "release-check: not started: others can write to $open, and a program of theirs would run as you: chmod -R go-w" \
+            "$started, or move the checkout to a folder of your own" >&2
+        exit 2; }
+done
 # A program is started out of auditer's folder. One that nobody named, only found beside this one, counts when it is a real
 # folder of the user's that nobody else can write to or swap, nor to anything in it: beside a checkout in a shared folder
 # anybody can put one.

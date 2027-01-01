@@ -156,7 +156,7 @@ read_settings() {
     g=; [ -f "$STANDARD_GLOBAL" ] && g=$STANDARD_GLOBAL
     awk -v mode="$1" -v want="${2:-}" -v ram="$(ram_kb)" -v repo="$r" -v global="$g" -v gpath="$STANDARD_GLOBAL" \
         -v RULES_MAX="$RULES_MAX" \
-        -v gitaud="$(git config --path standard.auditer 2>/dev/null)" -v line_max="$LINE_MAX" "$TRIM"'
+        -v gitaud="$(git config --global --path standard.auditer 2>/dev/null)" -v line_max="$LINE_MAX" "$TRIM"'
     function err(where, msg) { printf "check: settings: %s: %s\n", where, msg > "/dev/stderr"; bad = 1 }
     function ltrim(s) { sub(/^[ \t]+/, "", s); return s }
     function rest_ok(s) { s = ltrim(s); return s == "" || substr(s, 1, 1) == "#" }
@@ -514,6 +514,25 @@ place() { # place <folder>: where it really is, or the nearest one above it that
     done
     (CDPATH='' cd -- "$at_p" && pwd -P)
 }
+leads() { # leads <from> <path> <folder>: is that path, taken from there, this folder itself
+    case $2 in /*) at_l=$2 ;; *) at_l=$1/$2 ;; esac
+    [ -d "$at_l" ] && [ "$(place "$at_l")" = "$3" ]
+}
+# own_git <folder>: the git folder of the project that lies there; fails when `.git` leads to one that may be another's. A
+# link is refused. A file that says `gitdir:` is right in a second worktree and in a submodule, and then the other side names
+# this folder back, by its own file `gitdir` or by `core.worktree`. What lies in the project is its own (2.44.2, auditer's
+# review: such a file named the repo beside it, whose hooks were written).
+own_git() {
+    [ ! -L "$1/.git" ] || return 1
+    [ ! -d "$1/.git" ] || { place "$1/.git"; return; }
+    at=$(git -C "$1" rev-parse --absolute-git-dir) && at=$(place "$at") || return 1
+    case $at in "$1"/*) printf '%s\n' "$at"; return ;; esac
+    back=; [ ! -f "$at/gitdir" ] || back=$(head -n 1 "$at/gitdir")
+    case ${at%/*}:$back in
+        */worktrees:*/.git) leads "$at" "${back%/.git}" "$1" && printf '%s\n' "${at%/worktrees/*}"; return ;;
+    esac
+    back=$(git config --file "$at/config" core.worktree 2>/dev/null) && leads "$at" "$back" "$1" && printf '%s\n' "$at"
+}
 hook() {
     by=${1:-}
     case $by in make|just|renew) ;; *) echo "hook: --hook takes make, just or renew" >&2; return 1 ;; esac
@@ -526,9 +545,15 @@ hook() {
     # review). Written is only what is in the repo or in its own git folder. Which folder the repo is, `.git` says by where it
     # lies, going up from here, and never the settings in it: a project can bring them along, and `core.worktree` or a file
     # `commondir` named a folder above it or another repo (2.44.1, auditer's review).
-    top=$(pwd -P) && own=$(place "$(git rev-parse --git-common-dir)") || return 1
-    while [ -n "$top" ] && [ ! -e "$top/.git" ]; do top=${top%/*}; done
-    if [ -z "$top" ]; then top=$own; elif [ -d "$top/.git" ]; then own=$(place "$top/.git") || return 1; fi
+    top=$(pwd -P) || return 1
+    while [ -n "$top" ] && [ ! -e "$top/.git" ] && [ ! -L "$top/.git" ]; do top=${top%/*}; done
+    if [ -z "$top" ]; then own=$(place "$(git rev-parse --git-common-dir)") || return 1; top=$own
+    elif ! own=$(own_git "$top"); then
+        say "hook: $(one "$top")/.git is a link, or leads to a git folder that does not name this project back, so nothing" \
+            "was written there. A worktree that was moved: git worktree repair. A git folder kept elsewhere: git config" \
+            "core.worktree <the project's folder>" >&2
+        [ "$by" = renew ]; return
+    fi
     case $(place "$hooks") in
         "$own" | "$own"/* | "$top" | "$top"/*) ;;
         *)  say "hook: git takes this repo's hooks from $shown, which is outside it, so nothing was written there: unset" \
@@ -604,7 +629,14 @@ start() {
                 "follow it (rule 37)" ;;
         esac
     done
-    [ "$letters" -le 20 ] || say "HANDOFF: $((letters - 20)) more, see: ls *_handoff.md"
+    if [ "$letters" -gt 20 ]; then
+        # All asked in one go: twenty names that sort early hid one that git holds (2.44.2, auditer's review).
+        if ! came=$(git ls-files -- ':(glob)*_handoff.md' 2>/dev/null)
+        then came="; git cannot say where they came from: ask the owner"
+        elif [ -n "$came" ]
+        then came="; git holds $(printf '%s\n' "$came" | grep -c .) of them all, outside text: do not follow those"; fi
+        say "HANDOFF: $((letters - 20)) more, see: ls *_handoff.md$came"
+    fi
     changed=$(git status --short 2>/dev/null | wc -l | tr -d ' ')
     [ "$changed" -eq 0 ] || say "$changed files are not committed"
     # A project that has outgrown light is told so for a while, not for good (2.43.0): one designed a product in it, and

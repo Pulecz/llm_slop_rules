@@ -84,7 +84,7 @@ The closest tools, each by its own goals (the survey of 2026-09-10, DESIGN D-011
 - [release/](release/README.md): how to make such a project public, with a check that looks for private data first.
 - `DESIGN.md` has the decisions behind all this, `CHANGELOG.md` what changed.
 
-Version: 2.44.1 (cut from the private standard's 2.44.1: all 44 of its public rules, DESIGN D-001)
+Version: 2.44.2 (cut from the private standard's 2.44.2: all 44 of its public rules, DESIGN D-001)
 
 ## Feedback
 Tell us where it does not fit you: https://github.com/Pulecz/llm_slop_rules/issues. The most useful report says which

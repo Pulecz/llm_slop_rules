@@ -26,6 +26,7 @@ use std::ffi::OsString;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 
 /// A pattern of our own over bytes, made once.
 #[macro_export]
@@ -285,22 +286,23 @@ impl Run {
         Ok(found.map(|object| object.data))
     }
 
-    /// What `ask` says of each of these files, with its path. A content is read and asked once, however many names it has: a
-    /// tree of a few kilobytes can name one large file a million times.
-    fn asked<T: Clone>(
+    /// What `ask` says of each of these files, with its path. A content is read and asked once and its answer kept once, however
+    /// many names it has: a tree of a few kilobytes can name one large file a million times. What is no file holds nothing, and
+    /// has answers of its own: a tree made by hand can give a submodule the id of a file.
+    fn asked<T>(
         &self,
         wanted: impl Fn(&[u8]) -> bool,
         ask: impl Fn(&[u8], &[u8]) -> T,
         kind: impl Fn(&[u8]) -> u8,
-    ) -> Result<Vec<(Vec<u8>, T)>, Fail> {
-        let (mut known, mut said) = (HashMap::<(&[u8], u8), T>::new(), Vec::new());
+    ) -> Result<Vec<(Vec<u8>, Rc<T>)>, Fail> {
+        let (mut known, mut said) = (HashMap::<(&[u8], &[u8], u8), Rc<T>>::new(), Vec::new());
         for entry in self.tree.entries.iter().filter(|entry| wanted(&entry.path)) {
-            let key = (&entry.id[..], kind(&entry.path));
+            let key = (&entry.id[..], &entry.kind[..], kind(&entry.path));
             let answer = match known.get(&key) {
-                Some(answer) => answer.clone(),
+                Some(answer) => Rc::clone(answer),
                 None => {
-                    let answer = ask(&entry.path, &self.content(entry)?.unwrap_or_default());
-                    known.insert(key, answer.clone());
+                    let answer = Rc::new(ask(&entry.path, &self.content(entry)?.unwrap_or_default()));
+                    known.insert(key, Rc::clone(&answer));
                     answer
                 }
             };
@@ -309,12 +311,17 @@ impl Run {
         Ok(said)
     }
 
-    /// Every annotated tag, with its name: its text, and that of a tag it names in turn.
+    /// Every annotated tag, with its name: its text, and that of a tag it names in turn. One that several names lead to is read
+    /// once, under the first.
     fn tags(&self) -> Result<Tags, Fail> {
-        let refs = self.git.read(&["for-each-ref", "--format=%(objecttype) %(refname)", "refs/tags"])?;
+        let refs = self.git.read(&["for-each-ref", "--format=%(objecttype) %(objectname) %(refname)", "refs/tags"])?;
         let (mut batch, mut tags, mut read) = (Batch::start(&self.git)?, Vec::new(), HashSet::new());
-        for name in git::lines(&refs).filter_map(|l| l.strip_prefix(b"tag ")) {
-            let mut next = name.to_vec();
+        for row in git::lines(&refs).filter_map(|l| l.strip_prefix(b"tag ")) {
+            let (id, name) = row.split_at(row.iter().position(|b| *b == b' ').ok_or("a tag has no name")?);
+            let (mut next, name) = (id.to_vec(), name.trim_ascii_start());
+            if !read.insert(next.clone()) {
+                continue;
+            }
             while let Some(tag) = batch.get(&next)?.filter(|object| object.kind == b"tag") {
                 let field = |key: &[u8]| git::lines(&tag.data).take(2).find_map(|l| l.strip_prefix(key)).map(<[u8]>::to_vec);
                 next = field(b"object ").ok_or("a tag names no object")?;

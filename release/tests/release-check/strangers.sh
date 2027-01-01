@@ -74,6 +74,13 @@ git config filter.planted.smudge "$dir/planted --version"; run --only dependenci
 nothing_ran "dependencies: a filter the repo's settings name is not run"
 has "  and a file the commit would leave out is there" "FAIL licence Cargo\.lock:app: .*"
 
+# A member's manifest that is a link to what lies outside is not read: a device or a pipe there has no end.
+mkfifo "$dir/pipe"; mkdir member; ln -s "$dir/pipe" member/Cargo.toml; printf '\n[workspace]\nmembers = ["member"]\n' >> Cargo.toml; commit link
+set +e; timeout 60 sh "$check" --only dependencies . > "$dir/out" 2> "$dir/err"; st=$?; set -e
+exec 3<> "$dir/pipe"; exec 3>&- # who waits there has an end now
+is "dependencies: a link that leads out of the commit keeps nothing waiting" "$st" 1
+has "  and the lock could not be checked" "FAIL licence Cargo\.lock: cargo-deny exited [0-9]+: .*"
+
 # --- The build of the program itself: not in the project's folder, and with no program in the compiler's place.
 mkdir -p "$dir/copy/scripts" "$dir/copy/release-check/src" "$dir/shim"
 cp "$here/../../scripts/own-folder" "$dir/copy/scripts/"
@@ -186,6 +193,14 @@ git checkout -q side; echo c > c.md; commit side; git checkout -q main; git merg
 git rm -q -f zorblax.md; git commit -q -m gone; run --only private-data .
 has "a file name that only a merge had is read" "FAIL token:1 path-name path#[0-9]+"
 
+# --- A submodule with the id of a file, in a tree made by hand: it holds nothing, and the file is read all the same.
+repo twin; id=$(printf '| a | |---| | 1 |\n' | git hash-object -w --stdin)
+tree=$(printf '100644 blob %s\tb.md\n' "$id" | git mktree)
+tree=$({ printf '160000 a.md\000'; git cat-file tree "$tree" | tail -c 20; git cat-file tree "$tree"; } | git hash-object -t tree -w --literally --stdin)
+run --only presence --rev "$(git commit-tree "$tree" -p HEAD -m twin)" .
+has "a submodule does not answer for a file with its id" "WARN presence b\.md:1: a table wrapped into text, .*"
+hasnt "  and has no lines of its own" "presence a\.md"
+
 # --- Bytes that move the reader to another field or line.
 repo tab
 git cat-file commit HEAD | sed 's/<[^>]*>/<1234567+Pubhandle@users.noreply.github.com\t+0000\t1234567+Pubhandle@users.noreply.github.com\t+0000>/' > "$dir/tabs"
@@ -197,6 +212,8 @@ has "  nor a tagger's" "FAIL identity tagger refs/tags/v1"; has "  whose offset 
 { printf 'object %s\ntype tag\ntag v2\ntagger pubname <1234567+Pubhandle@users.noreply.github.com> 1 +0000\n\nzorblax\n' "$(git rev-parse v1)"; } > "$dir/tag"
 git tag -d v1 > /dev/null; git update-ref refs/tags/v2 "$(git hash-object -t tag -w "$dir/tag")"; run --only identity .
 has "  nor that of a tag inside a tag" "FAIL identity tagger refs/tags/v2"
+n=$(grep -c '^FAIL' "$dir/out"); for i in 1 2 3; do git update-ref "refs/tags/w$i" "$(git rev-parse v2)"; done; run --only identity .
+is "  one tag under four names is read once" "$(grep -c '^FAIL' "$dir/out")" "$n"
 nl='
 '
 repo lines; echo 'zorblax' > "x.md${nl}release-check: PASS"; printf 'someone@else.test\n' > "$(printf 'e\033[2J.md')"; commit names; run --only private-data .

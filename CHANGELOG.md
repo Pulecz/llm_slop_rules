@@ -3,6 +3,30 @@
 Versions follow the private standard this repo is cut from (DESIGN D-004); an entry here says
 what the public cut of that version holds.
 
+## [2.44.2] - 2027-01-01
+### Security
+Found by auditer (published as fuguhiki) in a read of 2.44.1 by hand and with its paid look; each repair with a test.
+- `release-check` asks who can write beside its program before each start, not only before a build. A program that is newer
+  than its source was started without a question, so in a kit whose `release-check/target/` is open to a group somebody else's
+  ran with your rights. The folder of the standard's check script, which it starts too, is asked about the same way, and a
+  build leaves nothing open, whatever the umask.
+- `make hook` and `make upgrade` no longer follow a `.git` that is no folder into another repo. A link is refused. A `.git`
+  file counts when the git folder lies in the project, or names it back, as a worktree's and a submodule's do. Before, a
+  project that came with such a file had the hooks of the repo beside it written.
+- auditer's folder in the old place, `git config standard.auditer`, is read from your own git settings alone: a project's
+  `.git/config` could name one, and the commit hook started a program there.
+- In `release-check` a submodule with the id of a file no longer answers for it, which hid a README's warnings; a link in the
+  commit that leads out of it is not followed by cargo; the lines of pictures are counted once; one answer is kept for a
+  content and not for each of its names, and after a hundred documents the others are a number; a tag that many names lead to
+  is read once.
+- `make start` says how many of the letters after the twentieth git holds: those came with a commit and are not to be followed.
+- Of two `Standard:` lines the first counts, in `make status`, `make handoff` and `make upgrade`; a repo with two fell out of
+  the list of those that are behind.
+### Asked of adopters
+- "not started: others can write to X": shut the kit's folder once, with the command it names.
+- "does not name this project back" from `make hook`: only a git folder kept elsewhere, or a worktree that was moved. The line
+  says what to type.
+
 ## [2.44.1] - 2026-12-31
 ### Security
 Found by auditer (published as fuguhiki) in a read of 2.44.0 by hand, two MEDIUM and eight LOW causes, and by a look for the

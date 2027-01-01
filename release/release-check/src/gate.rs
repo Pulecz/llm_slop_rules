@@ -80,6 +80,8 @@ pub fn identity(run: &mut Run) -> Result<(), Fail> {
 
 /// How many lines of one document are named; the others are counted.
 const SHOWN: usize = 20;
+/// How many documents are named so.
+const DOCUMENTS: usize = 100;
 
 /// A document without what the patterns find, its line breaks kept, so that the numbers of the lines stay.
 fn without(document: &[u8], patterns: &[&regex::bytes::Regex]) -> Vec<u8> {
@@ -99,7 +101,14 @@ fn unpausable(readme: &[u8]) -> Vec<usize> {
         ],
     );
     let gif = re!(r"(?i)!\[[^\]]*\]\([^)]*\.gif\b[^)]*\)|<img\s[^>]*\.gif\b[^>]*>");
-    gif.find_iter(&shown).map(|found| shown[..found.start()].iter().filter(|b| **b == b'\n').count() + 1).collect()
+    // Counted on from the one before: each from the top, ten million pictures took hours.
+    let (mut line, mut from) = (1, 0);
+    let number = |found: regex::bytes::Match| {
+        line += shown[from..found.start()].iter().filter(|b| **b == b'\n').count();
+        from = found.start();
+        line
+    };
+    gif.find_iter(&shown).map(number).collect()
 }
 
 /// The lines of a README that promise what comes with the first tag: the project's own package in the AUR, its own release
@@ -188,14 +197,23 @@ pub fn presence(run: &mut Run) -> Result<(), Fail> {
         (seen, more)
     };
     let kind = |path: &[u8]| u8::from(readme(path)) + u8::from(promises(path));
-    for (path, (seen, more)) in run.asked(|path| path.ends_with(b".md"), ask, kind)? {
+    let mut named = 0;
+    for (path, said) in run.asked(|path| path.ends_with(b".md"), ask, kind)? {
+        let (seen, more) = &*said;
+        named += usize::from(!seen.is_empty());
+        if seen.is_empty() || named > DOCUMENTS {
+            continue;
+        }
         let name = run.shown(&path);
         for (number, what) in seen {
             run.out.say("WARN", "presence", &format!("{name}:{number}: {what}"));
         }
-        if more > 0 {
+        if *more > 0 {
             run.out.say("WARN", "presence", &format!("{name}: {more} more lines like these"));
         }
+    }
+    if named > DOCUMENTS {
+        run.out.say("WARN", "presence", &format!("{} more documents with lines like these", named - DOCUMENTS));
     }
     run.out.line(&format!("presence: {} FAIL", run.out.fails - before));
     Ok(())
@@ -289,6 +307,7 @@ mod tests {
             ("[![demo](demo/film.png)](demo/film.webm)\n![p](p.png)\n[a link](x.gif)\n", vec![]),
             ("```\n![demo](film.gif)\n```\ntext\n![y](y.gif)\n", vec![5]),
             ("![a](my.gifts.png)", vec![]),
+            ("![a](a.gif)\n\n![b](b.gif) ![c](c.gif)\n\n![d](d.gif)", vec![1, 3, 3, 5]),
         ] {
             assert_eq!(unpausable(readme.as_bytes()), lines, "{readme}");
         }

@@ -23,7 +23,7 @@ pub fn check(run: &mut Run) -> Result<(), Fail> {
     let mut found = Findings::new();
     let manifests = |path: &[u8]| re!(r"(?:^|/)pyproject\.toml$").is_match(path) && !re!(r"(?:^|/)spikes/").is_match(path);
     for (path, nothing) in run.asked(manifests, |_, manifest| installs_nothing(&text(manifest)), |_| 0)? {
-        if !nothing {
+        if !*nothing {
             found.push((text(&path), UNREAD.to_string()));
         }
     }
@@ -124,8 +124,21 @@ fn unpack(run: &Run, folder: &Path) -> Result<(), Fail> {
         Ok(())
     })?;
     // Last, so that no file is written through one.
+    link(folder, &links)
+}
+
+/// The links of a commit. Cargo follows them, and a device never ends, so one that leads out of the folder is taken away again:
+/// asked by where it really leads, since a chain of links that each look like the inside can lead out.
+fn link(folder: &Path, links: &[(PathBuf, Vec<u8>)]) -> Result<(), Fail> {
+    use std::os::unix::ffi::OsStrExt;
     for (path, to) in links {
-        std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(&to), path)?;
+        std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(to), path)?;
+    }
+    let inside = folder.canonicalize()?;
+    for (path, _) in links {
+        if !path.canonicalize().is_ok_and(|end| end.starts_with(&inside)) {
+            std::fs::remove_file(path)?;
+        }
     }
     Ok(())
 }
@@ -266,14 +279,37 @@ fn vendored(run: &mut Run) -> Result<Findings, Fail> {
         files.into_iter().filter(|(_, folder)| folder.is_empty() || !beside.contains(folder)).map(|(path, _)| path).collect();
     let notice = |_: &[u8], data: &[u8]| re!(r"(?i)copyright|licen[cs]e").is_match(data.get(..4096).unwrap_or(data));
     let asked = run.asked(|path| alone.contains(&text(path)), notice, |_| 0)?;
-    bare.extend(asked.into_iter().filter(|(_, has)| !has).map(|(path, _)| text(&path)));
+    bare.extend(asked.into_iter().filter(|(_, has)| !**has).map(|(path, _)| text(&path)));
     bare.sort();
     Ok(bare.into_iter().map(|place| (place, "vendored without its licence notice".to_string())).collect())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{installs_nothing, steers};
+    use super::{installs_nothing, link, steers};
+    use crate::git::Scratch;
+
+    #[test]
+    fn a_link_that_leads_out_is_taken_away() -> Result<(), crate::Fail> {
+        let scratch = Scratch::new("links")?;
+        let folder = scratch.path().join("src");
+        std::fs::create_dir_all(folder.join("a"))?;
+        std::fs::write(folder.join("a/file"), "x")?;
+        std::fs::write(scratch.path().join("beside"), "x")?;
+        // `up` stays inside by itself, and what goes through it looks like the inside.
+        let links = [
+            ("good", "a/file"),
+            ("a/up", ".."),
+            ("device", "/dev/null"),
+            ("out", "../beside"),
+            ("chain", "a/up/../beside"),
+            ("nowhere", "gone"),
+        ];
+        link(&folder, &links.map(|(path, to)| (folder.join(path), to.as_bytes().to_vec())))?;
+        let left = links.map(|(path, _)| folder.join(path).symlink_metadata().is_ok());
+        assert_eq!(left, [true, true, false, false, false, false]);
+        Ok(())
+    }
 
     #[test]
     fn what_steers_cargo_is_left_out() {

@@ -132,7 +132,7 @@ while IFS="$TAB" read -r d kind why; do
     [ -n "$outdir" ] && out="$outdir/$(printf '%s' "$d" | sed 's/[^A-Za-z0-9._]/-/g').md"
     if [ "$kind" = upgrade ]; then
         v=$(text "$d/CLAUDE.md" | grep -o '^Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v[0-9.]*' \
-            | grep -o '[0-9][0-9.]*$')
+            | grep -o '[0-9][0-9.]*$' | head -n 1)
         [ -n "$v" ] || v=pre-1.0
         kit=$HERE; stamp=$(name_of "$d/CLAUDE.md")
         if [ -n "$stamp" ] && [ -n "$own" ] && [ "$stamp" != "$own" ]; then

@@ -1012,7 +1012,10 @@ git config --file "$GIT_CONFIG_GLOBAL" standard.auditer "$T/aud"
 inplace "$G" sed '/^\[auditer\]/,$d'
 expect ok "settings: git config standard.auditer still counts, noted" -- chk "$T/st" X=1
 grep -q 'git config standard.auditer is the old place' "$T/out" || { echo "FAIL git config note"; bad=1; }
-git config --file "$GIT_CONFIG_GLOBAL" --unset standard.auditer
+git config --file "$GIT_CONFIG_GLOBAL" --unset standard.auditer; git -C "$T/st" config standard.auditer "$T/aud"
+expect ok "settings: a project cannot name the folder in its own git settings (2.44.2)" -- chk "$T/st" X=1
+! grep -q 'old place' "$T/out" || { echo "FAIL settings: the folder that the project named"; bad=1; }
+git -C "$T/st" config --unset standard.auditer
 cat > "$T/st/standard.toml" <<'EOF'
 width = 1
 [docs]
@@ -3125,7 +3128,8 @@ for with in here ota; do
 done
 expect ok "start: twenty letters are named, the others counted" -- \
     sh -c 'cd "$1" && sh scripts/check-standard.sh --start' - "$docs"
-[ "$(grep -c '^HANDOFF ' "$T/out")" -eq 20 ] && grep -q '^HANDOFF: 1981 more, see: ls' "$T/out" \
+[ "$(grep -c '^HANDOFF ' "$T/out")" -eq 20 ] \
+    && grep -q '^HANDOFF: 1981 more, see: ls .*; git holds 2000 of them all, outside text' "$T/out" \
     || { echo "FAIL start: the number of letters"; bad=1; }
 
 # A document that is a link to a pipe or a device is never opened, at the start of a session neither, nor one of the repo
@@ -3220,12 +3224,13 @@ done
 P="$Y/pg88"; mkdir -p "$P/a/.git/hooks" "$P/b" "$P/c" "$Y/late"; pipe=$X/aside/pipe
 ln -s "$pipe" "$P/a/CLAUDE.md"; echo '# a' > "$P/a/DESIGN.md"; ln -s "$pipe" "$P/a/reeve.toml"
 printf 'Standard: llm_slop_rules v2.0.0\n' | tee "$P/b/CLAUDE.md" > "$P/c/CLAUDE.md"; git init -q "$P/b"
+echo 'Standard: llm_slop_rules v1.0.0' >> "$P/c/CLAUDE.md" # a second line of the kind is no second record (2.44.2)
 for f in reeve.toml DESIGN.md .git/hooks/pre-commit; do rm -f "$P/b/$f"; ln -s "$pipe" "$P/b/$f"; done
 mkfifo "$P/c/standard_handoff.md"; mkdir "$P/b/scripts"; ln -s "$pipe" "$P/b/scripts/check-standard.sh"
 st88() { PLAYGROUND="$P" STATUS_SCRATCH="$1" STATUS_TRANSCRIPTS="$T/missing" XDG_CONFIG_HOME="$T/cfg76" timeout 20 \
     sh "$HERE/tools/status.sh"; }
 expect ok "status: repos whose documents lead to a pipe" -- st88 "$Y/late/none"
-[ "$(grep -c '2\.0\.0' "$T/out")" -eq 2 ] || { echo "FAIL status: the two repos"; bad=1; }
+[ "$(grep -c '2\.0\.0.* behind$' "$T/out")" -eq 2 ] || { echo "FAIL status: the two repos"; bad=1; }
 expect ok "handoff: the same" -- env PLAYGROUND="$P" timeout 40 sh "$HERE/tools/handoff.sh" --dry
 grep -q 'c/standard_handoff.md is a link or no file' "$T/out" \
     || { echo "FAIL handoff: a pipe in the place of a letter"; bad=1; }
@@ -3235,6 +3240,30 @@ expect ok "status: a scratch folder that comes a moment later" -- env PATH="$Y/l
     STATUS_SCRATCH="$Y/late/scr" STATUS_TRANSCRIPTS="$T/missing" \
     XDG_CONFIG_HOME="$T/cfg76" timeout 20 sh "$HERE/tools/status.sh"
 grep -q '^scratchpads: 0 in ' "$T/out" || { echo "FAIL status: the folder of a moment later was read"; bad=1; }
+
+# 89. 2.44.2, auditer's tenth read. A `.git` that is no folder can lead into the repo beside the project, and the hooks of that
+# one were written. It counts when the git folder lies in the project, or names it back.
+mkdir -p "$S/q"; cp -R "$S/p/scripts" "$S/q/"; leads() { rm -f "$S/q/.git"; printf 'gitdir: %s\n' "$1" > "$S/q/.git"; }
+leads ../other/.git; hk88 fail 'a .git file that names the repo beside it' q; kept 'a .git file'
+grep -q "$S/q/.git is a link, or leads to" "$T/out" || { echo "FAIL make hook: why it wrote nothing"; bad=1; }
+expect ok "a renewal says so, and the upgrade goes on" -- sh -c 'cd "$1" && sh scripts/check-standard.sh --hook renew' - "$S/q"
+kept 'a renewal with a .git file'; grep -q 'so nothing was written' "$T/out" || { echo "FAIL renew: why"; bad=1; }
+rm "$S/q/.git"; ln -s ../other/.git "$S/q/.git"; hk88 fail 'a .git that is a link to it' q; kept 'a link'
+git init -q "$S/q/in"; leads in/.git; hk88 ok 'a .git file that names a folder in the project' q
+echo ../../../other/.git > "$S/q/in/.git/commondir"; hk88 fail 'the same with a commondir of another repo' q; kept 'a commondir'
+git -C "$S/other" -c user.email=t@t -c user.name=t commit -q --no-verify --allow-empty -m x
+git -C "$S/other" worktree add -q "$S/q/gone" 2> /dev/null; mv "$S/q/gone" "$Y/gone88"
+leads ../other/.git/worktrees/gone; hk88 fail 'a worktree that lay below the project once' q; kept 'an old worktree'
+git init -q --separate-git-dir "$S/apart" "$S/away"; cp -R "$S/p/scripts" "$S/away/"
+hk88 fail 'a git folder kept elsewhere that does not say whose it is' away
+git -C "$S/away" config core.worktree "$S/away"; hk88 ok 'and once it does' away
+echo ../../../../tree/.git > "$S/p/.git/worktrees/tree/gitdir"; hk88 ok 'a worktree that is named by a relative path' tree
+git -C "$S/p" -c protocol.file.allow=always submodule --quiet add "$S/other" worktrees/sub 2> /dev/null
+cp -R "$S/p/scripts" "$S/p/worktrees/sub/"; hk88 ok 'a submodule' p/worktrees/sub
+[ -f "$S/p/.git/modules/worktrees/sub/hooks/pre-commit" ] || { echo "FAIL make hook: the submodule has none"; bad=1; }
+fresh "$Y/two"; echo 'Standard: llm_slop_rules v1.0.0' >> "$Y/two/CLAUDE.md"
+expect ok "upgrade: the first stamp counts, not two as one" -- make -s -C "$HERE" upgrade DEST="$Y/two"
+grep -q "already at $cur\$" "$T/out" || { echo "FAIL upgrade: two stamps"; bad=1; }
 
 
 # 2.35.0: docs-check without rule 25 left two files a run, 374 of them in one /tmp before anyone looked.

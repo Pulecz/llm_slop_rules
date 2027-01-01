@@ -247,6 +247,21 @@ is "a source that others can write to is named, and nothing is built" "$(is_open
 chmod 644 "$k/release-check/src/main.rs"; above=$(is_open)
 is "shut again it is not the open one" "$(case $above in "$b"*) echo still ;; *) echo no ;; esac)" no
 [ -n "$above" ] || is "  and it is built, in its own folder" "$(build) $(cat "$b/built")" "0 $k/release-check"
+# A program that is newer than its source is started without a build. Who can write beside it is asked all the same, and who can
+# write to the check script that it starts.
+t=$k/release-check/target/release; mkdir -p "$t" "$b/a/kit/templates"; : > "$b/a/kit/templates/check-standard.sh"
+printf '#!/bin/sh\necho ran >> "%s/ran"\n' "$b" > "$t/release-check"; chmod 755 "$t/release-check"
+ran() { set -- "$(build)"; echo "$1 $(grep -c ran "$b/ran" 2> /dev/null)"; }
+is "a program that is there already is started" "$(ran)" "0 1"
+for open in "$t" "$t/release-check" "$b/a/kit/templates"; do
+    chmod 777 "$open"; is "  not when others can write to ${open#"$b/a/kit/"}" "$(ran)" "2 1"
+    is "  and the run says why" "$(grep -c "not started: others can write to $open, " "$dir/err")" 1; chmod 755 "$open"
+done
+is "  and shut again it is" "$(ran)" "0 2"
+if [ -z "$above" ]; then # what it builds is shut, whatever the umask
+    rm "$t/release-check"; printf '#!/bin/sh\numask > "%s/mask"\n' "$b" > "$b/bin/cargo"
+    (umask 002; build > /dev/null); is "  a build takes no open umask" "$(cat "$b/mask")" 0022
+fi
 run --counts "$r"
 hasnt "--counts prints no place" "^(FAIL|WARN|LIST) [a-z:0-9-]+ (tree|history|message|binary)"
 has "--counts prints the class counts" "count mail [0-9]+"
@@ -380,11 +395,17 @@ for i in 1 2 3 4 5 6 7 8 9; do for j in 1 2 3 4 5 6 7 8 9; do cp "$n/t.md" "$n/s
 cp "$n/t.md" "$n/same/pyproject.toml"; c add t.md same; c commit -q -m same
 printf '#!/bin/sh\ncase "$*" in *cat-file*) echo x >> "%s" ;; esac\nexec %s "$@"\n' "$dir/count/n" "$(command -v git)" > "$dir/count/git"
 chmod +x "$dir/count/git"; (PATH="$dir/count:$PATH"; run --only presence,dependencies "$n")
+hasnt "  a hundred documents are all named" "more documents"
 has "  a document with many is cut short" "WARN presence same/42\.md: 5 more lines like these"
 is "  each line of the others is there" "$(grep -c '^WARN presence same/..\.md:[0-9]*: a table' "$dir/out")" 1620
 if [ "$(wc -l < "$dir/count/n")" -lt 10 ]; then say ok "  and git is started a few times, not for each"
 else say fail "  git was started $(wc -l < "$dir/count/n") times"; fi
-c rm -q -r same; printf '| a | |---| | 1 |\n' > "$n/t.md"; c commit -q -a -m less
+cp -R "$n/same" "$n/more"; c add more; c commit -q -m more; run --only presence "$n"
+has "  after a hundred documents the others are a number" "WARN presence 6[45] more documents with lines like these"
+awk 'BEGIN { for (i = 0; i < 300000; i++) print "![a](a.gif)" }' > "$n/more/README.md"; c add more; c commit -q -m many
+set +e; timeout 20 sh "$check" --only presence "$n" > "$dir/out" 2>&1; set -e
+has "  the lines of many pictures are counted once" "WARN presence more/README\.md:20: a GIF, .*"
+c rm -q -r same more; printf '| a | |---| | 1 |\n' > "$n/t.md"; c commit -q -a -m less
 c tag -a -m v0.1.0 v0.1.0; run --only presence "$n"; hasnt "  with a tag the package may be named" "README\.md:2: a package"
 c tag -d v0.1.0 > "$dir/out"
 # Tags that lead to one another: each is read once, not once for each name that leads there.
@@ -392,7 +413,7 @@ export GIT_COMMITTER_DATE='1767225600 +0200'; c tag -a -m x chain0; i=0
 while [ "$i" -lt 40 ]; do c tag -a -m x "chain$((i + 1))" "chain$i" 2> /dev/null; i=$((i + 1)); done
 unset GIT_COMMITTER_DATE
 run --only identity "$n"; was=$(grep -c "^FAIL offset tagger refs/tags/chain" "$dir/out" || :)
-if [ "$was" -ge 41 ] && [ "$was" -le 123 ]; then say ok "a row of tags is read once"; else say fail "a row of tags: $was texts"; fi
+is "a row of tags is read once" "$was" 41
 c tag -l 'chain*' > "$dir/chain"; while read -r t; do c tag -d "$t" > "$dir/none"; done < "$dir/chain"
 # --names: the label map's names in files; with none named, in every tracked file as the working tree holds it.
 printf 'one zorblax-player\n' > "$n/a.md"; printf 'one zorblax-player\n' > "$n/untracked.md"

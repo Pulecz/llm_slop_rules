@@ -208,7 +208,8 @@ $excl
 $(basename "$d")
 "*) continue ;; esac
     text "$d/reeve.toml" | grep -E '^standard *= *"none"' > /dev/null && continue
-    v=$(text "$f" | grep -o '^Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v[0-9.]*' | grep -o '[0-9][0-9.]*$')
+    v=$(text "$f" | grep -o '^Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v[0-9.]*' \
+        | grep -o '[0-9][0-9.]*$' | head -n 1)
     ss=
     if [ -z "$v" ]; then
         kitted "$d" && continue   # kits keep their own repos

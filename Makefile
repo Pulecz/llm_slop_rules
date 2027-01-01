@@ -185,7 +185,7 @@ upgrade: ## DEST=<repo>: refresh tooling, bump the stamp; refuses if the repo ed
 	@sh tools/dest-check.sh upgrade "$(DEST)" CLAUDE.md standard.toml standard.mk standard.just scripts/check-standard.sh \
 		scripts/commit-msg.sh docs/rules.md standard_handoff.md
 	@$(if $(SWITCH),FORCE="$(FORCE)" sh tools/light.sh ready "$(DEST)" "$(SWITCH)")
-	@v=$$(grep -o '^Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v[0-9.]*' "$(DEST)/CLAUDE.md" | grep -o '[0-9][0-9.]*$$'); \
+	@v=$$(grep -o '^Standard: \(llm_vibecoding_standard\|llm_slop_rules\) v[0-9.]*' "$(DEST)/CLAUDE.md" | grep -o '[0-9][0-9.]*$$' | head -n 1); \
 	test -n "$$v" || { echo "upgrade: no stamp in $(DEST)/CLAUDE.md; pre-1.0 repos use: make adopt ONLY=tooling DEST=..." >&2; exit 1; }; \
 	test "$$v" != "$(VERSION)" || { echo "upgrade: $(DEST) already at $(VERSION)"; exit 0; }; \
 	rc=0; \
