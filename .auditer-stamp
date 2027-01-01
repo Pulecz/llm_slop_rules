@@ -1,0 +1,11 @@
+format = 1
+fuguhiki = "0.5.16"
+date = "2027-01-01"
+project = "llm_vibecoding_standard"
+commit = "b865527bc93546f23879b54e143a884ba86f6d42"
+floor = "actionlint 1.7.12-1, deno lint 2.9.10-1, eslint 10.17.0-1, gitleaks 8.30.1-1, osv-scanner 2.8.1-1, shellcheck 0.12.0-11, zizmor 1.33.1-1"
+review = "85 commits by range runs"
+fixed = 185
+accepted = 31
+open = 0
+mac = "b74851d3b460c2361afc52bea788f37be60be2f3238531eb53390946a12052bf"
